@@ -12,7 +12,7 @@
     "test": "vitest run",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "tauri:build": "node scripts/build-node-bins.mjs && tauri build --config src-tauri/tauri.bundle.json",
+    "tauri:build": "tauri build --no-bundle",
     "node-gui:dev": "vite --config vite.node-gui.config.ts",
     "node-gui:build": "tsc && vite build --config vite.node-gui.config.ts",
     "node-gui:release": "npm run node-gui:build && cargo build --release --manifest-path src-tauri/Cargo.toml -p nexterm-node-gui --features custom-protocol"

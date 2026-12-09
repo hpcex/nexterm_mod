@@ -59,8 +59,6 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     "agent.screenDetect",
     "agent.notifySetting",
     "settingsModal.closeAction",
-    "update.section",
-    "update.checkAtStartup",
     "httpProxy.section",
     "httpProxy.mode",
     "httpProxy.url",

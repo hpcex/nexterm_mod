@@ -1999,75 +1999,6 @@ html.ctxmenu-host #root {
   from { opacity: 0; transform: translate(-50%, 8px); }
 }
 
-/* Update download, bottom right above the status bar. */
-.update-progress-card {
-  position: fixed;
-  right: 16px;
-  bottom: 44px;
-  z-index: 900;
-  width: 300px;
-  padding: 12px 14px;
-  border-radius: var(--r-md);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-pop);
-  color: var(--fg-strong);
-  font-size: 12px;
-  animation: wt-card-in 0.2s var(--ease);
-}
-.update-progress-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
-  color: var(--accent);
-}
-.update-progress-title {
-  color: var(--fg-strong);
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.update-progress-track {
-  position: relative;
-  height: 6px;
-  border-radius: 3px;
-  background: var(--bg-hover);
-  overflow: hidden;
-}
-.update-progress-fill {
-  height: 100%;
-  border-radius: 3px;
-  background: var(--accent);
-  transition: width 0.2s linear;
-}
-.update-progress-track.indeterminate .update-progress-fill {
-  width: 35%;
-  animation: wt-progress-slide 1.2s ease-in-out infinite;
-}
-.update-progress-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 8px;
-  color: var(--fg-muted);
-  font-variant-numeric: tabular-nums;
-}
-.update-progress-foot .btn-secondary {
-  height: 24px;
-  padding: 0 10px;
-  font-size: 12px;
-}
-@keyframes wt-card-in {
-  from { opacity: 0; transform: translateY(8px); }
-}
-@keyframes wt-progress-slide {
-  from { transform: translateX(-100%); }
-  to { transform: translateX(290%); }
-}
-
 /* ---------- Buttons ---------- */
 .btn-danger {
   height: 28px;
@@ -3717,50 +3648,6 @@ html.ctxmenu-host #root {
 }
 .confirm-panel.wide {
   width: 620px;
-}
-.release-notes-label {
-  margin: 10px 0 4px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--fg-muted);
-}
-.release-notes {
-  max-height: min(360px, 50vh);
-  overflow: auto;
-  padding: 4px 12px 8px;
-  background: var(--term-bg);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--r-sm);
-  font-size: 12.5px;
-  line-height: 1.6;
-  user-select: text;
-}
-.release-notes h4,
-.release-notes h5 {
-  margin: 10px 0 4px;
-  font-size: 13px;
-  font-weight: 600;
-}
-.release-notes h5 {
-  font-size: 12.5px;
-  opacity: 0.85;
-}
-.release-notes ul {
-  margin: 2px 0 6px;
-  padding-left: 18px;
-}
-.release-notes li {
-  margin: 3px 0;
-}
-.release-notes p {
-  margin: 4px 0;
-}
-.release-notes code {
-  padding: 0 4px;
-  border-radius: 3px;
-  background: var(--border-subtle);
-  font-family: var(--font-mono);
-  font-size: 0.95em;
 }
 .confirm-panel.danger .modal-header h3 {
   color: #f87171;

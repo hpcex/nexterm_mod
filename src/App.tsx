@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Download, Folder, Minimize2 } from "lucide-react";
+import { Folder, Minimize2 } from "lucide-react";
 import { applyThemeCssVars, BUILTIN_THEMES } from "./constants/themes";
 import { applyTerminalBackground } from "./services/terminalBackground";
 import { backend, currentWindowLabel, isTauriRuntime, type RemoteAuth, type RemoteTab } from "./services/backend";
@@ -92,7 +92,7 @@ import { commandHistory, historyKeyOf } from "./utils/commandHistory";
 import { autoSyncInterval, syncErrorKey, syncReady } from "./utils/configSync";
 import { DEFAULT_LOG_FILE_PATTERN, OLD_LOG_FILE_PATTERN, historyOf, modemOf, remoteOf, sftpOf, syncOf } from "./utils/settingsDefaults";
 import { hostKeyOf } from "./utils/sftpBookmarks";
-import type { AiControl, AiControlMode, AiControlRequest, AiOpenRequest, McpClient, SenderItem, UpdateInfo, UpdateProgress } from "./types/domain";
+import type { AiControl, AiControlMode, AiControlRequest, AiOpenRequest, McpClient, SenderItem } from "./types/domain";
 import { AiRequestDialog } from "./components/AiRequestDialog";
 import { PortForwardPanel, type ForwardTarget } from "./components/PortForwardPanel";
 import { ServerMonitorPanel } from "./components/ServerMonitor";
@@ -137,14 +137,14 @@ import { QuickIcon } from "./components/QuickIcon";
 import { MoveGroupDialog } from "./components/MoveGroupDialog";
 import { ACTIONS, DEFAULT_TOOLBAR_HIDDEN, TOOLBAR_LAYOUT_VERSION } from "./utils/actions";
 import { restoreWorkspace, snapshotWorkspace, type WorkspaceSnapshot } from "./utils/workspaceSnapshot";
-import { UPDATE_CHECK_DELAY_MS, shouldPromptUpdate, updateCheckEnabled } from "./utils/updateCheck";
-import { UpdateProgressCard } from "./components/UpdateProgressCard";
-import { ReleaseNotes } from "./components/ReleaseNotes";
 import { PluginActivity, PluginBadges, PluginHost, PluginToolbar, PluginViews, usePluginPlatform } from "./components/StatusPlugins";
 import { plugins } from "./plugins/platform";
 import { isContributedQuick } from "./plugins/model";
 import { pluginStores } from "./plugins/storeService";
 import { PluginUpdateNotice } from "./components/PluginStore";
+
+/** Delay startup plugin update checks so an initial config sync can finish first. */
+const PLUGIN_UPDATE_DELAY_MS = 5000;
 
 function sameDropHint(a: DropHint | null, b: DropHint | null): boolean {
   if (!a || !b) return a === b;
@@ -259,8 +259,6 @@ export const App: React.FC = () => {
     const key = syncErrorKey(err);
     return key ? t(key) : String(err);
   };
-  /** Update download in progress. */
-  const [updateProgress, setUpdateProgress] = useState<{ version: string; progress: UpdateProgress } | null>(null);
   /** Pane the forwarding panel was opened for (pane menu); falls back to the active pane. */
   const [forwardPaneId, setForwardPaneId] = useState<string | null>(null);
 
@@ -1457,11 +1455,6 @@ export const App: React.FC = () => {
     }
   }, [ws.root, isMainWindow]);
 
-  /** Main-window features asked for from a secondary window open in the main window. */
-  const inMainWindow = (action: string) => {
-    void backend.showMainWindow();
-    void backend.emitToWindow("main", "run-action", action);
-  };
   useEffect(() => {
     if (!isMainWindow) return;
     const un = backend.onWindowEvent<string>("run-action", (id) => runActionRef.current(id));
@@ -1548,105 +1541,6 @@ export const App: React.FC = () => {
   };
 
   // ---------------------------------------------------------------- shortcuts
-
-  /** Download the offered update with progress, then restart into it once the user agrees. */
-  const updatingRef = useRef(false);
-  const installUpdate = async (info: UpdateInfo) => {
-    if (updatingRef.current) return;
-    updatingRef.current = true;
-    const version = info.latest;
-    setUpdateProgress({ version, progress: { received: 0, total: 0 } });
-    const unlisten = await backend
-      .onUpdateProgress((progress) => setUpdateProgress({ version, progress }))
-      .catch(() => undefined);
-    let error: string | null = null;
-    try {
-      await backend.downloadUpdate();
-    } catch (e) {
-      error = String(e);
-    } finally {
-      unlisten?.();
-      setUpdateProgress(null);
-      updatingRef.current = false;
-    }
-    if (error === "cancelled") return;
-    if (error !== null) {
-      const retry = await ask({
-        title: t("update.downloadFailedTitle"),
-        message: t("update.downloadFailed"),
-        detail: error,
-        okLabel: t("update.openPage"),
-        cancelLabel: t("update.later"),
-      });
-      if (retry.ok) void backend.openExternal(info.url).catch((e) => setToast(String(e)));
-      return;
-    }
-    const answer = await ask({
-      title: t("update.readyTitle", { version: info.latest }),
-      message: t("update.readyMessage"),
-      icon: <Download size={16} />,
-      okLabel: t("update.restartNow"),
-      cancelLabel: t("update.later"),
-    });
-    if (!answer.ok) {
-      setToast(t("update.readyLater"));
-      return;
-    }
-    await backend.applyUpdate().catch((e) => setToast(t("update.installFailed", { error: String(e) })));
-  };
-  const installUpdateRef = useRef(installUpdate);
-  installUpdateRef.current = installUpdate;
-
-  /** Offer a newer release: install it (or open its download page), or (startup check only) skip this version. */
-  const promptUpdate = async (info: UpdateInfo, offerSkip: boolean) => {
-    const answer = await ask({
-      title: t("update.title", { version: info.latest }),
-      message: info.canInstall
-        ? `${t("update.message", { current: info.current, latest: info.latest })} ${t("update.installHint")}`
-        : t("update.message", { current: info.current, latest: info.latest }),
-      icon: <Download size={16} />,
-      wide: Boolean(info.notes.trim()),
-      body: info.notes.trim() ? (
-        <>
-          <div className="release-notes-label">{t("update.notes")}</div>
-          <ReleaseNotes notes={info.notes} lang={i18n.language} />
-        </>
-      ) : undefined,
-      okLabel: info.canInstall ? t("update.install") : t("update.download"),
-      cancelLabel: t("update.later"),
-      checkboxLabel: offerSkip ? t("update.skip") : undefined,
-    });
-    if (answer.ok && info.canInstall) void installUpdate(info);
-    else if (answer.ok) void backend.openExternal(info.url).catch((e) => setToast(String(e)));
-    else if (answer.checked) saveSettings({ ...settingsRef.current, skippedUpdateVersion: info.latest });
-  };
-  const promptUpdateRef = useRef(promptUpdate);
-  promptUpdateRef.current = promptUpdate;
-  /** "Check for Updates" from the More menu / palette: always answers, even when up to date or offline. */
-  const checkingUpdateRef = useRef(false);
-  const checkUpdateNow = () => {
-    if (checkingUpdateRef.current) return;
-    if (!isTauriRuntime()) {
-      setToast(t("update.failed", { error: "not in Tauri" }));
-      return;
-    }
-    checkingUpdateRef.current = true;
-    setToast(t("update.checking"));
-    void backend
-      .checkUpdate()
-      .then((info) => {
-        if (!info.available) {
-          setToast(t("update.upToDate", { version: info.current }));
-          return;
-        }
-        setToast(null);
-        return promptUpdateRef.current(info, false);
-      })
-      .catch((e) => setToast(t("update.failed", { error: String(e) })))
-      .finally(() => {
-        checkingUpdateRef.current = false;
-      });
-  };
 
   const runAction = (id: string): boolean => {
     const leaf = activeLeafRef.current;
@@ -1821,10 +1715,6 @@ export const App: React.FC = () => {
       case "window.lock":
         setLocked(true);
         return true;
-      case "window.checkUpdate":
-        if (!isMainWindow) inMainWindow(id);
-        else checkUpdateNow();
-        return true;
       default: {
         // Quick commands listed in the command palette.
         const quick = id.startsWith("quick:") ? quickCommandsRef.current.find((q) => `quick:${q.id}` === id) : undefined;
@@ -1839,32 +1729,11 @@ export const App: React.FC = () => {
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
-  // Update check (main window only): once per start, a few seconds in. Offline stays silent.
-  useEffect(() => {
-    if (!isMainWindow || !syncLoaded || !isTauriRuntime()) return;
-    if (!updateCheckEnabled(settingsRef.current)) return;
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      void backend
-        .checkUpdate()
-        .then((info) => {
-          if (cancelled || !shouldPromptUpdate(info, settingsRef.current)) return;
-          return promptUpdateRef.current(info, true);
-        })
-        .catch(() => undefined);
-    }, UPDATE_CHECK_DELAY_MS);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isMainWindow, syncLoaded]);
-
   // Plugin updates (main window only): ask every configured store once per start, after a startup
   // sync had its chance to bring in plugins and stores. Failures show on the store page, not here.
   useEffect(() => {
     if (!isMainWindow || !syncLoaded || !isTauriRuntime()) return;
-    const timer = window.setTimeout(() => void pluginStores.checkForUpdates().catch(() => undefined), UPDATE_CHECK_DELAY_MS);
+    const timer = window.setTimeout(() => void pluginStores.checkForUpdates().catch(() => undefined), PLUGIN_UPDATE_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [isMainWindow, syncLoaded]);
 
@@ -3096,7 +2965,6 @@ export const App: React.FC = () => {
               if (activeLeaf) paneExtras.onDisconnect(activeLeaf.paneId);
             }}
             onOpenSettings={() => openSettings("general")}
-            onCheckUpdate={() => runAction("window.checkUpdate")}
             channelCount={Object.keys(syncChannels).length}
             hidden={settings.toolbarHidden ?? DEFAULT_TOOLBAR_HIDDEN}
             onOpenPalette={() => setPaletteOpen(true)}
@@ -3443,7 +3311,6 @@ export const App: React.FC = () => {
           onAgentHooksLocal={(install) => agentHooks(null, install)}
           localHookStatus={() => agentHookStatus(null)}
           onTestNotification={() => void backend.showNotification(t("agent.notify.done", { app: "Claude Code" }), t("agent.testNotifyBody"), "test")}
-          onInstallUpdate={(info) => void installUpdateRef.current(info)}
           onClose={() => setSettingsModalOpen(false)}
           onSave={(next) => {
             saveSettings(next);
@@ -3591,13 +3458,6 @@ export const App: React.FC = () => {
       )}
 
       {toast && <div className="app-toast">{toast}</div>}
-      {updateProgress && (
-        <UpdateProgressCard
-          version={updateProgress.version}
-          progress={updateProgress.progress}
-          onCancel={() => void backend.cancelUpdate()}
-        />
-      )}
       {isMainWindow && !settingsModalOpen && <PluginUpdateNotice onOpen={() => { setSettingsTab("plugins"); setSettingsModalOpen(true); }} />}
 
       {shareDialogLeaf && <ShareDialog paneId={shareDialogLeaf.paneId} title={tabTitle(shareDialogLeaf)} />}

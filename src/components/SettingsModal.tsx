@@ -5,7 +5,7 @@ import { backend } from "../services/backend";
 import { Globe, Keyboard, Monitor, Mouse, Palette, PanelTop, Puzzle, RefreshCw, ScrollText, Search, Settings2, TerminalSquare, Waypoints, X, Zap } from "lucide-react";
 import { findSettingElement, searchSettings, type SettingsSearchHit } from "../utils/settingsSearch";
 import { closeActionOf, withCloseAction, type CloseAction } from "../utils/closeAction";
-import type { AppSettings, HttpProxyMode, HttpProxySettings, SessionConfig, SyncCategory, ThemeDefinition, UpdateInfo } from "../types/domain";
+import type { AppSettings, HttpProxyMode, HttpProxySettings, SessionConfig, SyncCategory, ThemeDefinition } from "../types/domain";
 import { LogTransferSettings, MouseSettingsEditor, TerminalSettings, XServerSettingsEditor } from "./SettingsTerminal";
 
 import { PluginManager } from "./StatusPlugins";
@@ -56,8 +56,6 @@ interface SettingsModalProps {
   onTestNotification: () => void;
   /** Imported / synced data was written to this computer. */
   onConfigApplied?: (categories: SyncCategory[]) => void;
-  /** Download and install an update the check found (`canInstall`). */
-  onInstallUpdate?: (info: UpdateInfo) => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -73,7 +71,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   localHookStatus,
   onTestNotification,
   onConfigApplied,
-  onInstallUpdate,
   sessions = [],
 }) => {
   // Hook install status on this computer (undefined while reading).
@@ -614,17 +611,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </select>
           </label>
 
-          <h4 className="section-heading">{t("update.section")}</h4>
-          <label className="checkbox-row">
-            <input
-              type="checkbox"
-              checked={draft.checkUpdates !== false}
-              onChange={(e) => setDraft({ ...draft, checkUpdates: e.target.checked })}
-            />
-            <span>{t("update.checkAtStartup")}</span>
-          </label>
-          <UpdateCheckRow onInstall={onInstallUpdate} />
-
           <h4 className="section-heading">{t("httpProxy.section")}</h4>
           <HttpProxyEditor
             value={draft.httpProxy ?? { mode: "system" }}
@@ -738,47 +724,3 @@ const HttpProxyEditor: React.FC<{ value: HttpProxySettings; onChange: (v: HttpPr
   );
 };
 
-/** "Check now" with the result inline: up to date, a newer release (install / download) or the error. */
-const UpdateCheckRow: React.FC<{ onInstall?: (info: UpdateInfo) => void }> = ({ onInstall }) => {
-  const { t } = useTranslation();
-  const [state, setState] = useState<
-    { kind: "idle" } | { kind: "checking" } | { kind: "done"; info: UpdateInfo } | { kind: "failed"; error: string }
-  >({ kind: "idle" });
-  const [version, setVersion] = useState("");
-  useEffect(() => {
-    void backend.appVersion().then(setVersion);
-  }, []);
-  const check = () => {
-    setState({ kind: "checking" });
-    backend
-      .checkUpdate()
-      .then((info) => setState({ kind: "done", info }))
-      .catch((e) => setState({ kind: "failed", error: String(e) }));
-  };
-  return (
-    <div className="agent-hooks-row">
-      {version && <span className="adv-hint">{t("update.currentVersion", { version })}</span>}
-      <button type="button" className="btn-secondary" disabled={state.kind === "checking"} onClick={check}>
-        {state.kind === "checking" ? t("update.checking") : t("update.checkNow")}
-      </button>
-      {state.kind === "done" && !state.info.available && (
-        <span className="adv-hint">{t("update.upToDate", { version: state.info.current })}</span>
-      )}
-      {state.kind === "done" && state.info.available && (
-        <>
-          <span className="adv-hint">{t("update.message", { current: state.info.current, latest: state.info.latest })}</span>
-          {state.info.canInstall && onInstall ? (
-            <button type="button" className="btn-primary" onClick={() => onInstall(state.info)}>
-              {t("update.install")}
-            </button>
-          ) : (
-            <button type="button" className="btn-primary" onClick={() => void backend.openExternal(state.info.url)}>
-              {t("update.download")}
-            </button>
-          )}
-        </>
-      )}
-      {state.kind === "failed" && <span className="adv-hint">{t("update.failed", { error: state.error })}</span>}
-    </div>
-  );
-};

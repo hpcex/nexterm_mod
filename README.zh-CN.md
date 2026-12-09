@@ -110,7 +110,7 @@
 - **云同步与版本恢复**：支持同步至 **S3 兼容存储、WebDAV、GitHub Gist、本地/网络文件夹**，提供冲突合并、历史版本回滚与加密导出/导入（PBKDF2 + AES-256-GCM）；本机专属配置自动隔离。
 - **一键迁移**：支持从 **WindTerm**（含可选密码、快捷命令与配色）、`~/.ssh/config`、**Xshell**、**MobaXterm**、**SecureCRT** 与 **FinalShell** 导入会话，从 **Navicat**、**dbx** 导入数据库连接。
 - **安全与运维工具**：凭据管理器（多会话共用密钥/密码）；本机凭据与敏感配置经 Windows DPAPI 加密；Linux SSH 会话内置「服务器资源」实时监控面板。
-- **个性化与维护**：20 套内置主题 + 自定义主题 + 终端背景图（可透过终端、数据库与文件管理窗格半透明显示）；可自定义快捷键、工具栏、中英文界面与设置搜索（`Ctrl+F`）；支持 GitHub Releases 应用内自动更新（校验 SHA-256）与应用代理设置。
+- **个性化与维护**：20 套内置主题 + 自定义主题 + 终端背景图（可透过终端、数据库与文件管理窗格半透明显示）；可自定义快捷键、工具栏、中英文界面与设置搜索（`Ctrl+F`）；支持应用代理设置。
 
 ### 插件（实验版）
 
@@ -172,7 +172,7 @@ cd nexterm
 npm install
 
 npm run tauri:dev      # 开发模式
-npm run tauri:build    # 生产构建 → src-tauri/target/release/nexterm.exe（构建前请退出已运行的实例）
+npm run tauri:build    # 生产构建 → src-tauri/target/release/nexterm.exe（仅 exe，不生成安装包；构建前请退出已运行的实例）
 ```
 
 运行测试：

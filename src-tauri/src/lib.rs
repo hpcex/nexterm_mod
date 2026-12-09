@@ -59,7 +59,6 @@ pub mod tcp_conn;
 pub mod telnet_conn;
 pub mod term_capture;
 pub mod transfer;
-pub mod update;
 pub mod node_upgrade;
 pub mod window_at;
 pub mod window_opacity;
@@ -835,12 +834,6 @@ fn restart_app(app: AppHandle) {
     app.request_restart();
 }
 
-/// Newest GitHub release compared with this build.
-#[tauri::command]
-async fn check_update() -> Result<crate::update::UpdateInfo, String> {
-    crate::update::check().await
-}
-
 /// Settings' proxy "Test": reaches GitHub with the proxy as entered (not yet saved), in ms.
 #[tauri::command]
 async fn test_http_proxy(mode: String, url: String) -> Result<u64, String> {
@@ -850,31 +843,6 @@ async fn test_http_proxy(mode: String, url: String) -> Result<u64, String> {
         _ => crate::http_proxy::ProxyMode::System,
     };
     crate::http_proxy::test(proxy).await
-}
-
-/// Downloads the update the last check offered (`can_install`), with `update-progress` events.
-#[tauri::command]
-async fn download_update(app: AppHandle) -> Result<(), String> {
-    use tauri::Emitter;
-    crate::update::download(|p| {
-        let _ = app.emit("update-progress", p);
-    })
-    .await
-}
-
-/// Stops the update download in progress (`download_update` then fails with "cancelled").
-#[tauri::command]
-fn cancel_update() {
-    crate::update::cancel();
-}
-
-/// Starts the downloaded update and quits; the new version starts when it is installed.
-#[tauri::command]
-fn apply_update(app: AppHandle) -> Result<(), String> {
-    crate::update::apply()?;
-    crate::xserver::stop();
-    app.exit(0);
-    Ok(())
 }
 
 /// Font families installed on this computer, for the terminal font picker.
@@ -2093,9 +2061,7 @@ pub fn run() {
             // Local copies of remote files edited in an earlier run, files dropped then.
             crate::sftp::edit_cleanup();
             let _ = std::fs::remove_dir_all(crate::transfer::staging_root());
-            // What an update left behind: the replaced exe, the downloaded setup.
-            crate::update::cleanup();
-            // Node programs stopped for that update come back (in the tray / hidden).
+            // Node programs stopped for a prior update come back (in the tray / hidden).
             crate::node_upgrade::relaunch_after_update();
 
             let show = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
@@ -2235,11 +2201,7 @@ pub fn run() {
             plugin_store::plugin_store_probe,
             plugin_store::plugin_store_index,
             plugin_store::plugin_store_fetch,
-            check_update,
             test_http_proxy,
-            download_update,
-            cancel_update,
-            apply_update,
             storage_location_info,
             storage_location_prompt,
             set_storage_location,

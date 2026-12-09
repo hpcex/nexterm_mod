@@ -608,11 +608,6 @@ export interface AppSettings {
   agentScreenDetect?: boolean;
   /** Windows notification when an agent finishes, needs approval or fails (default on). */
   agentNotify?: boolean;
-  /** Check GitHub for a newer release at startup (default on). */
-  checkUpdates?: boolean;
-  /** A release the user chose to skip: no startup prompt for it (a newer one prompts again). */
-  skippedUpdateVersion?: string;
-
   // ---- WindTerm parity (see utils/settingsDefaults.ts for the defaults) ----
 
   /** Ask before closing a tab with a live connection (terminal.askBeforeCloseTab). */
@@ -1114,18 +1109,6 @@ export type SyncChannel = "A" | "B" | "C" | "D";
  */
 export type SyncInputScope = "off" | "visible" | "all" | "channels";
 
-/** Result of the update check (Rust `update::UpdateInfo`). */
-export interface UpdateInfo {
-  current: string;
-  latest: string;
-  available: boolean;
-  url: string;
-  notes: string;
-  publishedAt?: string | null;
-  /** Can be downloaded and installed from the app (else: open `url`). */
-  canInstall: boolean;
-}
-
 /** Rust `http_proxy`: system (default) = environment variables, then the Windows proxy settings. */
 export type HttpProxyMode = "system" | "direct" | "custom";
 
@@ -1133,13 +1116,6 @@ export interface HttpProxySettings {
   mode: HttpProxyMode;
   /** For "custom": http://, https://, socks5:// or socks5h://; a bare host:port means http. */
   url?: string;
-}
-
-/** `update-progress` event while an update downloads (Rust `update::Progress`). */
-export interface UpdateProgress {
-  received: number;
-  /** 0 when the size is not known. */
-  total: number;
 }
 
 /** ADB session options (Rust `AdbConfig`). A WLAN device's address is `host` / `port`. */

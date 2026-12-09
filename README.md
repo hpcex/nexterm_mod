@@ -110,7 +110,7 @@ It keeps WindTerm's productive workflow (session tree, nested splits, quick comm
 - **Cloud Sync & Versioned Backups**: Sync sessions, commands, themes, settings, history, and plugins to **S3-compatible storage, WebDAV, GitHub Gist, or a local/network folder**, with conflict resolution, point-in-time restore, and password-encrypted export/import (PBKDF2 + AES-256-GCM). Machine-local settings stay local.
 - **Easy Migration**: One-click import from **WindTerm** (including optional credentials, quick commands, and themes), `~/.ssh/config`, **Xshell**, **MobaXterm**, **SecureCRT**, and **FinalShell**, plus database connections from **Navicat** and **dbx**.
 - **Security & Ops**: Shared **Credential Manager** across SSH / RDP / VNC sessions and jump hosts; local secrets encrypted with Windows DPAPI; built-in **Server Resources** panel (CPU, RAM, network, disk, uptime) for Linux SSH panes.
-- **Customization & Maintenance**: 20 built-in themes + custom theme editor + synced terminal background image (translucent through terminal, database, and file manager panes); customizable shortcuts, toolbar, English / Simplified Chinese UI, searchable settings (`Ctrl+F`), SHA-256-verified in-app updater, and app proxy settings.
+- **Customization & Maintenance**: 20 built-in themes + custom theme editor + synced terminal background image (translucent through terminal, database, and file manager panes); customizable shortcuts, toolbar, English / Simplified Chinese UI, searchable settings (`Ctrl+F`), and app proxy settings.
 
 ### Plugins (Experimental)
 
@@ -172,7 +172,7 @@ cd nexterm
 npm install
 
 npm run tauri:dev      # development mode
-npm run tauri:build    # release build -> src-tauri/target/release/nexterm.exe (quit running nexterm.exe first)
+npm run tauri:build    # release build -> src-tauri/target/release/nexterm.exe only (no installer; quit running nexterm.exe first)
 ```
 
 Run tests:

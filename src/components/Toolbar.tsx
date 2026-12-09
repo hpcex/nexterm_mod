@@ -81,8 +81,6 @@ interface ToolbarProps {
   onOpenRemoteSettings: () => void;
   /** Right-click on the toolbar: customize. */
   onCustomize: () => void;
-  /** "Check for Updates" in the More menu. */
-  onCheckUpdate: () => void;
   channelCount: number;
   onOpenPalette: () => void;
   /** Recent quick connect addresses, offered while typing. */
@@ -128,7 +126,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   onToggleRemote,
   onOpenRemoteSettings,
   onCustomize,
-  onCheckUpdate,
   channelCount,
   onOpenPalette,
   quickHistory,
@@ -221,7 +218,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
       ...(items.length ? [{ type: "separator" } as MenuItem] : []),
       { label: t("toolbar.customize"), onClick: onCustomize },
       { type: "separator" },
-      { label: t("actions.window.checkUpdate"), shortcut: keymap["window.checkUpdate"], onClick: onCheckUpdate },
       ...(appVersion ? [{ label: t("update.currentVersion", { version: appVersion }), disabled: true } as MenuItem] : []),
     ]);
   };
