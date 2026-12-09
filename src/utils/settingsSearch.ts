@@ -34,6 +34,8 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     "settingsModal.theme",
     "settingsModal.fontFamily",
     "settingsModal.fontSize",
+    "settingsModal.sidebarFontSize",
+    "settingsModal.quickCommandFontSize",
     "settingsModal.cursorStyle",
     "settingsModal.scrollback",
     "fullHistory.enabled",

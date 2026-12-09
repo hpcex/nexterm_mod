@@ -170,6 +170,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   themeId: "dige-black",
   fontFamily: "'Cascadia Mono', Consolas, 'Roboto Mono', 'Microsoft YaHei UI', monospace",
   fontSize: 14,
+  sidebarFontSize: 12.5,
+  quickCommandFontSize: 11.5,
   scrollback: 10000,
   cursorBlink: false,
   cursorStyle: "block",
@@ -332,6 +334,17 @@ export const App: React.FC = () => {
     applyThemeCssVars(activeTheme);
     if (currentWindowLabel() === "main") void backend.setWindowBackground();
   }, [activeTheme, themeReady]);
+
+  // GUI font sizes: the CSS falls back to the built-in sizes when a setting is missing.
+  useEffect(() => {
+    const root = document.documentElement;
+    const sidebar = settings.sidebarFontSize ?? 12.5;
+    const quick = settings.quickCommandFontSize ?? 11.5;
+    root.style.setProperty("--sidebar-font-size", `${sidebar}px`);
+    root.style.setProperty("--sidebar-folder-font-size", `${sidebar - 0.5}px`);
+    root.style.setProperty("--sidebar-sub-font-size", `${Math.max(9, sidebar - 2)}px`);
+    root.style.setProperty("--quick-command-font-size", `${quick}px`);
+  }, [settings.sidebarFontSize, settings.quickCommandFontSize]);
 
   // Keep i18n language in sync with persisted settings (default zh-CN)
   useEffect(() => {

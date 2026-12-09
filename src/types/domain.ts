@@ -537,6 +537,10 @@ export interface AppSettings {
   themeId: string;
   fontFamily: string;
   fontSize: number;
+  /** Font size (px) for names in the session sidebar; missing = 12.5. */
+  sidebarFontSize?: number;
+  /** Font size (px) for quick command chips; missing = 11.5. */
+  quickCommandFontSize?: number;
   scrollback: number;
   cursorBlink: boolean;
   cursorStyle: "block" | "underline" | "bar";

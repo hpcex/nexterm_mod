@@ -375,6 +375,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </label>
           </div>
 
+          <div className="form-grid-2">
+            <label className="field">
+              <span>{t("settingsModal.sidebarFontSize")}</span>
+              <NumberInput
+                min={9}
+                max={20}
+                value={draft.sidebarFontSize ?? 12.5}
+                onChange={(sidebarFontSize) => setDraft({ ...draft, sidebarFontSize })}
+              />
+            </label>
+
+            <label className="field">
+              <span>{t("settingsModal.quickCommandFontSize")}</span>
+              <NumberInput
+                min={9}
+                max={20}
+                value={draft.quickCommandFontSize ?? 11.5}
+                onChange={(quickCommandFontSize) => setDraft({ ...draft, quickCommandFontSize })}
+              />
+            </label>
+          </div>
+
           <label className="checkbox-row" title={t("fullHistory.enabledTip")}>
             <input
               type="checkbox"
