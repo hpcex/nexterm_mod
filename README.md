@@ -6,7 +6,7 @@ English | [简体中文](README.zh-CN.md)
 
 **Nexterm** is a fast, modern all-in-one terminal and ops client for Windows, built with Rust, Tauri v2, React, and [xterm.js](https://xtermjs.org), combining **multi-protocol terminals, remote desktops (RDP / VNC), a database client, and file management** in one workspace.
 
-It keeps WindTerm's productive workflow (session tree, nested splits, quick commands, one-click migration) and adds deep tooling for daily engineering, ops, and AI agents. Windows 10 / 11 only · v`0.4.0` ([Download Releases](https://github.com/rty813/nexterm/releases)).
+It keeps WindTerm's productive workflow (session tree, nested splits, quick commands, one-click migration) and adds deep tooling for daily engineering, ops, and AI agents. Windows 10 / 11 only · v`0.4.1` ([Download Releases](https://github.com/rty813/nexterm/releases)).
 
 ![Nexterm main window: session tree, split panes running htop and Claude Code, SFTP file browser, quick-command bar](docs/media/screenshot.jpg)
 

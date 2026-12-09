@@ -6,7 +6,7 @@
 
 **Nexterm** 是一款高性能 Windows 一体化终端与运维客户端，基于 Rust + Tauri v2 + React + [xterm.js](https://xtermjs.org) 构建，集**多协议终端、远程桌面（RDP / VNC）、数据库客户端与文件管理**于一体。
 
-延续 WindTerm 的高效交互（会话树、嵌套分屏、快捷命令、一键迁移），面向日常开发、运维与 AI 协同场景打造。仅支持 Windows 10 / 11，当前版本 `0.4.0`（[下载发布版](https://github.com/rty813/nexterm/releases)）。
+延续 WindTerm 的高效交互（会话树、嵌套分屏、快捷命令、一键迁移），面向日常开发、运维与 AI 协同场景打造。仅支持 Windows 10 / 11，当前版本 `0.4.1`（[下载发布版](https://github.com/rty813/nexterm/releases)）。
 
 ![Nexterm 主界面：会话树、分屏运行 htop 与 Claude Code、SFTP 文件浏览器、快捷命令栏](docs/media/screenshot.jpg)
 

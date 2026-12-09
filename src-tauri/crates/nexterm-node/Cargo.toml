@@ -1,6 +1,6 @@
 [package]
 name = "nexterm-node"
-version = "0.4.0"
+version = "0.4.1"
 license = "MIT OR Apache-2.0"
 description = "Nexterm remote node: lets trusted Nexterm clients use this machine's network and devices"
 authors = ["Nexterm Contributors"]
