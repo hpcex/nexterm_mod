@@ -38,7 +38,6 @@ import { QuickIcon } from "./QuickIcon";
 import { IconPickerDialog } from "./IconPicker";
 import { ProtocolBadge } from "./ProtocolBadge";
 import { NodeMark } from "./NodeMark";
-import { sessionTargetSummary } from "../utils/sessionSummary";
 import { compactMenu, useContextMenu } from "./ContextMenu";
 import { SESSION_MIME } from "./TabBar";
 import { PluginSessionSources } from "./PluginSessions";
@@ -537,11 +536,6 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
     const isSelected = s.id === selectedSessionId;
     const hintKey = `session:${s.id}`;
     const open = openState[s.id];
-    const subtext = sessionTargetSummary(s);
-    const used = usage[s.id];
-    const usedText = used
-      ? t("sidebar.usedInfo", { count: used.count, time: new Date(used.lastUsed).toLocaleString() })
-      : t("sidebar.neverUsed");
 
     return (
       <div
@@ -578,7 +572,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
             { label: t("sidebar.manager"), onClick: onOpenManager },
           ]);
         }}
-        title={`${open ? t("sidebar.openHint", { count: open.count }) : t("sidebar.doubleClickHint")} (${subtext})\n${usedText}`}
+        title={s.label}
       >
         <span className="session-icon">
           {s.icon ? <QuickIcon icon={s.icon} size={13} /> : <ProtocolBadge protocol={s.protocol} db={s.db} files={s.files} size={13} />}
@@ -587,7 +581,6 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
         </span>
         <div className="session-row-text">
           <span className="session-row-label">{s.label}</span>
-          <span className="session-row-sub">{subtext}</span>
         </div>
         {showHoverActions && (
           <div className="session-row-actions" onClick={(e) => e.stopPropagation()}>
@@ -756,7 +749,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
                     className="tree-session-row quick-history-row"
                     style={{ paddingLeft: "28px" }}
                     tabIndex={0}
-                    title={t("sidebar.quickHistoryHint")}
+                    title={raw}
                     onDoubleClick={() => onQuickConnect(raw)}
                     onKeyDown={(e) => e.key === "Enter" && onQuickConnect(raw)}
                     onContextMenu={(e) =>
@@ -773,7 +766,6 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
                     </span>
                     <div className="session-row-text">
                       <span className="session-row-label mono">{raw}</span>
-                      <span className="session-row-sub">{t("sidebar.quickConnected")}</span>
                     </div>
                     {showHoverActions && (
                       <div className="session-row-actions" onClick={(e) => e.stopPropagation()}>

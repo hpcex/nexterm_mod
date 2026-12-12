@@ -55,12 +55,12 @@ export function PluginSessionSources({filter, selectedId, onSelect, openState, o
             const itemKey = sessionSourceKey(source.pluginId, source.id, item.id);
             const open = openState[itemKey];
             const connecting = source.connecting === item.id;
-            return <div key={item.id} aria-busy={connecting} className={`tree-session-row plugin-source-session ${selectedId === itemKey ? "selected" : ""} ${open ? "is-open" : ""} ${connecting ? "is-connecting" : ""}`} tabIndex={0} aria-label={item.label} title={`${item.label}\n${item.description ?? ""}\n${source.pluginName}${open ? ` · ${t("plugin.openCount", {count: open.count})}` : ""}`} onClick={() => onSelect(itemKey)} onDoubleClick={event => activate(item, event.ctrlKey || event.metaKey)} onKeyDown={event => {if (event.key === "Enter") {event.preventDefault(); activate(item, event.ctrlKey || event.metaKey);}}} onContextMenu={event => {
+            return <div key={item.id} aria-busy={connecting} className={`tree-session-row plugin-source-session ${selectedId === itemKey ? "selected" : ""} ${open ? "is-open" : ""} ${connecting ? "is-connecting" : ""}`} tabIndex={0} aria-label={item.label} title={item.label} onClick={() => onSelect(itemKey)} onDoubleClick={event => activate(item, event.ctrlKey || event.metaKey)} onKeyDown={event => {if (event.key === "Enter") {event.preventDefault(); activate(item, event.ctrlKey || event.metaKey);}}} onContextMenu={event => {
               onSelect(itemKey);
               openMenu(event, [...(open ? [{label: t("plugin.switchTo"), onClick: () => onFocus(itemKey)}] : []), {label: open ? t("plugin.connectAnother") : t("plugin.connect"), onClick: () => activate(item, true)}]);
             }}>
               <span className="session-icon"><ProtocolBadge protocol="ssh" size={13} />{open && <span className={`session-open-dot status-${open.status}`} />}</span>
-              <div className="session-row-text"><span className="session-row-label">{item.label}</span><span className="session-row-sub">{item.description ?? source.title}</span></div>
+              <div className="session-row-text"><span className="session-row-label">{item.label}</span></div>
               <div className="session-row-actions" onClick={event => event.stopPropagation()}><button type="button" className="icon-btn-xs" title={open ? t("plugin.switchTo") : t("plugin.connect")} aria-label={t("plugin.connectItem", {label: item.label})} disabled={source.busy || plugins.locked} onClick={event => activate(item, event.ctrlKey || event.metaKey)}>{connecting ? <LoaderCircle size={11} className="plugin-session-spinner" /> : <Play size={11} />}</button></div>
             </div>;
           })}

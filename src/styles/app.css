@@ -568,7 +568,8 @@ textarea {
 }
 
 .tree-session-row {
-  min-height: 38px;
+  min-height: 28px;
+  padding-block: 3px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -587,8 +588,8 @@ textarea {
   content: "";
   position: absolute;
   left: 0;
-  top: 9px;
-  bottom: 9px;
+  top: 5px;
+  bottom: 5px;
   width: 3px;
   border-radius: 0 3px 3px 0;
   background: var(--accent);
@@ -604,14 +605,6 @@ textarea {
 .session-row-label {
   color: var(--fg-strong);
   font-size: var(--sidebar-font-size, 12.5px);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.session-row-sub {
-  color: var(--fg-muted);
-  font-size: var(--sidebar-sub-font-size, 10.5px);
-  font-family: var(--font-mono);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

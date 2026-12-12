@@ -80,7 +80,7 @@ export function AdbDeviceSource({
               key={d.serial}
               className={`tree-session-row plugin-source-session ${ready ? "" : "is-disabled"}`}
               tabIndex={0}
-              title={`${d.serial}\n${d.product}${ready ? "" : `\n${t(`adb.state.${d.state.split(" ")[0]}`, { defaultValue: d.state })}`}`}
+              title={ready ? adbDeviceLabel(d) : `${adbDeviceLabel(d)} · ${t(`adb.state.${d.state.split(" ")[0]}`, { defaultValue: d.state })}`}
               onDoubleClick={() => ready && onOpen(session)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && ready) onOpen(session);
@@ -104,10 +104,6 @@ export function AdbDeviceSource({
               </span>
               <div className="session-row-text">
                 <span className="session-row-label">{adbDeviceLabel(d)}</span>
-                <span className="session-row-sub">
-                  {d.serial}
-                  {ready ? "" : ` · ${t(`adb.state.${d.state.split(" ")[0]}`, { defaultValue: d.state })}`}
-                </span>
               </div>
               <div className="session-row-actions" onClick={(e) => e.stopPropagation()}>
                 {isNetworkSerial(d.serial) && (
