@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Cpu, Download, GitBranch, Plus, SquareTerminal, Terminal } from "lucide-react";
+import appIcon from "../../app-icon.svg";
 import type {
   AppSettings,
   LayoutNode,
@@ -237,7 +238,9 @@ export const SplitWorkspace: React.FC<SplitWorkspaceProps> = ({
       <div className="workspace-empty" data-drop-stage {...dropHandlers}>
         {hintBox}
         <div className="empty-card">
-          <div className="empty-logo">&gt;_</div>
+          <div className="empty-logo">
+            <img src={appIcon} alt="Nexterm" draggable={false} />
+          </div>
           <h2>Nexterm</h2>
           <p className="empty-subtitle">{t("workspace.subtitle")}</p>
           <div className="empty-grid">

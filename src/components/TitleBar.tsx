@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Copy, Minus, Pin, Square, X } from "lucide-react";
 import { isTauriRuntime } from "../services/backend";
+import appIcon from "../../app-icon.svg";
 
 /** When the user last started dragging the window by our title bar (for docking). */
 let titleDragAt = 0;
@@ -82,7 +83,9 @@ export const TitleBar: React.FC<{
 
   return (
     <div className="app-titlebar" onMouseDown={onMouseDown} onContextMenu={(e) => e.preventDefault()}>
-      <div className="titlebar-logo">&gt;_</div>
+      <div className="titlebar-logo">
+        <img src={appIcon} alt="Nexterm" draggable={false} />
+      </div>
       <div className="titlebar-content">{children ?? <span className="titlebar-title">{title}</span>}</div>
       {status}
       {desktop && (

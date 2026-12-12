@@ -1080,20 +1080,18 @@ textarea {
   text-align: left;
 }
 .empty-logo {
-  width: 44px;
-  height: 44px;
+  width: 48px;
+  height: 48px;
   margin: 0 0 18px;
-  border-radius: 12px;
-  background: var(--accent);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 8px 24px -8px var(--accent-line);
-  color: #fff;
-  font-family: var(--font-mono);
-  font-size: 17px;
-  font-weight: 700;
-  letter-spacing: -1px;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+.empty-logo img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.35));
 }
 .empty-card h2 {
   color: var(--fg-strong);
@@ -3282,21 +3280,18 @@ html.ctxmenu-host #root {
   user-select: none;
 }
 .titlebar-logo {
-  width: 26px;
-  height: 26px;
-  margin: 0 6px 0 10px;
+  width: 28px;
+  height: 28px;
+  margin: 0 5px 0 9px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--r-sm);
-  background: var(--accent);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 2px 8px -2px var(--accent-line);
-  font-family: var(--font-mono);
-  font-weight: 700;
-  font-size: 11px;
-  letter-spacing: -0.5px;
-  color: #fff;
+}
+.titlebar-logo img {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 .titlebar-content {
   flex: 1;
