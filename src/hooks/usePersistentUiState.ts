@@ -10,6 +10,8 @@ export interface UiState {
   quickBarRows: number;
   /** Collapsed sidebar sections ("recent", ...). */
   sidebarRecentOpen: boolean;
+  /** Collapsed session group paths (`fullPath -> true`), restored on next start. */
+  sidebarCollapsed: Record<string, boolean>;
   /** Side panels left open at exit, reopened on the next start. */
   senderOpen: boolean;
   historyOpen: boolean;
@@ -25,6 +27,7 @@ export const UI_DEFAULTS: UiState = {
   quickBarOpen: true,
   quickBarRows: 1,
   sidebarRecentOpen: true,
+  sidebarCollapsed: {},
   senderOpen: false,
   historyOpen: false,
   filesOpen: false,
@@ -39,12 +42,19 @@ export function mergeUiState(cur: UiState, saved: unknown): UiState {
   const src = saved as Record<string, unknown>;
   const next = { ...cur };
   for (const key of Object.keys(UI_DEFAULTS) as (keyof UiState)[]) {
-    if (key === "sidebarWidth" || key === "quickBarRows") continue;
+    if (key === "sidebarWidth" || key === "quickBarRows" || key === "sidebarCollapsed") continue;
     if (typeof src[key] === "boolean") (next as Record<string, unknown>)[key] = src[key];
   }
   const width = Number(src.sidebarWidth);
   if (Number.isFinite(width) && width > 0) next.sidebarWidth = Math.min(480, Math.max(190, width));
   if (typeof src.quickBarRows === "number") next.quickBarRows = clampQuickBarRows(src.quickBarRows);
+  if (src.sidebarCollapsed && typeof src.sidebarCollapsed === "object" && !Array.isArray(src.sidebarCollapsed)) {
+    const collapsed: Record<string, boolean> = {};
+    for (const [k, v] of Object.entries(src.sidebarCollapsed as Record<string, unknown>)) {
+      if (v === true) collapsed[k] = true;
+    }
+    next.sidebarCollapsed = collapsed;
+  }
   return next;
 }
 
@@ -84,6 +94,7 @@ export function usePersistentUiState(persist: boolean) {
     setQuickBarOpen: set("quickBarOpen"),
     setQuickBarRows: set("quickBarRows"),
     setSidebarRecentOpen: set("sidebarRecentOpen"),
+    setSidebarCollapsed: set("sidebarCollapsed"),
     setSenderOpen: set("senderOpen"),
     setHistoryOpen: set("historyOpen"),
     setFilesOpen: set("filesOpen"),

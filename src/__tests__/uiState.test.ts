@@ -32,4 +32,12 @@ describe("mergeUiState", () => {
     expect(mergeUiState(UI_DEFAULTS, { quickBarRows: 50 }).quickBarRows).toBe(8);
     expect(mergeUiState(UI_DEFAULTS, { quickBarRows: "2" }).quickBarRows).toBe(1);
   });
+
+  it("restores collapsed session folder paths and ignores invalid entries", () => {
+    const next = mergeUiState(UI_DEFAULTS, {
+      sidebarCollapsed: { "交换机": true, "核心": false, "异常": "yes" },
+    });
+    expect(next.sidebarCollapsed).toEqual({ "交换机": true });
+    expect(mergeUiState(UI_DEFAULTS, { sidebarCollapsed: ["交换机"] }).sidebarCollapsed).toEqual({});
+  });
 });

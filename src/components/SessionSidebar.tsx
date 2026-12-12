@@ -104,6 +104,9 @@ interface SessionSidebarProps {
    * after the move) when dropped before / after another folder. false when it did not happen.
    */
   onPlaceGroup?: (path: string, parent: string, order?: string[]) => Promise<boolean>;
+  /** Persisted collapsed folder paths (`fullPath -> true`). */
+  collapsedPaths?: Record<string, boolean>;
+  onCollapsedPathsChange?: (updater: (prev: Record<string, boolean>) => Record<string, boolean>) => void;
 }
 
 const EMPTY_FOLDERS: SessionFolders = {};
@@ -142,11 +145,25 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
   onSetSessionIcon,
   onMoveSession,
   onPlaceGroup,
+  collapsedPaths: controlledCollapsedPaths,
+  onCollapsedPathsChange,
 }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
   const [filter, setFilter] = useState("");
-  const [collapsedPaths, setCollapsedPaths] = useState<Record<string, boolean>>({});
+  const [localCollapsedPaths, setLocalCollapsedPaths] = useState<Record<string, boolean>>({});
+  const collapsedPaths = controlledCollapsedPaths ?? localCollapsedPaths;
+  const setCollapsedPaths = (updater: (prev: Record<string, boolean>) => Record<string, boolean>) => {
+    const clean = (prev: Record<string, boolean>) => {
+      const next: Record<string, boolean> = {};
+      for (const [k, v] of Object.entries(updater(prev))) {
+        if (v) next[k] = true;
+      }
+      return next;
+    };
+    if (onCollapsedPathsChange) onCollapsedPathsChange(clean);
+    else setLocalCollapsedPaths(clean);
+  };
   /** The group being renamed in place, and the typed name. */
   const [renaming, setRenaming] = useState<{ path: string; name: string } | null>(null);
   const renameError = renaming ? groupNameError(renaming.name) : null;

@@ -225,6 +225,7 @@ export const App: React.FC = () => {
     setSidebarWidth,
     setQuickBarOpen,
     setQuickBarRows,
+    setSidebarCollapsed,
     setSenderOpen,
     setHistoryOpen,
     setFilesOpen,
@@ -3044,6 +3045,8 @@ export const App: React.FC = () => {
                 onSetSessionIcon={setSessionIcon}
                 onMoveSession={dragSession}
                 onPlaceGroup={placeGroup}
+                collapsedPaths={ui.sidebarCollapsed}
+                onCollapsedPathsChange={setSidebarCollapsed}
               />
             </div>
             <div
