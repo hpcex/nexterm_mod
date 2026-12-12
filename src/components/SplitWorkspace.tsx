@@ -357,7 +357,6 @@ export const SplitWorkspace: React.FC<SplitWorkspaceProps> = ({
               tabMarks={extras.tabMarks}
               agentStates={extras.agentStates}
               hostnames={settings.tabHostname !== false ? extras.hostnames : undefined}
-              runningCommands={settings.tabCommand !== false ? extras.runningCommands : undefined}
               commandWatches={extras.commandWatches}
               onToggleCommandWatch={groupActions.onToggleCommandWatch}
               onActivateGroup={() => groupActions.onActivateGroup(group.id)}

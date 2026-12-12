@@ -58,7 +58,7 @@ import { SessionSidebar, type SessionOpenState } from "./components/SessionSideb
 import { SplitWorkspace, TABBAR_H, type GroupActions } from "./components/SplitWorkspace";
 import { QuickBar } from "./components/QuickBar";
 import { QuickCommandManager, type QuickManagerTarget } from "./components/QuickCommandManager";
-import { quickPayload } from "./utils/quickCommands";
+import { quickPayload, rememberQuickBarGroup } from "./utils/quickCommands";
 import { syncTargets } from "./utils/syncInput";
 import { SessionModal } from "./components/SessionModal";
 import { applyPaneSessionEdits, findSavedLogin, loginPatch, paneFormSession, hasSavedLogin, hasSavedPassword, rememberPaneLogin, savePaneProfile } from "./utils/paneSession";
@@ -225,7 +225,6 @@ export const App: React.FC = () => {
     setSidebarWidth,
     setQuickBarOpen,
     setQuickBarRows,
-    setSidebarRecentOpen,
     setSenderOpen,
     setHistoryOpen,
     setFilesOpen,
@@ -571,18 +570,6 @@ export const App: React.FC = () => {
       void backend.saveDataFile("quick_connect_history", next);
       return next;
     });
-  };
-  const forgetQuickConnect = (raw: string) => {
-    setQuickHistory((prev) => {
-      const next = prev.filter((x) => x !== raw);
-      void backend.saveDataFile("quick_connect_history", next);
-      return next;
-    });
-  };
-  const saveQuickConnect = (raw: string) => {
-    const parsed = parseQuickConnectInput(raw, nodeStore.nodes);
-    if (!parsed) return;
-    setSessionModalState({ open: true, editing: { ...parsed, group: t("sessionModal.defaultGroup") }, isNew: true });
   };
   useEffect(() => {
     void backend.loadDataFile<Record<string, { count: number; lastUsed: number }>>("session_usage").then((u) => u && setSessionUsage(u));
@@ -3033,13 +3020,6 @@ export const App: React.FC = () => {
                 onFocusSession={focusSessionTab}
                 onFocusPluginSession={focusPluginSession}
                 openState={sessionOpenState}
-                recentIds={recentSessionIds}
-                quickHistory={quickHistory}
-                onQuickConnect={(raw) => handleQuickConnect(raw, false)}
-                onSaveQuickConnect={saveQuickConnect}
-                onForgetQuickConnect={forgetQuickConnect}
-                recentOpen={ui.sidebarRecentOpen}
-                onToggleRecent={() => setSidebarRecentOpen((v) => !v)}
                 onOpenInSplit={(s) => openSessionInSplit(s, "horizontal")}
                 onCreateSession={() =>
                   setSessionModalState({ open: true, editing: null })
@@ -3111,19 +3091,6 @@ export const App: React.FC = () => {
           />
           </div>
           {!focusMode && isMainWindow && <PluginViews location="panel" />}
-
-          {!focusMode && quickBarOpen && (
-            <QuickBar
-              commands={allQuickCommands}
-              hasActivePane={Boolean(activeLeaf)}
-              onHidePluginCommand={(qc) => plugins.hide(qc.pluginId, qc.contributionId)}
-              bar={settings.quickBar ?? {}}
-              rows={ui.quickBarRows}
-              onRowsChange={setQuickBarRows}
-              onExecute={runQuickCommand}
-              onManage={(target) => setQuickManager(target ?? {})}
-            />
-          )}
         </main>
 
         {monitorOpen && (
@@ -3251,6 +3218,33 @@ export const App: React.FC = () => {
           />
         )}
       </div>
+
+      {!focusMode && quickBarOpen && (() => {
+        const sessionKey = activeLeaf
+          ? sessions.some((x) => x.id === activeLeaf.session.id)
+            ? `id:${activeLeaf.session.id}`
+            : `target:${historyKeyOf(activeLeaf.session)}`
+          : null;
+        return (
+          <QuickBar
+            commands={allQuickCommands}
+            hasActivePane={Boolean(activeLeaf)}
+            sessionKey={sessionKey}
+            onPickGroup={(group) =>
+              saveSettings({
+                ...settingsRef.current,
+                quickBar: rememberQuickBarGroup(settingsRef.current.quickBar, sessionKey, group),
+              })
+            }
+            onHidePluginCommand={(qc) => plugins.hide(qc.pluginId, qc.contributionId)}
+            bar={settings.quickBar ?? {}}
+            rows={ui.quickBarRows}
+            onRowsChange={setQuickBarRows}
+            onExecute={runQuickCommand}
+            onManage={(target) => setQuickManager(target ?? {})}
+          />
+        );
+      })()}
 
       {settingsPane && (
         <SessionModal

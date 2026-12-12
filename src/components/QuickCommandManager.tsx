@@ -12,6 +12,7 @@ import {
   moveInGroup,
   parseQuickIcon,
   quickGroups,
+  remapQuickBarSessionGroups,
   toEditor,
 } from "../utils/quickCommands";
 import { QuickIcon } from "./QuickIcon";
@@ -65,7 +66,8 @@ export const QuickCommandManager: React.FC<QuickCommandManagerProps> = ({
   const fallback = t("quickbar.defaultGroup");
 
   const [draft, setDraft] = useState<QuickCommand[]>(() => commands.map(forEditing));
-  const [opts, setOpts] = useState<Required<QuickBarSettings>>(() => ({
+  const [opts, setOpts] = useState<QuickBarSettings & { groups: string[]; multiGroups: boolean; groupTitles: boolean; sortAlpha: boolean }>(() => ({
+    ...bar,
     groups: quickGroups(commands, bar, fallback),
     multiGroups: bar.multiGroups ?? true,
     groupTitles: bar.groupTitles ?? true,
@@ -164,7 +166,13 @@ export const QuickCommandManager: React.FC<QuickCommandManagerProps> = ({
       setGroup(name);
       setSelectedId(null);
     } else {
-      setOpts((o) => ({ ...o, groups: groups.map((g) => (g === group ? name : g)) }));
+      setOpts((o) => ({
+        ...remapQuickBarSessionGroups(o, group, name),
+        groups: groups.map((g) => (g === group ? name : g)),
+        multiGroups: o.multiGroups,
+        groupTitles: o.groupTitles,
+        sortAlpha: o.sortAlpha,
+      }));
       setDraft((list) => list.map((c) => ((c.group || fallback) === group ? { ...c, group: name } : c)));
       setGroup(name);
     }
@@ -175,7 +183,13 @@ export const QuickCommandManager: React.FC<QuickCommandManagerProps> = ({
   const deleteGroup = () => {
     setDraft((list) => list.filter((c) => (c.group || fallback) !== group));
     const rest = groups.filter((g) => g !== group);
-    setOpts((o) => ({ ...o, groups: rest }));
+    setOpts((o) => ({
+      ...remapQuickBarSessionGroups(o, group, null),
+      groups: rest,
+      multiGroups: o.multiGroups,
+      groupTitles: o.groupTitles,
+      sortAlpha: o.sortAlpha,
+    }));
     setConfirmDeleteGroup(false);
     const next = rest[0] ?? fallback;
     setGroup(next);

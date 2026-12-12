@@ -9,15 +9,12 @@ import {
   Edit2,
   Folder,
   FolderPlus,
-  History,
   KeyRound,
   LayoutList,
   Play,
   Plus,
-  Save,
   Search,
   Trash2,
-  X,
 } from "lucide-react";
 import {
   buildSessionTree,
@@ -66,16 +63,6 @@ interface SessionSidebarProps {
   onFocusSession: (session: SessionConfig) => void;
   onFocusPluginSession: (key: string) => boolean;
   openState: Record<string, SessionOpenState>;
-  /** Saved sessions, most recently opened first. */
-  recentIds: string[];
-  quickHistory: string[];
-  onQuickConnect: (raw: string) => void;
-  /** Open the session editor prefilled from a quick connect address, to save it as a new session. */
-  onSaveQuickConnect: (raw: string) => void;
-  /** Drop an address from the quick connect history. */
-  onForgetQuickConnect: (raw: string) => void;
-  recentOpen: boolean;
-  onToggleRecent: () => void;
   onOpenInSplit: (session: SessionConfig) => void;
   onCreateSession: () => void;
   onEditSession: (session: SessionConfig) => void;
@@ -131,13 +118,6 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
   onFocusSession,
   onFocusPluginSession,
   openState,
-  recentIds,
-  quickHistory,
-  onQuickConnect,
-  onSaveQuickConnect,
-  onForgetQuickConnect,
-  recentOpen,
-  onToggleRecent,
   onOpenInSplit,
   onCreateSession,
   onEditSession,
@@ -395,15 +375,6 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
     e.target === e.currentTarget || (e.target instanceof HTMLElement && e.target.hasAttribute("data-tree-blank"));
   const rootFolders = tree.flatMap((n) => (n.kind === "folder" ? [n.fullPath] : []));
 
-  const recent = useMemo(
-    () =>
-      recentIds
-        .slice(0, 5)
-        .map((id) => sessions.find((s) => s.id === id))
-        .filter((s): s is SessionConfig => Boolean(s)),
-    [recentIds, sessions]
-  );
-
   const toggleFolder = (fullPath: string) => {
     setCollapsedPaths((prev) => ({
       ...prev,
@@ -522,7 +493,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
       );
     }
 
-    return renderSession(node.session, depth, node.session.id, true);
+    return renderSession(node.session, depth, node.session.id);
   };
 
   /** Double-click / Enter / Play: switch to the open tab if there is one; Ctrl opens another. */
@@ -531,8 +502,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
     else onOpenSession(s);
   };
 
-  /** `inTree`: a row of the folder tree, where things can be dropped (not "Recent"). */
-  const renderSession = (s: SessionConfig, depth: number, key: string, inTree: boolean): React.ReactNode => {
+  const renderSession = (s: SessionConfig, depth: number, key: string): React.ReactNode => {
     const isSelected = s.id === selectedSessionId;
     const hintKey = `session:${s.id}`;
     const open = openState[s.id];
@@ -540,7 +510,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
     return (
       <div
         key={key}
-        className={`tree-session-row ${isSelected ? "selected" : ""} ${open ? "is-open" : ""}${inTree ? hintClass(hintKey) : ""}`}
+        className={`tree-session-row ${isSelected ? "selected" : ""} ${open ? "is-open" : ""}${hintClass(hintKey)}`}
         style={{ paddingLeft: `${14 + depth * 14}px` }}
         tabIndex={0}
         draggable
@@ -551,7 +521,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
           e.dataTransfer.effectAllowed = "copyMove";
         }}
         onDragEnd={endDrag}
-        {...(inTree ? dropProps(hintKey, (e) => sessionDropPos(e, s), (pos) => dropOnSession(s, pos)) : {})}
+        {...dropProps(hintKey, (e) => sessionDropPos(e, s), (pos) => dropOnSession(s, pos))}
         onClick={() => onSelectSession(s.id)}
         onDoubleClick={(e) => activate(s, e.ctrlKey || e.metaKey)}
         onKeyDown={(e) => {
@@ -633,9 +603,6 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
   return (
     <aside className={`session-sidebar${showHoverActions ? "" : " no-hover-actions"}`}>
       <div className="sidebar-header">
-        <span className="sidebar-title">
-          {t("sidebar.title")} ({sessions.length + plugins.sessionSources().reduce((total, source) => total + source.catalog.items.length, 0)})
-        </span>
         <button
           type="button"
           className={`icon-btn-xs ${sortMode !== "default" ? "active" : ""}`}
@@ -733,59 +700,6 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
           endDrag();
         }}
       >
-        {!filter.trim() && (recent.length > 0 || quickHistory.length > 0) && (
-          <div className="tree-folder-block sidebar-recent">
-            <div className="tree-folder-row" style={{ paddingLeft: "8px" }} onClick={onToggleRecent}>
-              {recentOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-              <History size={13} className="recent-icon" />
-              <span className="folder-name">{t("sidebar.recent")}</span>
-            </div>
-            {recentOpen && (
-              <div className="tree-folder-children">
-                {recent.map((s) => renderSession(s, 1, `recent-${s.id}`, false))}
-                {quickHistory.slice(0, 3).map((raw) => (
-                  <div
-                    key={`qh-${raw}`}
-                    className="tree-session-row quick-history-row"
-                    style={{ paddingLeft: "28px" }}
-                    tabIndex={0}
-                    title={raw}
-                    onDoubleClick={() => onQuickConnect(raw)}
-                    onKeyDown={(e) => e.key === "Enter" && onQuickConnect(raw)}
-                    onContextMenu={(e) =>
-                      openMenu(e, [
-                        { label: t("sidebar.connectTab"), onClick: () => onQuickConnect(raw) },
-                        { type: "separator" },
-                        { label: t("sidebar.saveQuick"), onClick: () => onSaveQuickConnect(raw) },
-                        { label: t("sidebar.forgetQuick"), danger: true, onClick: () => onForgetQuickConnect(raw) },
-                      ])
-                    }
-                  >
-                    <span className="session-icon">
-                      <History size={13} className="muted-icon" />
-                    </span>
-                    <div className="session-row-text">
-                      <span className="session-row-label mono">{raw}</span>
-                    </div>
-                    {showHoverActions && (
-                      <div className="session-row-actions" onClick={(e) => e.stopPropagation()}>
-                        <button type="button" className="icon-btn-xs" title={t("sidebar.connectTab")} onClick={() => onQuickConnect(raw)}>
-                          <Play size={11} />
-                        </button>
-                        <button type="button" className="icon-btn-xs" title={t("sidebar.saveQuick")} onClick={() => onSaveQuickConnect(raw)}>
-                          <Save size={11} />
-                        </button>
-                        <button type="button" className="icon-btn-xs danger-hover" title={t("sidebar.forgetQuick")} onClick={() => onForgetQuickConnect(raw)}>
-                          <X size={11} />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
         {renderCreating("", 0)}
         {tree.length === 0 && !creating && !plugins.sessionSources().length ? (
           <div className="sidebar-empty">{t("sidebar.empty")}</div>

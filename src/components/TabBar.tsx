@@ -9,8 +9,7 @@ import { agentDisplayName, type AgentStatus } from "../utils/agentStatus";
 import { tabTitle } from "../utils/layout";
 import { canReuseSsh, duplicateReusesSsh } from "../utils/duplicate";
 import { titleShowsHost } from "../utils/hostname";
-import { formatDuration } from "../utils/commandWatch";
-import { canInjectShellIntegration, type RunningCommand } from "../utils/runningCommand";
+import { canInjectShellIntegration } from "../utils/runningCommand";
 import { isTerminalSession, type PaneGroup, type SplitDirection, type SyncChannel, type TabMouseAction, type TerminalLeafNode } from "../types/domain";
 import { ProtocolBadge } from "./ProtocolBadge";
 import { compactMenu, useContextMenu, type MenuItem } from "./ContextMenu";
@@ -30,8 +29,6 @@ export interface GroupTabBarProps {
   agentStates: Record<string, AgentStatus>;
   /** Host per pane, shown after the tab name; undefined = feature off. */
   hostnames?: Record<string, string>;
-  /** Command running per pane, shown on the tab; undefined = feature off. */
-  runningCommands?: Record<string, RunningCommand>;
   commandWatches: Record<string, { armedAt: number }>;
   onToggleCommandWatch: (paneId: string) => void;
   onActivateGroup: () => void;
@@ -84,7 +81,6 @@ export const GroupTabBar: React.FC<GroupTabBarProps> = ({
   tabMarks,
   agentStates,
   hostnames,
-  runningCommands,
   commandWatches,
   onToggleCommandWatch,
   onActivateGroup,
@@ -335,10 +331,6 @@ export const GroupTabBar: React.FC<GroupTabBarProps> = ({
           const agent = agentStates[leaf.paneId];
           const reported = hostnames?.[leaf.paneId];
           const host = reported && !titleShowsHost(title, reported) ? reported : "";
-          const running = runningCommands?.[leaf.paneId];
-          const runTip = running
-            ? ` · ${t("tabbar.running")}: ${running.command} (${t("tabbar.runningFor", { d: formatDuration(Date.now() - running.startedAt) })})`
-            : "";
           const share = shareOfPane(shares, leaf.paneId);
           const shareTyping = Boolean(share && summarizeShare(share).controller);
           const agentTip = agent ? `${agentName(agent.app)}: ${t(`agent.state.${agent.state}`)}${agent.kind ? ` (${t(`agent.kind.${agent.kind}`, agent.kind)})` : ""}` : "";
@@ -346,7 +338,7 @@ export const GroupTabBar: React.FC<GroupTabBarProps> = ({
             <div
               key={leaf.paneId}
               data-pane-id={leaf.paneId}
-              className={`tab-item ${isActive ? "active" : ""} ${running ? "tab-running" : ""} ${dropIndex === idx ? "drop-before" : ""} ${leaf.color ? "tab-colored" : ""} ${
+              className={`tab-item ${isActive ? "active" : ""} ${dropIndex === idx ? "drop-before" : ""} ${leaf.color ? "tab-colored" : ""} ${
                 mark?.activity ? "tab-activity" : ""
               } ${mark?.bell ? "tab-bell" : ""} ${agent ? `tab-agent-${agent.state}` : ""} ${
                 leaf.status === "disconnected" || leaf.status === "error" ? "tab-down" : ""
@@ -399,7 +391,7 @@ export const GroupTabBar: React.FC<GroupTabBarProps> = ({
                   runTabAction(tabMouse.middleClick, leaf);
                 }
               }}
-              title={`${title}${reported ? ` · ${t("tabbar.host")}: ${reported}` : ""}${runTip}${agentTip ? ` · ${agentTip}` : ""}${mark?.activity ? ` · ${t("tabbar.hasActivity")}` : ""} (${t("tabbar.renameHint")})`}
+              title={`${title}${reported ? ` · ${t("tabbar.host")}: ${reported}` : ""}${agentTip ? ` · ${agentTip}` : ""}${mark?.activity ? ` · ${t("tabbar.hasActivity")}` : ""} (${t("tabbar.renameHint")})`}
             >
               {leaf.session.node ? (
                 <span className="node-icon-wrap">
@@ -453,7 +445,6 @@ export const GroupTabBar: React.FC<GroupTabBarProps> = ({
                   {host && <span className="tab-host"> · {host}</span>}
                 </span>
               )}
-              {running && editingId !== leaf.paneId && <span className="tab-cmd">{running.command}</span>}
 
               {logPaths[leaf.paneId] && <span className="tab-rec-dot" title={logPaths[leaf.paneId]} />}
               {channel && <span className={`tab-sync-chip sync-ch-${channel}`}>{channel}</span>}

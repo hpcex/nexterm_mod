@@ -314,6 +314,16 @@ export const Toolbar: React.FC<ToolbarProps> = ({
       )}
 
       <div className="toolbar-group">
+        {show("files") && (
+          <button
+            type="button"
+            className={`icon-btn ${filesOpen ? "active" : ""}`}
+            onClick={onToggleFiles}
+            title={tip(t("sftp.title"), "view.files")}
+          >
+            <HardDrive size={15} />
+          </button>
+        )}
         {show("splitRight") && (
           <button
             type="button"
@@ -420,16 +430,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             title={tip(t("tmux.title"), "terminal.tmux")}
           >
             <Layers size={15} />
-          </button>
-        )}
-        {show("files") && (
-          <button
-            type="button"
-            className={`icon-btn ${filesOpen ? "active" : ""}`}
-            onClick={onToggleFiles}
-            title={tip(t("sftp.title"), "view.files")}
-          >
-            <HardDrive size={15} />
           </button>
         )}
         {show("monitor") && (

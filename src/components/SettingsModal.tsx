@@ -529,14 +529,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             />
             <span>{t("tabbar.hostSetting")}</span>
           </label>
-          <label className="checkbox-row">
-            <input
-              type="checkbox"
-              checked={draft.tabCommand !== false}
-              onChange={(e) => setDraft({ ...draft, tabCommand: e.target.checked })}
-            />
-            <span>{t("tabbar.cmdSetting")}</span>
-          </label>
           <label className="checkbox-row" title={t("tabbar.shellIntegrationTip")}>
             <input
               type="checkbox"

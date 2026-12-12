@@ -1,9 +1,16 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Plus, Settings2, Zap } from "lucide-react";
+import { ChevronDown, Plus, Settings2 } from "lucide-react";
 import type { QuickBarSettings, QuickCommand } from "../types/domain";
-import { commandsOf, quickBarHeight, quickBarRowsAfterDrag, quickGroups } from "../utils/quickCommands";
-import { useContextMenu } from "./ContextMenu";
+import {
+  QUICKBAR_ALL_GROUP,
+  commandsOf,
+  quickBarHeight,
+  quickBarRowsAfterDrag,
+  quickGroups,
+  resolveQuickBarGroup,
+} from "../utils/quickCommands";
+import { useContextMenu, type MenuItem } from "./ContextMenu";
 import { QuickIcon } from "./QuickIcon";
 import type { QuickManagerTarget } from "./QuickCommandManager";
 import { isContributedQuick, type ContributedQuickCommand } from "../plugins/model";
@@ -12,6 +19,9 @@ interface QuickBarProps {
   commands: QuickCommand[];
   bar: QuickBarSettings;
   hasActivePane: boolean;
+  /** Stable key of the active session for remembering its selected quick-command group. */
+  sessionKey: string | null;
+  onPickGroup: (group: string) => void;
   /** Rows of chips; more than one wraps the commands and scrolls them vertically. */
   rows: number;
   onRowsChange: (rows: number) => void;
@@ -72,22 +82,51 @@ const ScrollStrip: React.FC<{ className: string; vertical?: boolean; children: R
   );
 };
 
-export const QuickBar: React.FC<QuickBarProps> = ({ commands, bar, hasActivePane, rows, onRowsChange, onExecute, onManage, onHidePluginCommand }) => {
+export const QuickBar: React.FC<QuickBarProps> = ({
+  commands,
+  bar,
+  hasActivePane,
+  sessionKey,
+  onPickGroup,
+  rows,
+  onRowsChange,
+  onExecute,
+  onManage,
+  onHidePluginCommand,
+}) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
   const fallback = t("quickbar.defaultGroup");
   const groups = quickGroups(commands, bar, fallback);
-  const multi = bar.multiGroups ?? true;
   const titles = bar.groupTitles ?? true;
-  const [current, setCurrent] = useState<string | null>(null);
-  const shownGroup = current && groups.includes(current) ? current : groups[0];
+  const { group: shownGroup, isAll } = resolveQuickBarGroup(bar, groups, fallback, sessionKey);
   const multiRow = rows > 1;
-  /**
-   * Several rows: groups listed down the left, and only the picked group's commands shown.
-   * With "show several groups" on there is also "All" (null), every command without titles.
-   */
-  const sideGroups = multiRow && groups.length > 1;
-  const sidePick = multi ? (current && groups.includes(current) ? current : null) : shownGroup;
+
+  const openGroupMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const items: MenuItem[] = [
+      ...groups.map((g) => ({
+        label: g,
+        shortcut: String(commandsOf(commands, g, fallback).length),
+        checked: !isAll && shownGroup === g,
+        onClick: () => onPickGroup(g),
+      })),
+      ...(groups.length > 1
+        ? [
+            { type: "separator" as const },
+            {
+              label: t("quickbar.all"),
+              shortcut: String(commands.length),
+              checked: isAll,
+              onClick: () => onPickGroup(QUICKBAR_ALL_GROUP),
+            },
+          ]
+        : []),
+      { type: "separator" as const },
+      { label: t("quickManager.title"), onClick: () => onManage() },
+    ];
+    openMenu({ clientX: rect.left, clientY: rect.top, preventDefault: () => e.preventDefault() }, items);
+  };
 
   /** Dragging the top edge adds rows; double-clicking it goes back to one. */
   const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -165,67 +204,27 @@ export const QuickBar: React.FC<QuickBarProps> = ({ commands, bar, hasActivePane
         onDoubleClick={() => onRowsChange(1)}
         title={t("quickbar.resize")}
       />
-      <button type="button" className="quickbar-badge" onMouseDown={keepFocus} onClick={() => onManage()} title={t("quickManager.title")}>
-        <Zap size={12} /> {t("quickbar.badge")}
+      <button
+        type="button"
+        className="quickbar-group-select"
+        onMouseDown={keepFocus}
+        onClick={openGroupMenu}
+        onContextMenu={openGroupMenu}
+        title={isAll ? t("quickbar.all") : shownGroup}
+      >
+        <span className="quickbar-group-select-label">{isAll ? t("quickbar.all") : shownGroup}</span>
+        <ChevronDown size={12} />
       </button>
-      {sideGroups && (
-        <ScrollStrip className="quickbar-side-groups" vertical>
-          {multi && (
-            <button
-              type="button"
-              className={`side-group ${sidePick === null ? "active" : ""}`}
-              onMouseDown={keepFocus}
-              onClick={() => setCurrent(null)}
-            >
-              <span className="side-group-name">{t("quickbar.all")}</span>
-              <span className="side-group-count">{commands.length}</span>
-            </button>
-          )}
-          {groups.map((g) => (
-            <button
-              key={g}
-              type="button"
-              className={`side-group ${sidePick === g ? "active" : ""}`}
-              onMouseDown={keepFocus}
-              onClick={() => setCurrent(g)}
-              title={g}
-            >
-              <span className="side-group-name">{g}</span>
-              <span className="side-group-count">{commandsOf(commands, g, fallback).length}</span>
-            </button>
-          ))}
-        </ScrollStrip>
-      )}
-      {!multiRow && !multi && groups.length > 1 && (
-        <>
-          <ScrollStrip className="quickbar-groups">
-            {groups.map((g) => (
-              <button
-                key={g}
-                type="button"
-                className={`group-chip ${shownGroup === g ? "active" : ""}`}
-                onMouseDown={keepFocus}
-                onClick={() => setCurrent(g)}
-              >
-                {g}
-              </button>
-            ))}
-          </ScrollStrip>
-          <span className="quickbar-sep" />
-        </>
-      )}
 
-      <ScrollStrip key={multiRow ? `rows:${sidePick ?? ""}` : "row"} className="quickbar-items" vertical={multiRow}>
+      <ScrollStrip key={multiRow ? `rows:${isAll ? QUICKBAR_ALL_GROUP : shownGroup}` : `row:${isAll ? QUICKBAR_ALL_GROUP : shownGroup}`} className="quickbar-items" vertical={multiRow}>
         {commands.length === 0 && (
           <span className="quickbar-empty" title={t("quickbar.empty")}>
             {t("quickbar.empty")}
           </span>
         )}
-        {sideGroups
-          ? sidePick
-            ? commandsOf(commands, sidePick, fallback, bar.sortAlpha).map(chip)
-            : groups.map((g) => {
-                // "All": each group starts a new line, its name in front.
+        {isAll
+          ? multiRow
+            ? groups.map((g) => {
                 const list = commandsOf(commands, g, fallback, bar.sortAlpha);
                 if (!list.length) return null;
                 return (
@@ -237,25 +236,24 @@ export const QuickBar: React.FC<QuickBarProps> = ({ commands, bar, hasActivePane
                   </div>
                 );
               })
-          : multi
-          ? groups.map((g) => {
-              const list = commandsOf(commands, g, fallback, bar.sortAlpha);
-              if (!list.length) return null;
-              return (
-                <React.Fragment key={g}>
-                  {titles && groups.length > 1 && <span className="quick-group-title">{g}</span>}
-                  {list.map(chip)}
-                </React.Fragment>
-              );
-            })
-          : commandsOf(commands, shownGroup ?? fallback, fallback, bar.sortAlpha).map(chip)}
+            : groups.map((g) => {
+                const list = commandsOf(commands, g, fallback, bar.sortAlpha);
+                if (!list.length) return null;
+                return (
+                  <React.Fragment key={g}>
+                    {titles && groups.length > 1 && <span className="quick-group-title">{g}</span>}
+                    {list.map(chip)}
+                  </React.Fragment>
+                );
+              })
+          : commandsOf(commands, shownGroup, fallback, bar.sortAlpha).map(chip)}
       </ScrollStrip>
 
       <button
         type="button"
         className="icon-btn-xs"
         onMouseDown={keepFocus}
-        onClick={() => onManage({ create: true, group: sideGroups ? (sidePick ?? undefined) : multi ? undefined : shownGroup })}
+        onClick={() => onManage({ create: true, group: isAll ? undefined : shownGroup })}
         title={t("quickbar.add")}
       >
         <Plus size={13} />

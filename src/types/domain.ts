@@ -460,6 +460,10 @@ export interface QuickBarSettings {
   groupTitles?: boolean;
   /** Sort commands by label instead of their own order. */
   sortAlpha?: boolean;
+  /** Last selected quick-command group per session key. */
+  sessionGroups?: Record<string, string>;
+  /** Default quick-command group when a session has no remembered group yet. */
+  defaultGroup?: string;
 }
 
 /** Terminal background image (see utils/themeCustom.ts for defaults and limits). */

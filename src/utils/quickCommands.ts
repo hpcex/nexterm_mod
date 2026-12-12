@@ -156,3 +156,63 @@ export function clampQuickBarRows(rows: number): number {
 export function quickBarRowsAfterDrag(startRows: number, dy: number): number {
   return clampQuickBarRows((quickBarHeight(startRows) - dy - 8) / QUICKBAR_ROW);
 }
+
+/** Sentinel group key for showing all quick command groups at once. */
+export const QUICKBAR_ALL_GROUP = "__all__";
+
+/** Resolve which quick-command group to show for the active session (or global default). */
+export function resolveQuickBarGroup(
+  bar: QuickBarSettings | undefined,
+  groups: string[],
+  fallback: string,
+  sessionKey: string | null
+): { group: string; isAll: boolean } {
+  const valid = (v: string | undefined): string | null => {
+    if (!v) return null;
+    if (v === QUICKBAR_ALL_GROUP) return groups.length > 1 ? QUICKBAR_ALL_GROUP : null;
+    return groups.includes(v) ? v : null;
+  };
+  const remembered = sessionKey ? valid(bar?.sessionGroups?.[sessionKey]) : null;
+  const picked = remembered ?? valid(bar?.defaultGroup) ?? (groups[0] ?? fallback);
+  return { group: picked, isAll: picked === QUICKBAR_ALL_GROUP };
+}
+
+/** Persist the selected quick-command group for `sessionKey` (or global default when no session is active). */
+export function rememberQuickBarGroup(
+  bar: QuickBarSettings | undefined,
+  sessionKey: string | null,
+  group: string
+): QuickBarSettings {
+  const base: QuickBarSettings = { ...(bar ?? {}) };
+  if (sessionKey) {
+    base.sessionGroups = { ...(base.sessionGroups ?? {}), [sessionKey]: group };
+  } else {
+    base.defaultGroup = group;
+  }
+  return base;
+}
+
+/** Remap remembered session/default groups when a group is renamed (`to` string) or deleted (`to` null). */
+export function remapQuickBarSessionGroups(
+  bar: QuickBarSettings | undefined,
+  from: string,
+  to: string | null
+): QuickBarSettings {
+  if (!bar) return {};
+  const next: QuickBarSettings = { ...bar };
+  if (bar.sessionGroups) {
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(bar.sessionGroups)) {
+      if (v === from) {
+        if (to !== null) out[k] = to;
+      } else {
+        out[k] = v;
+      }
+    }
+    next.sessionGroups = out;
+  }
+  if (bar.defaultGroup === from) {
+    next.defaultGroup = to ?? undefined;
+  }
+  return next;
+}

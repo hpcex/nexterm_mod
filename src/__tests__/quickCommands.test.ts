@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { QuickCommand } from "../types/domain";
 import {
+  QUICKBAR_ALL_GROUP,
   QUICKBAR_MAX_ROWS,
   commandsOf,
   fromEditor,
@@ -10,6 +11,9 @@ import {
   quickBarRowsAfterDrag,
   quickGroups,
   quickPayload,
+  remapQuickBarSessionGroups,
+  rememberQuickBarGroup,
+  resolveQuickBarGroup,
   toEditor,
 } from "../utils/quickCommands";
 
@@ -98,5 +102,52 @@ describe("quick bar rows", () => {
     expect(quickBarRowsAfterDrag(3, 60)).toBe(1);
     expect(quickBarRowsAfterDrag(1, 200)).toBe(1);
     expect(quickBarRowsAfterDrag(1, -2000)).toBe(QUICKBAR_MAX_ROWS);
+  });
+});
+
+describe("quick bar per-session group memory", () => {
+  const groups = ["默认", "A组", "B组"];
+
+  it("remembers and restores a separate group per session", () => {
+    let bar = rememberQuickBarGroup(undefined, "id:sess-a", "A组");
+    bar = rememberQuickBarGroup(bar, "id:sess-b", "B组");
+
+    expect(resolveQuickBarGroup(bar, groups, "默认", "id:sess-a")).toEqual({ group: "A组", isAll: false });
+    expect(resolveQuickBarGroup(bar, groups, "默认", "id:sess-b")).toEqual({ group: "B组", isAll: false });
+    // Session without a remembered group falls back to the global default or first group.
+    expect(resolveQuickBarGroup(bar, groups, "默认", "id:sess-c")).toEqual({ group: "默认", isAll: false });
+  });
+
+  it("remembers the global default when no session is active", () => {
+    const bar = rememberQuickBarGroup(undefined, null, "B组");
+    expect(resolveQuickBarGroup(bar, groups, "默认", null)).toEqual({ group: "B组", isAll: false });
+    expect(resolveQuickBarGroup(bar, groups, "默认", "id:new")).toEqual({ group: "B组", isAll: false });
+  });
+
+  it("supports All mode and falls back safely if a group is removed", () => {
+    const bar = rememberQuickBarGroup(undefined, "id:sess-a", QUICKBAR_ALL_GROUP);
+    expect(resolveQuickBarGroup(bar, groups, "默认", "id:sess-a")).toEqual({ group: QUICKBAR_ALL_GROUP, isAll: true });
+    // Only one group left: All collapses to that single group.
+    expect(resolveQuickBarGroup(bar, ["默认"], "默认", "id:sess-a")).toEqual({ group: "默认", isAll: false });
+  });
+
+  it("remaps remembered groups on rename and cleans them up on delete", () => {
+    let bar = rememberQuickBarGroup(undefined, "id:sess-a", "A组");
+    bar = rememberQuickBarGroup(bar, null, "A组");
+
+    const renamed = remapQuickBarSessionGroups(bar, "A组", "核心交换机");
+    expect(resolveQuickBarGroup(renamed, ["默认", "核心交换机"], "默认", "id:sess-a")).toEqual({
+      group: "核心交换机",
+      isAll: false,
+    });
+    expect(renamed.defaultGroup).toBe("核心交换机");
+
+    const deleted = remapQuickBarSessionGroups(renamed, "核心交换机", null);
+    expect(deleted.sessionGroups).toEqual({});
+    expect(deleted.defaultGroup).toBeUndefined();
+    expect(resolveQuickBarGroup(deleted, ["默认", "B组"], "默认", "id:sess-a")).toEqual({
+      group: "默认",
+      isAll: false,
+    });
   });
 });
