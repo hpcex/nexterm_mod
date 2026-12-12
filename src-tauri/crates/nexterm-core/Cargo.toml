@@ -1,6 +1,6 @@
 [package]
 name = "nexterm-core"
-version = "0.4.2"
+version = "0.4.3"
 license = "MIT OR Apache-2.0"
 description = "Nexterm core: connections and helpers shared by the app and the remote node (no Tauri / WebView2)"
 authors = ["Nexterm Contributors"]
