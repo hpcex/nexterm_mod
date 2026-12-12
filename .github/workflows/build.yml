@@ -82,73 +82,10 @@ jobs:
           path: src-tauri/target/release/nexterm.exe
           if-no-files-found: error
 
-  linux-node:
-    name: Linux node
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri -> target
-          key: linux-node
-
-      # Static musl binaries for both architectures; zig is the C compiler for ring.
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: 0.13.0
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-zigbuild
-
-      - name: Rust tests (core + node)
-        run: cargo test --manifest-path src-tauri/Cargo.toml -p nexterm-core -p nexterm-node --lib
-
-      # The relay link uses rustls + ring outside Windows: no system OpenSSL to link, no aws-lc.
-      - name: No aws-lc / OpenSSL in the Linux node
-        run: |
-          for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
-            for c in aws-lc-sys openssl-sys; do
-              if cargo tree --manifest-path src-tauri/Cargo.toml -p nexterm-node --target "$t" -i "$c" 2>/dev/null | grep -q .; then
-                echo "::error::$c is in the Linux node's dependency graph ($t)"; exit 1
-              fi
-            done
-          done
-
-      - name: Build
-        env:
-          CARGO_PROFILE_RELEASE_STRIP: "true"
-        run: |
-          for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
-            cargo zigbuild --release --manifest-path src-tauri/Cargo.toml -p nexterm-node --target "$t"
-          done
-
-      - name: Package
-        run: |
-          mkdir -p dist
-          for arch in x86_64 aarch64; do
-            d="$(mktemp -d)"
-            cp "src-tauri/target/$arch-unknown-linux-musl/release/nexterm-node" "$d/"
-            cp src-tauri/crates/nexterm-node/systemd/nexterm-node.service "$d/"
-            tar -czf "dist/nexterm-node-linux-$arch.tar.gz" -C "$d" nexterm-node nexterm-node.service
-          done
-          file src-tauri/target/*-unknown-linux-musl/release/nexterm-node
-          (cd dist && sha256sum *.tar.gz)
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: nexterm-node-linux
-          path: dist/*.tar.gz
-          if-no-files-found: error
-
   release:
     name: GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [relay, windows, linux-node]
+    needs: [relay, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -157,13 +94,8 @@ jobs:
         with:
           name: nexterm-windows-x64
           path: artifacts
-      - uses: actions/download-artifact@v4
-        with:
-          name: nexterm-node-linux
-          path: artifacts
       - uses: softprops/action-gh-release@v2
         with:
           files: artifacts/**/*
           generate_release_notes: true
-          # v0.3.0-1 and the like: a pre-release (the in-app update ignores those).
           prerelease: ${{ contains(github.ref_name, '-') }}
