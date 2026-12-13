@@ -403,47 +403,6 @@ h3 {
   line-height: 1.5;
   font-weight: 650;
 }
-.agent-showcase {
-  --max: 1200px;
-  display: grid;
-  grid-template-columns: minmax(330px, 1fr) minmax(0, 2fr);
-  align-items: center;
-  gap: clamp(28px, 4vw, 62px);
-  border-bottom: 1px solid var(--border);
-}
-.agent-showcase .switch {
-  width: fit-content;
-  margin-top: 24px;
-}
-.agent-showcase .switch button {
-  padding-inline: clamp(8px, 1vw, 13px);
-  white-space: nowrap;
-}
-.agent-picture {
-  width: 100%;
-  aspect-ratio: 1232 / 760;
-  cursor: zoom-in;
-  position: relative;
-  display: grid;
-  place-items: center;
-  background: var(--muted-paper);
-  border-radius: 12px;
-  box-shadow: 0 10px 36px -12px rgb(12 25 48 / 30%);
-  overflow: hidden;
-}
-.agent-picture img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-@media (max-width: 960px) {
-  .agent-showcase { grid-template-columns: minmax(0, 1fr); }
-}
-@media (max-width: 380px) {
-  .agent-showcase .switch button { font-size: 13px; padding-inline: 6px; }
-}
 #demos {
   --max: 1200px;
   padding-top: 96px;

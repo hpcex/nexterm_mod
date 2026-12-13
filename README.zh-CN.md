@@ -34,21 +34,9 @@
 - **终端与远程桌面**：SSH、WSL、PowerShell、CMD、串口、Telnet、Raw TCP、ADB、RDP 和 VNC 共用一个工作区，支持嵌套分屏、会话搜索、快捷命令和端口转发。
 - **数据库工作流**：SQL 编辑、表浏览与编辑、可视化筛选、导入导出、Redis 键管理、MongoDB 文档、TLS、代理和 SSH 跳板机。
 - **远程文件**：SFTP、SCP、FTP、FTPS、WebDAV 和 S3，提供资源管理器式文件管理器、预览、并发传输，以及本地编辑后自动回传。
-- **Agent 工作台** 支持 Claude Code、Codex、Antigravity CLI 和 OpenCode。跨窗口查看任务，按项目找回对话，在原目录继续工作。内置 MCP 服务器可在审批后操作终端、文件、数据库和远程桌面。
+- **Agent 与 MCP** 支持按项目查找 Claude Code、Codex、Antigravity CLI 和 OpenCode 会话，并集中查看跨窗口任务。内置 MCP 服务器可在审批后操作终端、文件、数据库和远程桌面，详见[使用指南](https://rty813.github.io/nexterm/guide/mcp#agent-工作台)。
 - **远程访问**：远程节点、自建中继、端到端加密的手机 / 浏览器访问，以及一次性会话分享。
 - **历史与扩展**：完整终端回滚和全历史搜索，支持从其他终端迁移、主题、自定义同步设置和实验性插件。
-
-## Agent 工作台
-
-在本机写代码、在 SSH 服务器跑测试，怎么找到上次讨论的改动？按 **`Ctrl+Shift+H`**，选择 **全部已连接来源**，输入项目名、分支或会话标题。也可以开启全文搜索，用记得的一句话查找对话。
-
-<a href="https://rty813.github.io/nexterm/guide/mcp#agent-工作台"><img src="website/public/media/agents/projects-zh.png" alt="Nexterm 示例工作区。右侧按项目列出不同 Agent 的会话，左侧终端底栏显示模型和上下文占用" width="100%" /></a>
-
-- **项目** 将同一仓库的多个 Git Worktree 归组。点标题预览对话和代码变更，点右侧按钮跳回终端或分屏恢复。
-- **任务中心** 把等待你确认的任务排在前面。点击任务直接回到对应窗口和终端。
-- **终端底栏** 在 CLI 提供数据时显示模型、已用上下文和上限。点击可查看关联会话。
-
-[查看工作台截图与使用步骤](https://rty813.github.io/nexterm/guide/mcp#agent-工作台) · [了解如何关联会话](https://rty813.github.io/nexterm/guide/mcp#查看当前上下文)
 
 ## 从这里开始
 

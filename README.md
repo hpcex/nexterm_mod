@@ -34,21 +34,9 @@
 - **Terminals and remote desktops**. SSH, WSL, PowerShell, CMD, serial, Telnet, raw TCP, ADB, RDP and VNC in the same workspace, with nested panes, session search, quick commands and port forwarding.
 - **Database work**. SQL editing, table browsing and editing, visual filters, import/export, Redis keys, MongoDB documents, TLS, proxies and SSH jump hosts.
 - **Remote files**. SFTP, SCP, FTP, FTPS, WebDAV and S3 with an Explorer-style file manager, previews, concurrent transfers and local editing with automatic upload on save.
-- **Agent workbench** brings Claude Code, Codex, Antigravity CLI and OpenCode conversations together. Track tasks across windows and resume work in the original directory. The built-in MCP server provides approval-based access to terminals, files, databases and remote desktops.
+- **Agents and MCP**. Find Claude Code, Codex, Antigravity CLI and OpenCode conversations by project, and review tasks across windows. The built-in MCP server provides approval-based access to terminals, files, databases and remote desktops. See the [guide](https://rty813.github.io/nexterm/en/guide/mcp#agent-workbench).
 - **Remote access**. Remote Nodes, a self-hosted relay, end-to-end encrypted browser and phone access, and one-off session sharing.
 - **History and extensions**. Full scrollback with whole-history search, migration from other terminal clients, themes, synchronized settings and experimental plugins.
-
-## Agent workbench
-
-Wrote the code locally but ran the tests over SSH? Press **`Ctrl+Shift+H`**, select **All connected sources**, then search for the project, branch or conversation title. If you remember a phrase from the discussion, turn on **Full text**.
-
-<a href="https://rty813.github.io/nexterm/en/guide/mcp#agent-workbench"><img src="website/public/media/agents/projects-en.png" alt="Example Nexterm workspace with conversations grouped by Git project and model and context usage below the terminal" width="100%" /></a>
-
-- **Projects** groups Git worktrees by repository. Click a title to preview the conversation and code changes, or use the row actions to jump back or resume in a split.
-- **Tasks** puts requests for your input first. Select a task to return to its window and terminal.
-- **The status bar** shows the model, context usage and limit when the CLI reports them. Click it to inspect the linked conversation.
-
-[Explore the workbench](https://rty813.github.io/nexterm/en/guide/mcp#agent-workbench) · [Link a conversation](https://rty813.github.io/nexterm/en/guide/mcp#current-context)
 
 ## Start here
 

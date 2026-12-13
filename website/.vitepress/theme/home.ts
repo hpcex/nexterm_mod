@@ -1,21 +1,3 @@
-export const agentViews = [
-  {
-    name: 'projects',
-    zh: ['按项目查找', '只记得仓库名？搜索 orders-api，就能一起看到不同分支和 Worktree 的讨论。点开会话可以回到原来的工作目录。'],
-    en: ['Projects', 'Search for orders-api to find conversations across its branches and Git worktrees. Resume a conversation in its original directory.']
-  },
-  {
-    name: 'detail',
-    zh: ['查看改动', '展开工具调用和代码差异，看看上次改了哪些文件。想保留当前终端，可以把之前的会话恢复到旁边的分屏。'],
-    en: ['Changes', 'Expand tool calls and diffs to see what changed. Resume the conversation in a split to keep your current terminal in view.']
-  },
-  {
-    name: 'tasks',
-    zh: ['任务中心', 'Claude Code 在等你回答，Codex 还在跑测试。任务中心把需要你处理的事情排在前面，点一下就能切回对应终端。'],
-    en: ['Tasks', 'Claude Code needs an answer while Codex runs tests. Tasks surfaces requests for input across windows. Click a task to return to its terminal.']
-  }
-] as const
-
 // Both locales share the same recordings, links and measurements.
 export const demos = [
   {
@@ -214,13 +196,13 @@ export const features = [
     ]
   },
   {
-    image: 'workspace',
-    guide: 'workspace',
-    position: 'left center',
-    zh: ['分屏与快捷命令', '把几个会话横着或竖着排开。经常用的命令可以存到下方的快捷栏，执行前再填参数。'],
+    image: 'agents/projects',
+    guide: { zh: 'mcp#agent-工作台', en: 'mcp#agent-workbench' },
+    position: 'center',
+    zh: ['Agent 会话与任务', '按项目查找 Claude Code、Codex、Antigravity CLI 和 OpenCode 会话，并集中查看跨窗口任务。'],
     en: [
-      'Split panes and commands',
-      'Arrange sessions side by side or stack them vertically. Save commands to the bottom bar and fill in parameters when you run them.'
+      'Agent sessions and tasks',
+      'Find Claude Code, Codex, Antigravity CLI and OpenCode conversations by project, and review tasks across windows.'
     ]
   }
 ] as const
