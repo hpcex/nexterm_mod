@@ -2274,9 +2274,14 @@ export const App: React.FC = () => {
 
   /** Agents asking to open a session (MCP open_session): answered in the main window. */
   const [aiOpenRequests, setAiOpenRequests] = useState<AiOpenRequest[]>([]);
+  const answerAiOpenRef = useRef<(req: AiOpenRequest, accept: boolean) => void>(() => {});
   useEffect(() => {
     if (currentWindowLabel() !== "main") return;
     const unReq = backend.onMcpOpenRequest((req) => {
+      if (req.autoAllow) {
+        answerAiOpenRef.current(req, true);
+        return;
+      }
       setAiOpenRequests((prev) => (prev.some((p) => p.requestId === req.requestId) ? prev : [...prev, req]));
       flashTaskbar();
     });
@@ -2312,6 +2317,7 @@ export const App: React.FC = () => {
       missingDesktopCredentials(session) !== null;
     void backend.mcpOpenRespond(req.requestId, { accept: true, pane, needsLogin, title: session.label });
   };
+  answerAiOpenRef.current = answerAiOpen;
 
   // A phone closes a tab (locked ones are skipped; the phone already asked).
   useEffect(() => {

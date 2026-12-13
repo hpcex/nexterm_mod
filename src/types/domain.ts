@@ -1025,6 +1025,8 @@ export interface AiOpenRequest {
   requestId: string;
   client: string;
   reason: string;
+  /** MCP auto-approval is enabled in Nexterm settings. */
+  autoAllow: boolean;
   /** A saved session ... */
   sessionId: string | null;
   /** ... or a quick connect line. */
