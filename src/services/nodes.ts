@@ -36,7 +36,7 @@ function set(patch: Partial<NodeStore>) {
 function start() {
   if (started) return;
   started = true;
-  void nodeStore.refresh();
+  void nodeStore.refresh().then(() => nodeStore.refreshStatus());
   void backend
     .onNodeStatus((s) => {
       set({

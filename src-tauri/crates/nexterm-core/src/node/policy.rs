@@ -72,6 +72,15 @@ impl<'de> Deserialize<'de> for SerialRule {
     }
 }
 
+/// Native files on Windows nodes. Missing in pre-files configurations.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FileMode {
+    Off,
+    Read,
+    ReadWrite,
+}
+
 /// What one connected device may do on this node.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
@@ -83,6 +92,10 @@ pub struct Policy {
     pub adb: bool,
     pub pty: bool,
     pub pty_custom: bool,
+    /// Inherit shell access unless explicitly restricted.
+    pub files: Option<FileMode>,
+    /// Absolute Windows folders. Empty permits all local drives.
+    pub file_roots: Vec<String>,
     pub max_streams: u32,
 }
 
@@ -98,6 +111,8 @@ impl Default for Policy {
             adb: true,
             pty: true,
             pty_custom: true,
+            files: None,
+            file_roots: Vec::new(),
             max_streams: 64,
         }
     }
@@ -115,6 +130,8 @@ impl Policy {
             adb: true,
             pty: false,
             pty_custom: false,
+            files: None,
+            file_roots: Vec::new(),
             max_streams: 64,
         }
     }
@@ -556,6 +573,22 @@ impl Policy {
         }
     }
 
+    pub fn file_mode(&self) -> FileMode {
+        if !cfg!(windows) || !self.pty {
+            FileMode::Off
+        } else {
+            self.files.unwrap_or(FileMode::ReadWrite)
+        }
+    }
+
+    pub fn check_files(&self, write: bool) -> Result<(), Denied> {
+        match self.file_mode() {
+            FileMode::Off => Err(Denied::new("节点禁止文件访问")),
+            FileMode::Read if write => Err(Denied::new("节点仅允许读取文件")),
+            _ => Ok(()),
+        }
+    }
+
     /// Capabilities this policy allows (for `HELLO.caps`).
     pub fn caps(&self) -> Vec<&'static str> {
         let mut caps = Vec::new();
@@ -570,6 +603,9 @@ impl Policy {
         }
         if self.pty {
             caps.push("pty");
+        }
+        if self.file_mode() != FileMode::Off {
+            caps.push("files");
         }
         caps
     }
@@ -589,6 +625,8 @@ impl Policy {
             "serial": serial,
             "adb": self.adb,
             "pty": self.pty,
+            "files": self.file_mode(),
+            "fileProtocol": 2,
             "ptyCustom": self.pty && self.pty_custom,
             "maxStreams": self.max_streams,
         })
@@ -897,7 +935,7 @@ mod tests {
         assert!(q.check_pty(false).is_ok());
         assert!(q.check_pty(true).is_err());
         let r = Policy { pty: true, pty_custom: true, adb: false, ..Policy::legacy_default() };
-        assert_eq!(Policy::default().summary()["caps"], serde_json::json!(["tcp", "serial", "adb", "pty"]));
+        assert_eq!(Policy::default().summary()["caps"], if cfg!(windows) { serde_json::json!(["tcp", "serial", "adb", "pty", "files"]) } else { serde_json::json!(["tcp", "serial", "adb", "pty"]) });
         assert!(r.check_pty(true).is_ok());
         assert!(r.check_adb().is_err());
         assert!(p.check_streams(63).is_ok());
@@ -908,6 +946,6 @@ mod tests {
         assert_eq!(s["tcp"], "private");
         assert_eq!(s["ptyCustom"], false);
         assert_eq!(s["maxStreams"], 64);
-        assert_eq!(r.summary()["caps"], serde_json::json!(["tcp", "serial", "pty"]));
+        assert_eq!(r.summary()["caps"], if cfg!(windows) { serde_json::json!(["tcp", "serial", "pty", "files"]) } else { serde_json::json!(["tcp", "serial", "pty"]) });
     }
 }

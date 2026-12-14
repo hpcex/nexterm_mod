@@ -6,7 +6,7 @@
 export interface RemoteEntry {
   name: string;
   path: string;
-  kind: "dir" | "file" | "link" | "other";
+  kind: "dir" | "file" | "link" | "other" | "unsupported" | "unreadable";
   /** A link that points to a folder. */
   linkDir: boolean;
   linkTarget?: string | null;

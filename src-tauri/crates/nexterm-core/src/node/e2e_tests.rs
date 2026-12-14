@@ -635,3 +635,61 @@ async fn live_protocols() {
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
+
+
+#[cfg(windows)]
+#[tokio::test]
+async fn files_encrypted_relay_roundtrip_and_cancel() {
+    use super::files::{FileStream, COMMIT};
+    use ring::digest::{digest, SHA256};
+    let relay = fake_relay().await;
+    let storage = tempfile::tempdir().unwrap();
+    let shared = tempfile::tempdir().unwrap();
+    let mut cfg = NodeConfig { relay: relay.clone(), ..Default::default() };
+    cfg.auth.require_confirm = false;
+    cfg.default_policy.file_roots = vec![shared.path().display().to_string()];
+    let host = NodeHost::from_parts(NodeStore::new(storage.path()), cfg, Identity::generate().unwrap(), None).unwrap();
+    let h = host.clone();
+    let run = tokio::spawn(async move { h.run().await });
+    wait_until(|| host.status().relay_state == RelayState::Online).await;
+    let id = NodeId::parse(NODE_ID).unwrap();
+    let c = NodeClient::connect(&relay, "", &id, Auth::Password(host.one_time_code().unwrap()), None, ClientConfig::default()).await.unwrap();
+    assert!(c.hello.caps.iter().any(|x| x == "files"));
+    let mux = &c.mux;
+    let home = mux.rpc("files", json!({"op":"home"})).await.unwrap();
+    let path = format!("{}/数据 01.bin", home.as_str().unwrap());
+    let target = shared.path().join("数据 01.bin");
+    std::fs::write(&target, b"original").unwrap();
+    let open = |request| mux.open(OpenRequest::Files { request });
+    let (mut upload, _) = open(FileStream::Write { path: path.clone(), size: 3 }).await.unwrap();
+    upload.write_all(b"abc").await.unwrap();
+    upload.shutdown().await.unwrap();
+    drop(upload);
+    wait_until(|| shared.path().read_dir().unwrap().count() == 1).await;
+    assert_eq!(std::fs::read(&target).unwrap(), b"original");
+    let data: Vec<_> = (0..(5 * 1024 * 1024 + 77)).map(|n| (n % 251) as u8).collect();
+    let (mut upload, _) = open(FileStream::Write { path: path.clone(), size: data.len() as u64 }).await.unwrap();
+    tokio::time::timeout(T, async {
+        upload.write_all(&data).await.unwrap();
+        upload.write_u8(COMMIT).await.unwrap();
+        upload.shutdown().await.unwrap();
+        let n = upload.read_u32().await.unwrap();
+        if n != 0 {
+            let mut msg = vec![0; n as usize];
+            upload.read_exact(&mut msg).await.unwrap();
+            panic!("commit: {}", String::from_utf8_lossy(&msg));
+        }
+        let (mut download, info) = open(FileStream::Read { path: path.clone(), offset: 0, length: None }).await.unwrap();
+        assert_eq!(info.info["size"], data.len());
+        let mut out = Vec::new();
+        download.read_to_end(&mut out).await.unwrap();
+        assert_eq!(digest(&SHA256, &out).as_ref(), digest(&SHA256, &data).as_ref());
+    }).await.unwrap();
+    assert_eq!(shared.path().read_dir().unwrap().count(), 1);
+    assert!(mux.rpc("files", json!({"op":"remove_tree", "path":home})).await.is_err());
+    assert!(mux.rpc("files", json!({"op":"mkdir","path":format!("{}/../bad",home.as_str().unwrap())})).await.is_err());
+    assert!(open(FileStream::Read { path: format!("{path}:stream"), offset: 0, length: None }).await.is_err());
+    mux.close("done");
+    host.shutdown();
+    tokio::time::timeout(T, run).await.unwrap().unwrap();
+}

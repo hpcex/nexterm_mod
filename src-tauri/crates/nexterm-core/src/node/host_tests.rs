@@ -196,7 +196,11 @@ async fn one_time_login_opens_tcp_and_rotates_code() {
     let code = f.host.one_time_code().unwrap();
     let (mux, mut ev, _task) = pw_login(&f.host, &code).await.map_err(|e| e.0).unwrap();
     let h = hello(&mut ev).await;
-    assert_eq!(h.caps, vec!["tcp", "serial", "adb", "pty"], "everything is allowed by default");
+    let mut expected = vec!["tcp", "serial", "adb", "pty"];
+    if cfg!(windows) {
+        expected.push("files");
+    }
+    assert_eq!(h.caps, expected, "everything is allowed by default");
     round_trip(&mux, port).await;
 
     // Rotated after the successful connection; the old code no longer works.
@@ -636,4 +640,39 @@ async fn live_relay_controller() {
     let denied = mux.open(OpenRequest::Tcp { host: "169.254.169.254".into(), port: 80, proxy: None, timeout_ms: None }).await;
     eprintln!("metadata address: {:?}", denied.map(|_| ()));
     tokio::time::sleep(Duration::from_secs(3)).await;
+}
+
+
+#[cfg(windows)]
+#[tokio::test]
+async fn native_files_policy_applies_to_rpc_and_streams() {
+    use crate::node::{files::FileStream, policy::FileMode};
+    let shared = tempfile::tempdir().unwrap();
+    let root = format!("/{}", shared.path().display().to_string().replace('\\', "/"));
+    let path = format!("{root}/readable.txt");
+    std::fs::write(shared.path().join("readable.txt"), "keep").unwrap();
+    for (shell, mode, read) in [(false, Some(FileMode::ReadWrite), false), (true, Some(FileMode::Off), false), (true, Some(FileMode::Read), true)] {
+        let mut cfg = NodeConfig::default();
+        cfg.default_policy.pty = shell;
+        cfg.default_policy.files = mode;
+        cfg.default_policy.file_roots = vec![shared.path().display().to_string()];
+        let cfg = NodeConfig::parse(&cfg.to_toml()).unwrap();
+        let f = fixture("files-policy", cfg, None);
+        let code = f.host.one_time_code().unwrap();
+        let (mux, mut ev, _task) = pw_login(&f.host, &code).await.map_err(|e| e.0).unwrap();
+        let h = hello(&mut ev).await;
+        assert_eq!(h.caps.iter().any(|x| x == "files"), read);
+        assert_eq!(mux.rpc("files", json!({"op":"stat", "path":path})).await.is_ok(), read);
+        let open = |request| mux.open(OpenRequest::Files { request });
+        assert_eq!(open(FileStream::List { path: root.clone() }).await.is_ok(), read);
+        assert_eq!(open(FileStream::Read { path: path.clone(), offset: 0, length: None }).await.is_ok(), read);
+        assert!(open(FileStream::Write { path: path.clone(), size: 0 }).await.is_err());
+        assert!(open(FileStream::RemoveTree { path: path.clone() }).await.is_err());
+        assert!(mux.rpc("files", json!({"op":"remove_file", "path":path})).await.is_err());
+        assert!(mux.rpc("files", json!({"op":"set_mtime", "path":path, "time":1})).await.is_err());
+        assert_eq!(std::fs::read(shared.path().join("readable.txt")).unwrap(), b"keep");
+        let log = std::fs::read_to_string(f.dir.join(crate::node::audit::FILE_NAME)).unwrap();
+        assert!(log.contains("files") && log.contains("RemoveFile") && log.contains("Write"));
+        mux.close("done");
+    }
 }

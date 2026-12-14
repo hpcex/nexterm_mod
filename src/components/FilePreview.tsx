@@ -21,6 +21,8 @@ export interface PreviewRequest {
   instanceId: string;
   /** Session name shown on the tab (several sessions may be previewed at once). */
   sessionLabel: string;
+  readOnly?: boolean;
+  nodeEpoch?: string;
   path: string;
   name: string;
   size: number;
@@ -82,7 +84,7 @@ async function load(tab: Tab): Promise<Content> {
  * An image / PDF comes back as an object URL the caller revokes.
  */
 export async function loadPreview(
-  file: Pick<PreviewRequest, "instanceId" | "path" | "name" | "size">,
+  file: Pick<PreviewRequest, "instanceId" | "path" | "name" | "size" | "nodeEpoch">,
   kind: PreviewKind | null,
   maxBytes?: number,
   head = false
@@ -95,7 +97,7 @@ export async function loadPreview(
   if (tab.size > limit && !partial) return { state: "tooLarge", size: tab.size, limit };
   let bytes: ArrayBuffer;
   try {
-    bytes = await backend.sftpRead(tab.instanceId, tab.path, limit, partial);
+    bytes = await backend.sftpRead(tab.instanceId, tab.path, limit, partial, tab.nodeEpoch);
   } catch (e) {
     const msg = String(e);
     const big = /TOO_LARGE:(\d+)/.exec(msg);
@@ -138,7 +140,7 @@ export const FilePreview: React.FC<{
   // New requests open a tab (or focus an open one) and start loading.
   const started = useRef(new Set<string>());
   useEffect(() => {
-    const keyOf = (r: PreviewRequest) => `${r.instanceId}:${r.path}`;
+    const keyOf = (r: PreviewRequest) => JSON.stringify([r.instanceId, r.nodeEpoch, r.path]);
     const wanted = new Set(requests.map(keyOf));
     started.current.forEach((k) => !wanted.has(k) && started.current.delete(k));
     const fresh: Tab[] = requests
@@ -153,7 +155,7 @@ export const FilePreview: React.FC<{
     });
     setTabs((prev) => [...prev.filter((tab) => wanted.has(tab.key)), ...fresh]);
     const last = requests[requests.length - 1];
-    if (last) setActive(`${last.instanceId}:${last.path}`);
+    if (last) setActive(keyOf(last));
   }, [requests]);
 
   useEffect(
@@ -277,9 +279,9 @@ export const FilePreview: React.FC<{
         <button type="button" className="btn-secondary btn-sm" onClick={() => onDownload(tab)}>
           <Download size={12} /> {t("sftp.download")}
         </button>
-        <button type="button" className="btn-secondary btn-sm" onClick={() => onEdit(tab)}>
+        {!tab.readOnly && <button type="button" className="btn-secondary btn-sm" onClick={() => onEdit(tab)}>
           <PencilLine size={12} /> {t("sftp.editLocal")}
-        </button>
+        </button>}
       </div>
     );
   }
@@ -373,9 +375,9 @@ export const FilePreview: React.FC<{
               <button type="button" className="icon-btn-xs" title={t("sftp.download")} onClick={() => onDownload(tab)}>
                 <Download size={13} />
               </button>
-              <button type="button" className="icon-btn-xs" title={t("sftp.editLocal")} onClick={() => onEdit(tab)}>
+              {!tab.readOnly && <button type="button" className="icon-btn-xs" title={t("sftp.editLocal")} onClick={() => onEdit(tab)}>
                 <PencilLine size={13} />
-              </button>
+              </button>}
             </span>
           </div>
         )}

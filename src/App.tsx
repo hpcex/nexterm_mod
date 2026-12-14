@@ -105,7 +105,8 @@ import type { AiControl, AiControlMode, AiControlRequest, AiOpenRequest, McpClie
 import { AiRequestDialog } from "./components/AiRequestDialog";
 import { PortForwardPanel, type ForwardTarget } from "./components/PortForwardPanel";
 import { ServerMonitorPanel } from "./components/ServerMonitor";
-import { SftpPanel, type SftpTarget } from "./components/SftpPanel";
+import { nodeFileAccess, nodeShell, withDropLock, sameDropSession, retainPendingDrops } from "./utils/nodeFiles";
+import { SftpPanel, collectDrop, enqueueDrop, type DropItem, type StageProgress, type SftpTarget } from "./components/SftpPanel";
 import { FilePreview, type PreviewRequest } from "./components/FilePreview";
 import { paneCwd } from "./utils/paneCwd";
 import { downloadDir as downloadDirPath } from "@tauri-apps/api/path";
@@ -803,7 +804,7 @@ export const App: React.FC = () => {
   const relayConfigured = Boolean(remoteOf(settings).relayUrl.trim());
   useEffect(() => shareStore.setRelayConfigured(relayConfigured), [relayConfigured]);
   const { dialogPane: shareDialogPane } = useShareStore();
-  const { auth: nodeAuth, nodes: nodeList } = useNodeStore();
+  const { auth: nodeAuth, nodes: nodeList, status: nodeStatus } = useNodeStore();
   const shareDialogLeaf = shareDialogPane ? findLeaf(ws.root, shareDialogPane) : null;
   // "Manage text highlights" of one pane (its rules live on the leaf, not in the settings).
   const [highlightPane, setHighlightPane] = useState<string | null>(null);
@@ -1054,14 +1055,23 @@ export const App: React.FC = () => {
     else openSessionInNewTab(logcatSessionOf(leaf.session, uid("logcat"), `Logcat · ${tabTitle(leaf)}`));
   };
 
-  // SSH tabs in this window, for the file browser (offline ones stay listed while selected).
+  // Shells with a file browser. Node bookmarks belong to the node, never the empty host:22.
   const sftpTargets: SftpTarget[] = useMemo(
     () =>
       allLeaves(ws.root)
-        .filter((l) => l.session.protocol === "ssh" || (l.session.protocol === "adb" && !isLogcatSession(l.session)))
-        .map((l) => ({ paneId: l.paneId, title: tabTitle(l), connected: l.status === "connected", hostKey: hostKeyOf(l.session) })),
+        .flatMap((l): SftpTarget[] => {
+          const session = l.session;
+          const status = nodeStatus[session.node ?? ""];
+          const shell = nodeShell(session, status);
+          if (!shell && session.protocol !== "ssh" && !(session.protocol === "adb" && !isLogcatSession(session))) return [];
+          return [{
+            paneId: l.paneId, title: tabTitle(l), connected: l.status === "connected",
+            hostKey: shell ? "node:" + session.node : hostKeyOf(session),
+            nodeShell: shell, nodeAccess: shell ? nodeFileAccess(status) : undefined,
+          }];
+        }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ws.root]
+    [ws.root, nodeStatus]
   );
   const tmuxTargets: TmuxTarget[] = useMemo(
     () =>
@@ -1078,8 +1088,58 @@ export const App: React.FC = () => {
     setFilesRequest(v => v + 1);
     openPanel("files");
   }, [openPanel]);
+  type PendingDrop = { leaf: TerminalLeafNode; items: DropItem[]; epoch: string };
+  const [pendingDrops, setPendingDrops] = useState<ReadonlyMap<string, PendingDrop>>(() => new Map());
+  const [terminalStages, setTerminalStages] = useState<Record<string, StageProgress>>({});
+  const sameNodePane = (leaf: TerminalLeafNode) => sameDropSession(findLeaf(wsRef.current.root, leaf.paneId), leaf);
+  useEffect(() => {
+    if (pendingDrops.size) setPendingDrops(prev => retainPendingDrops(prev, drop => sameNodePane(drop.leaf)));
+  }, [ws.root, pendingDrops]);
+  const prepareNodeDrop = async (leaf: TerminalLeafNode, action: (report: (p: StageProgress) => void) => Promise<void>) => {
+    const pane = leaf.paneId;
+    try {
+      const accepted = await withDropLock(pane, async () => {
+        openFileBrowser(pane);
+        const report = (p: StageProgress) => setTerminalStages(prev => ({ ...prev, [pane]: p }));
+        report({ done: 0, total: 0 });
+        try {
+          await action(report);
+        } finally {
+          setTerminalStages(prev => {
+            const next = { ...prev };
+            delete next[pane];
+            return next;
+          });
+        }
+      });
+      if (!accepted) setToast(t("sftp.nodeBusy"));
+    } catch (e) {
+      setToast(String(e));
+    }
+  };
+  const sendNodeDrop = ({ leaf, items, epoch }: PendingDrop, dir: string, report: (p: StageProgress) => void) =>
+    enqueueDrop(items, leaf.paneId, dir, sftpOf(settingsRef.current), report, {
+      epoch, current: () => sameNodePane(leaf), error: t("sftp.nodeReconnect"),
+    });
+  const finishNodeDrop = (drop: PendingDrop, dir: string) =>
+    prepareNodeDrop(drop.leaf, report => sendNodeDrop(drop, dir, report));
+  const nodeDrop = (leaf: TerminalLeafNode, dt: DataTransfer, dir?: string) => {
+    if (pendingDrops.has(leaf.paneId)) {
+      openFileBrowser(leaf.paneId);
+      return setToast(t("sftp.nodeChoose"));
+    }
+    // Read DataTransfer synchronously before yielding to the native session lookup.
+    return prepareNodeDrop(leaf, async report => {
+      const [items, { epoch }] = await Promise.all([collectDrop(dt), backend.nodeFileSession(leaf.paneId)]);
+      if (!items.length) return setToast(t("sftp.nodeNoFiles"));
+      if (!sameNodePane(leaf)) return setToast(t("sftp.nodeReconnect"));
+      const drop = { leaf, items, epoch };
+      if (dir) await sendNodeDrop(drop, dir, report);
+      else setPendingDrops(prev => new Map(prev).set(leaf.paneId, drop));
+    });
+  };
   const editLocalPreview = (req: PreviewRequest) =>
-    void backend.sftpEditStart(req.instanceId, req.path, sftpOf(settingsRef.current).editor).catch((e) => setToast(String(e)));
+    void backend.sftpEditStart(req.instanceId, req.path, sftpOf(settingsRef.current).editor, req.nodeEpoch).catch((e) => setToast(String(e)));
   const downloadPreview = async (req: PreviewRequest) => {
     const s = sftpOf(settingsRef.current);
     const dir = s.downloadDir || (await downloadDirPath().catch(() => ""));
@@ -1092,8 +1152,7 @@ export const App: React.FC = () => {
         remotePath: req.path,
         options: { conflict: s.conflict, preserveTimes: s.preserveTimes, protocol: s.protocol },
       },
-    ]);
-    setToast(t("sftp.queued", { name: req.name }));
+    ], req.nodeEpoch).then(() => setToast(t("sftp.queued", { name: req.name }))).catch(e => setToast(String(e)));
   };
 
   const saveTunnelRule = (sessionId: string, rule: TunnelConfig) => {
@@ -2626,6 +2685,7 @@ export const App: React.FC = () => {
     },
     onModemTransfer: (leaf, protocol, send) => void modemTransfer(leaf, protocol, send),
     onOpenFileBrowser: (paneId) => openFileBrowser(paneId),
+    onNodeDrop: (leaf, dt, dir) => void nodeDrop(leaf, dt, dir),
     filesHost: {
       settings: sftpOf(settings),
       onSettings: (patch) => saveSettings({ ...settingsRef.current, sftp: { ...sftpOf(settingsRef.current), ...patch } }),
@@ -3277,10 +3337,22 @@ export const App: React.FC = () => {
         requestKey={filesRequest}
         visible={visible}
         targets={sftpTargets}
+        terminalStages={terminalStages}
+        pendingDropFor={(id) => {
+          const drop = pendingDrops.get(id);
+          if (!drop) return undefined;
+          return {
+            count: drop.items.length,
+            finish: (dir) => {
+              setPendingDrops(prev => retainPendingDrops(prev, item => item !== drop));
+              if (dir && sameNodePane(drop.leaf)) void finishNodeDrop(drop, dir);
+            },
+          };
+        }}
         preferredPaneId={
           filesPaneId && sftpTargets.some((x) => x.paneId === filesPaneId)
             ? filesPaneId
-            : activeLeaf?.session.protocol === "ssh"
+            : activeLeaf && sftpTargets.some((x) => x.paneId === activeLeaf.paneId)
             ? activeLeaf.paneId
             : null
         }

@@ -53,7 +53,8 @@ pub async fn touch<F: RemoteFs + ?Sized>(fs: &F, path: &str) -> Result<()> {
 
 /// Rename refusing to replace what is there.
 pub async fn rename<F: RemoteFs + ?Sized>(fs: &F, from: &str, to: &str) -> Result<()> {
-    if fs.stat(to).await?.is_some() {
+    // The Windows node performs a no-replace rename and handles case-only edits.
+    if fs.node_identity().is_none() && fs.stat(to).await?.is_some() {
         bail!("{} 已存在", to);
     }
     fs.rename(from, to).await
@@ -124,7 +125,13 @@ pub async fn put_file<F: RemoteFs + ?Sized>(fs: &F, local: &Path, remote: &str, 
         dst.abort().await;
         return Err(e);
     }
-    dst.finish().await.with_context(|| format!("写入 {} 失败", remote))?;
+    if let Err(e) = m.checkpoint().await {
+        dst.abort().await;
+        return Err(e);
+    }
+    if let Some(warning) = dst.finish_with_warning().await.with_context(|| format!("写入 {} 失败", remote))? {
+        m.warn(warning);
+    }
     if m.preserve_times {
         if let Some(mtime) = unix_secs(meta.modified()) {
             let _ = fs.set_mtime(remote, mtime).await;
@@ -177,7 +184,19 @@ pub async fn upload<F: RemoteFs + ?Sized>(fs: &F, local: &Path, remote: &str, m:
 pub async fn get_file<F: RemoteFs + ?Sized>(fs: &F, remote: &str, local: &Path, mtime: Option<u64>, m: &mut Meter) -> Result<()> {
     let mut src = fs.open_read(remote, 0).await?;
     let part = part_path(local);
-    let mut dst = tokio::fs::File::create(&part).await.with_context(|| format!("无法写入 {}", local.display()))?;
+    #[cfg(windows)]
+    let mut protected = None;
+    #[cfg(windows)]
+    let mut dst = if fs.node_identity().is_some() {
+        let (pending, file) = nexterm_core::node::windows_files::PendingFile::create(local)
+            .with_context(|| format!("无法写入 {}", local.display()))?;
+        protected = Some(pending);
+        tokio::fs::File::from_std(file)
+    } else {
+        tokio::fs::File::create(&part).await.with_context(|| format!("无法写入 {}", local.display()))?
+    };
+    #[cfg(not(windows))]
+    let mut dst = tokio::fs::File::create(&part).await?;
     let mut buf = vec![0u8; CHUNK];
     let copied: Result<()> = async {
         loop {
@@ -198,6 +217,16 @@ pub async fn get_file<F: RemoteFs + ?Sized>(fs: &F, remote: &str, local: &Path, 
         Ok(()) => src.finish().await.with_context(|| format!("读取 {} 失败", remote)),
         Err(e) => Err(e),
     };
+    #[cfg(windows)]
+    if let Some(pending) = protected {
+        copied?;
+        m.checkpoint().await?;
+        if let Some(warning) = tokio::task::spawn_blocking(move || pending.commit()).await?? {
+            m.warn(warning);
+        }
+        if m.preserve_times { set_local_times(local, mtime, None); }
+        return Ok(());
+    }
     if let Err(e) = copied {
         let _ = std::fs::remove_file(&part);
         return Err(e);
@@ -214,6 +243,10 @@ pub async fn get_file<F: RemoteFs + ?Sized>(fs: &F, remote: &str, local: &Path, 
 
 /// Download a remote file or folder to the local path `local` (folder + name).
 pub async fn download<F: RemoteFs + ?Sized>(fs: &F, remote: &str, local: &Path, m: &mut Meter) -> Result<()> {
+    let node = fs.node_identity().is_some();
+    if node && crate::files::node::is_root(remote) {
+        bail!("不能下载整个磁盘，请选择具体目录");
+    }
     let Some(top) = fs.stat(remote).await? else {
         bail!("{} 不存在", remote);
     };
@@ -241,6 +274,15 @@ pub async fn download<F: RemoteFs + ?Sized>(fs: &F, remote: &str, local: &Path, 
         m.checkpoint().await?;
         let (_, entries) = fs.list(&dir).await?;
         for e in entries {
+            if node && (!matches!(e.kind.as_str(), "file" | "dir") || local_component(&e.name).as_deref() != Some(&e.name)) {
+                let reason = match e.kind.as_str() {
+                    "link" => "不跟随目录联接或符号链接",
+                    "unreadable" => "无法读取条目属性",
+                    _ => "Windows 无法处理该名称或类型",
+                };
+                m.skip_file(0);
+                bail!("目录下载不完整，已在写入前停止。跳过 {}（{}）", e.path, reason);
+            }
             let Some(local_name) = local_component(&e.name) else { continue };
             let child_rel = if rel.is_empty() { e.name.clone() } else { format!("{rel}/{}", e.name) };
             if e.kind == "dir" {
@@ -282,8 +324,8 @@ pub async fn read_limited<F: RemoteFs + ?Sized>(fs: &F, path: &str, limit: u64, 
     if e.size > limit && !head {
         bail!("TOO_LARGE:{}", e.size);
     }
-    let mut src = fs.open_read(path, 0).await?;
-    let mut out = Vec::with_capacity(e.size as usize);
+    let mut src = fs.open_range(path, 0, head.then_some(limit)).await?;
+    let mut out = Vec::with_capacity(e.size.min(limit) as usize);
     let mut buf = vec![0u8; 64 * 1024];
     loop {
         let n = src.read(&mut buf).await.with_context(|| format!("读取 {} 失败", path))?;
