@@ -595,6 +595,7 @@ async fn connect_terminal(
     cols: u16,
     rows: u16,
     reuse_from: Option<String>,
+    rdp_link: Option<desktop::RdpTerminalLink>,
 ) -> Result<Option<String>, String> {
     if let Some(password) = plugin_http::take_ssh_password(window.label(), &session.id, &session.host, session.port, &session.username) {
         session.password = Some(password);
@@ -602,14 +603,19 @@ async fn connect_terminal(
         session.credential_id = None;
     }
     let sink = Arc::new(TauriSink { app });
+    let report_error = |message: String| {
+        crate::manager::TerminalSink::emit_state(&*sink, &instance_id, "error", Some(message.clone()));
+        message
+    };
+    let parent = rdp_link.map(|link| ctx.desktops.linked_parent(&link)).transpose().map_err(&report_error)?;
     ctx.apply_credentials(&instance_id, &mut session, sink.as_ref())?;
     // Before connecting, so the first output is recorded; a reconnect keeps the pane's history.
     crate::history::ensure(&instance_id, cols, rows);
     let auto_log = session.auto_log;
     let vars = log_vars(&session);
     ctx.connections
-        .connect(instance_id.clone(), session, cols, rows, sink, reuse_from.as_deref())
-        .map_err(|e| format!("{:#}", e))?;
+        .connect_with_parent(instance_id.clone(), session, cols, rows, sink.clone(), reuse_from.as_deref(), parent)
+        .map_err(|e| report_error(format!("{e:#}")))?;
     if !auto_log || ctx.connections.is_logging(&instance_id) {
         return Ok(ctx.connections.log_path(&instance_id));
     }
@@ -1962,6 +1968,25 @@ fn desktop_ack(ctx: State<'_, AppContext>, instance_id: String, seq: u32) {
 }
 
 #[tauri::command]
+fn rdp_terminal_link(ctx: State<'_, AppContext>, instance_id: String) -> Result<desktop::RdpTerminalLink, String> {
+    Ok(ctx.desktops.terminal_parent(&instance_id)?.link)
+}
+
+/// Mounts / stops the RDP pane's remote PowerShell (`desktop::console`) and returns its state.
+#[tauri::command]
+fn rdp_console_control(ctx: State<'_, AppContext>, instance_id: String, action: String) -> Result<serde_json::Value, String> {
+    let console = ctx.desktops.console(&instance_id).ok_or("RDP 未连接")?;
+    match action.as_str() {
+        "mount" if !mcp::user_desktop_allowed(&instance_id) => return Err("请先暂停 AI 对桌面的控制".into()),
+        "mount" => console.share()?,
+        "stop" => console.stop(),
+        "status" => {}
+        _ => return Err("无效的控制台操作".into()),
+    }
+    Ok(serde_json::json!({ "console": console.phase(), "consoleDrive": console.drive_phase() }))
+}
+
+#[tauri::command]
 fn desktop_disconnect(ctx: State<'_, AppContext>, instance_id: String) {
     ctx.desktops.disconnect(&instance_id);
 }
@@ -2499,6 +2524,8 @@ pub fn run() {
             desktop_ack,
             desktop_capture_keys,
             desktop_disconnect,
+            rdp_console_control,
+            rdp_terminal_link,
             adb::commands::adb_status,
             adb::commands::adb_download,
             adb::commands::adb_devices,

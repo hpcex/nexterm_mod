@@ -14,18 +14,22 @@ if ($Host.Name -eq 'ConsoleHost' -and -not $Global:__wtSi) {
         }
         "$e]133;D;$code$b$cwd$e]133;A$b" + (& $Global:__wtPrompt)
     }
-    # PSReadLine 2.0 calls AddToHistoryHandler for every saved line on startup.
-    # Wrap the host's interactive read instead, leaving its history policy intact.
+    # PSReadLine 2.0 calls its history filter (AddToHistoryHandler) for every saved
+    # line on startup. Wrap the host's interactive read instead: only the line
+    # returned to ConsoleHost is about to run. Leave the profile's history policy
+    # and the module's own ReadLine overload intact, and never wrap twice.
     if ((Get-Module PSReadLine) -and $function:PSConsoleHostReadLine -and -not (Test-Path variable:global:__wtReadLine)) {
         $Global:__wtReadLine = $function:PSConsoleHostReadLine
         function Global:PSConsoleHostReadLine {
+            [System.Diagnostics.DebuggerHidden()]
+            param()
             $line = & $Global:__wtReadLine
-            if (-not [string]::IsNullOrWhiteSpace($line)) {
+            if ($line -is [string] -and ![string]::IsNullOrWhiteSpace($line)) {
                 $bs = [string][char]92
                 $c = $line.Replace($bs, $bs + $bs).Replace(';', $bs + 'x3b') -replace "`r?`n", ' '
                 [Console]::Write("$([char]27)]633;E;$c$([char]7)$([char]27)]133;C$([char]7)")
             }
-            $line
+            return $line
         }
     }
 }

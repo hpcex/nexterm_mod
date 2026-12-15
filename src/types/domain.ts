@@ -1035,6 +1035,7 @@ export interface AiControlRequest {
 
 /** An agent asking to open a session in a new tab (MCP open_session; mcp.rs OpenRequest). */
 export interface AiOpenRequest {
+  rdpLink?: RdpTerminalLink | null;
   requestId: string;
   client: string;
   reason: string;
@@ -1072,7 +1073,15 @@ export interface McpScreenSnapshot {
 
 export type SplitDirection = "horizontal" | "vertical";
 
+/** A runtime link to a specific RDP login. Never restored on startup. */
+export interface RdpTerminalLink {
+  pane: string;
+  connection: string;
+  console: string;
+}
+
 export interface TerminalLeafNode {
+  rdpLink?: RdpTerminalLink;
   kind: "leaf";
   paneId: string;
   session: SessionConfig;

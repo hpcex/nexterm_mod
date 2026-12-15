@@ -28,6 +28,8 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::mcp_desktop::ToolOutput;
 use crate::term_capture::{clip, is_terminal_reply, plain_text, CaptureMode, SharedCapture};
 
+mod rdp_output;
+
 const SERVER_NAME: &str = "nexterm";
 const ENDPOINT_FILE: &str = "mcp-endpoint.json";
 const PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -45,6 +47,7 @@ const INSTRUCTIONS: &str = "Nexterm 支持终端、数据库和 RDP / VNC 远程
 普通 shell 命令用 run_command（有 Shell 集成时返回输出和退出码）；vim、top、REPL、密码提示等交互程序用 send_keys + read_screen；\
 长时间运行的命令用 wait_for 继续等待；更早的输出（已滚出屏幕和回滚区）用 search_history 搜索、read_history 读取。SSH、Windows 节点 PowerShell / CMD 和文件窗格可以用 list_files 浏览服务器目录，用 upload_file / download_file 在本机和服务器之间传输文件或文件夹（节点使用原生文件通道，SSH 使用 SFTP 或 SCP），不要用 cat、base64 或 heredoc 经终端传文件。完成后用 release_control 把窗格还给用户。\
 数据库窗格（protocol 为 database）不能读屏或输入：同样先 request_control，再用 db_list_objects 浏览库表、db_describe 查看表结构、db_query 执行 SQL（MongoDB 是 runCommand 文档，Redis 是一行命令）。\
+RDP 的 linkedTerminal 是 RDP 会话中运行的 PowerShell 终端的独立标签，需单独申请控制。consoleReady 为 true 时可仅传 rdp_pane 给 open_session；需由用户在 RDP 工具栏挂载启动盘。终端支持完整的交互和原生命令输出。\
 远程桌面窗格（protocol 为 rdp / vnc）同样先 request_control，再用 desktop_screenshot 查看画面、desktop_action 点击、输入和按键：\
 坐标一律使用最近一次全屏截图的坐标（region 截图只用来看清细节，不改变坐标）；desktop_action 默认在动作后附带新截图，不需要每步再单独截图；\
 能用快捷键（如 super+r、ctrl+l、alt+F4）就不要靠找按钮点击；登录界面、UAC 提示、Ctrl+Alt+Del 安全桌面等交给用户处理。\
@@ -86,6 +89,8 @@ pub struct ControlView {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ControlRequest {
+    #[serde(skip)]
+    console_bridge: Option<uuid::Uuid>,
     pub request_id: String,
     pub instance_id: String,
     /// "Claude Code", "Codex" ... (from the MCP client's initialize).
@@ -101,6 +106,8 @@ pub struct ControlRequest {
 
 #[derive(Default)]
 struct Registry {
+    // A linked console can be used only from the bridge explicitly approved for it.
+    console_owners: HashMap<String, uuid::Uuid>,
     controls: HashMap<String, ControlView>,
     /// Panes with an agent request in flight (one at a time per pane).
     busy: HashSet<String>,
@@ -118,6 +125,10 @@ struct Registry {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenRequest {
+    #[serde(skip)]
+    console_bridge: Option<uuid::Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rdp_link: Option<crate::desktop::RdpTerminalLink>,
     pub request_id: String,
     pub client: String,
     pub reason: String,
@@ -218,7 +229,11 @@ pub fn set_control(id: &str, mode: Option<ControlMode>, title: &str) {
         let was_active = r.controls.get(id).is_some_and(|c| c.mode == ControlMode::Active);
         // The pane is the agent's now (accepted, or handed over by hand): no request left.
         let settled = if mode == Some(ControlMode::Active) {
-            r.pending.remove(id).filter(|p| p.rejected_at.is_none()).map(|p| p.request_id)
+            let pending = r.pending.remove(id).filter(|p| p.rejected_at.is_none());
+            if let Some(owner) = pending.as_ref().and_then(|p| p.console_bridge) {
+                r.console_owners.insert(id.to_string(), owner);
+            }
+            pending.map(|p| p.request_id)
         } else {
             None
         };
@@ -238,6 +253,7 @@ pub fn set_control(id: &str, mode: Option<ControlMode>, title: &str) {
             }
             None => {
                 let had = r.controls.remove(id).is_some();
+                r.console_owners.remove(id);
                 (None, had && r.busy.contains(id))
             }
         };
@@ -290,13 +306,14 @@ fn alert_user(app: &AppHandle, title: String, body: String, tag: String) {
 pub fn respond_open(request_id: &str, result: OpenResult) {
     let accepted = {
         let mut r = lock(registry());
-        if r.open_requests.remove(request_id).is_none() {
-            return;
-        }
+        let Some(req) = r.open_requests.remove(request_id) else { return };
         let accepted = result.accept && result.error.is_none();
         let pane = result.pane.clone().filter(|_| accepted);
         if let Some(pane) = &pane {
             r.opened.insert(pane.clone());
+            if let Some(owner) = req.console_bridge {
+                r.console_owners.insert(pane.clone(), owner);
+            }
         }
         let title = result.title.clone();
         r.open_results.insert(request_id.to_string(), result);
@@ -319,6 +336,7 @@ pub fn forget(id: &str) {
     let (had, request) = {
         let mut r = lock(registry());
         r.opened.remove(id);
+        r.console_owners.remove(id);
         (r.controls.remove(id).is_some(), r.pending.remove(id))
     };
     crate::mcp_desktop::forget(id);
@@ -482,11 +500,12 @@ fn tool_defs() -> Value {
         },
         {
             "name": "open_session",
-            "description": "按设置决定是否显示 MCP 授权弹窗；开启“MCP 控制和打开会话无需确认”时直接打开。新标签页连接会话，新窗格直接归你控制（不用再 request_control）。session 是已保存会话的名称或 id（见 list_sessions，终端、数据库或远程桌面会话），target 是快速连接地址（如 \"ssh root@10.0.0.5:22\"、\"wsl\"、\"powershell\"、\"cmd\"、\"mysql://root@10.0.0.5/shop\"），二选一。SSH 主机密钥、RDP 证书和密码等连接安全确认仍由用户在 Nexterm 中完成。返回新窗格 id。",
+            "description": "打开并控制新标签页，返回新窗格 id。只能指定一个来源。session 为已保存会话名称或 id，target 为快速连接地址（如 \"ssh root@10.0.0.5:22\"、\"wsl\"、\"powershell\"、\"cmd\"、\"mysql://root@10.0.0.5/shop\"），rdp_pane 关联当前 RDP 中已就绪的远端 PowerShell。前两者遵循 MCP 免确认设置，关联终端须单独确认。SSH 主机密钥、RDP 证书和密码等连接安全确认仍由用户在 Nexterm 中完成。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "session": { "type": "string", "description": "已保存会话的名称或 id" },
+                    "rdp_pane": { "type": "string", "description": "仅传已连接并已挂载启动盘的 RDP 窗格 id，须用户确认，与 session、target 互斥。已有关联终端时用 request_control 申请其独立权限。" },
                     "target": { "type": "string", "description": "快速连接地址" },
                     "reason": { "type": "string", "description": "向用户说明要做什么，显示在确认弹窗里" },
                     "timeout_sec": { "type": "integer", "minimum": 1, "maximum": 600, "description": "最长等待用户确认的秒数，默认 50" }
@@ -634,6 +653,9 @@ pub fn local_response(msg: &Value) -> Option<Option<Value>> {
 /// Who is calling: the pane the agent itself runs in (never its target) and the MCP client.
 #[derive(Debug, Default, Clone)]
 pub struct Caller {
+    /// Random per stdio bridge. Only transported inside the authenticated loopback
+    /// request, never taken from a tool argument or displayed to a model.
+    bridge: Option<uuid::Uuid>,
     pub pane: Option<String>,
     pub client: Option<String>,
 }
@@ -831,7 +853,7 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
                 let control = controls.get(&id);
                 let title = control.map(|c| c.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| rt.label.clone());
                 let mode = control.map(|c| serde_json::to_value(c.mode).unwrap_or_default()).unwrap_or_else(|| json!("none"));
-                Some(json!({
+                let mut item = json!({
                     "pane": id,
                     "title": title,
                     "control": mode,
@@ -841,7 +863,16 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
                     "status": rt.status,
                     "shellIntegration": rt.shell_integration,
                     "commandRunning": rt.command_running,
-                }))
+                });
+                if let Some(link) = rt.rdp_link {
+                    item["transport"] = json!("rdp");
+                    if matches!(rt.status.as_str(), "connected" | "connecting")
+                        && ctx.desktops.linked_parent(&link).is_ok()
+                    {
+                        item["parentPane"] = json!(link.pane);
+                    }
+                }
+                Some(item)
             })
             .collect();
         for (id, s) in ctx.databases.statuses() {
@@ -908,6 +939,14 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
                 "height": s.height,
                 "viewOnly": s.view_only,
             });
+            if let Some(console) = ctx.desktops.console(&id) {
+                v["consoleReady"] = json!(console.ready());
+                v["consoleState"] = json!(console.phase());
+                v["consoleDrive"] = json!(console.drive_phase());
+                if let Some(terminal) = panes.iter().find(|p| p["parentPane"] == id) {
+                    v["linkedTerminal"] = terminal["pane"].clone();
+                }
+            }
             if let Some(e) = s.error {
                 v["error"] = json!(e);
             }
@@ -961,6 +1000,12 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
     let pane = arg_str(args, "pane").ok_or("缺少参数 pane")?.to_string();
     if Some(pane.as_str()) == own {
         return Err("不能操作 agent 自己所在的窗格".into());
+    }
+    if let Some(link) = conns.pane_runtime(&pane).and_then(|rt| rt.rdp_link) {
+        check_console_owner(&pane, caller.bridge, name == "request_control")?;
+        if !matches!(name, "release_control" | "close_pane") {
+            ctx.desktops.linked_parent(&link)?;
+        }
     }
     match name {
         "request_control" => {
@@ -1022,6 +1067,12 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
         return crate::mcp_files::call(app, name, &pane, args);
     }
     let rt = conns.pane_runtime(&pane).ok_or("该窗格没有活动的连接")?;
+    if let Some(link) = &rt.rdp_link {
+        // Recheck the login and console after taking control, immediately before input.
+        if matches!(name, "run_command" | "send_keys") && !ctx.desktops.linked_parent(link)?.projection.ready() {
+            return Err("远端 PowerShell 已断开，请从 RDP 工具栏重新挂载启动盘".into());
+        }
+    }
 
     match name {
         "read_screen" => {
@@ -1049,7 +1100,7 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
             // before the command, while the cursor is still on the prompt line.
             let _ = app.emit("mcp-command", json!({ "instanceId": pane, "command": command }));
             if rt.shell_integration {
-                run_integrated(conns, &pane, &command, timeout)
+                run_integrated(conns, &pane, &command, timeout, rt.rdp_link.is_some())
             } else {
                 run_plain(app, conns, &pane, &command, timeout)
             }
@@ -1064,6 +1115,9 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
                 return Err("keys 为空".into());
             }
             let bytes = encode_keys(&keys)?;
+            if rt.rdp_link.is_some() && rt.command_running && bytes.as_slice() != [3] {
+                return Err("命令尚未结束，输入未发送。请先用 wait_for 等待，或用 <C-c> 中断。".into());
+            }
             let wait = Duration::from_millis(arg_u64(args, "wait_ms", 2000, 10_000));
             let summary: String = keys.join(" ").chars().take(60).collect();
             let _busy = Busy::take(&pane, Some(format!("⌨ {summary}")))?;
@@ -1085,34 +1139,48 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
             let _busy = Busy::take(&pane, Some("等待输出…".into()))?;
             // An earlier run_command / wait_for that timed out left its capture running:
             // continue it, so nothing printed between the two calls is lost.
-            let cap = match conns.current_capture(&pane).filter(|c| lock(c).finished.is_none()) {
+            let cap = match conns.current_capture(&pane).filter(|c| {
+                let c = lock(c);
+                // A timed-out command can finish between run_command and wait_for.
+                c.finished.is_none() || c.rdp_command.is_some()
+            }) {
                 Some(c) => c,
                 None => conns.arm_capture(&pane, CaptureMode::Watch).map_err(|e| e.to_string())?,
             };
             let mut checked = lock(&cap).unreported_start();
+            let mut last_rdp_check = None;
             let quiet_from = Instant::now();
             let reason = poll(&pane, &cap, timeout, |c, now| {
                 if c.finished.is_some() {
                     return true;
                 }
                 if let Some(t) = &text {
-                    // Re-read only the new part (plus some overlap for text split across chunks).
-                    let from = checked.saturating_sub(t.len() * 4 + 256).max(c.unreported_start()).min(c.raw.len());
-                    checked = c.raw.len();
-                    if plain_text(&c.raw[from..]).contains(t.as_str()) {
+                    let matched = if c.rdp_command.is_some() {
+                        let seen = c.dropped + c.raw.len();
+                        last_rdp_check.replace(seen) != Some(seen) && c.pending_text().contains(t.as_str())
+                    } else {
+                        // Include overlap for text split across chunks.
+                        let from = checked.saturating_sub(t.len() * 4 + 256).max(c.unreported_start()).min(c.raw.len());
+                        checked = c.raw.len();
+                        plain_text(&c.raw[from..]).contains(t.as_str())
+                    };
+                    if matched {
                         return true;
                     }
                 }
                 // Quiet counts from this call, not from output an earlier call already saw.
                 idle.is_some_and(|d| now.duration_since(quiet_from) >= d && c.quiet_for(now) >= d)
             });
-            // Timed out: keep collecting for a following wait_for.
-            if reason != Ok(false) {
+            let c = lock(&cap);
+            let finished = c.finished;
+            // Preserve the command boundary if the user waited for a partial
+            // result or the command finished just before a subsequent wait.
+            let keep = reason == Ok(false) || (reason.is_ok() && c.rdp_command.is_some() && finished.is_none());
+            let out = take_capture_output(&pane, c, reason.is_ok());
+            let out = clip(&out, OUT_HEAD, OUT_TAIL);
+            if !keep {
                 conns.disarm_capture(&pane, &cap);
             }
-            let mut c = lock(&cap);
-            let finished = c.finished;
-            let out = clip(&plain_text(c.take_unreported()), OUT_HEAD, OUT_TAIL);
             let head = match (&reason, finished) {
                 (Err(e), _) => return Err(format!("{e}\n--- 期间输出 ---\n{out}")),
                 (Ok(false), _) => format!("等待 {} 秒超时，条件未满足。", timeout.as_secs()),
@@ -1122,6 +1190,17 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
             Ok(format!("{head}\n--- 期间输出 ---\n{out}"))
         }
         _ => Err(format!("未知工具: {name}")),
+    }
+}
+
+/// A linked RDP terminal is only for the stdio bridge the user approved for
+/// it; `requesting` lets an unowned one ask.
+fn check_console_owner(pane: &str, bridge: Option<uuid::Uuid>, requesting: bool) -> Result<(), String> {
+    let bridge = bridge.ok_or("RDP 关联终端需要新版 Nexterm stdio 桥接器")?;
+    match lock(registry()).console_owners.get(pane) {
+        Some(owner) if *owner == bridge => Ok(()),
+        None if requesting => Ok(()),
+        _ => Err("该客户端尚未获准控制关联终端，请单独申请".into()),
     }
 }
 
@@ -1137,11 +1216,18 @@ fn request_control(
 ) -> Result<String, String> {
     let label = pane_label(ctx, pane).ok_or("该窗格没有活动的连接（用 list_panes 查看可用窗格）")?;
     let now = Instant::now();
-    let auto_allow = AUTO_ALLOW.load(std::sync::atomic::Ordering::Relaxed);
+    // A linked RDP terminal always asks, and is granted to this bridge only.
+    let linked = ctx.connections.pane_runtime(pane).is_some_and(|r| r.rdp_link.is_some());
+    let console_bridge = caller.bridge.filter(|_| linked);
+    let auto_allow = AUTO_ALLOW.load(std::sync::atomic::Ordering::Relaxed) && !linked;
+    let granted = |r: &Registry| {
+        r.controls.get(pane).is_some_and(|c| c.mode == ControlMode::Active)
+            && (!linked || r.console_owners.get(pane).copied() == console_bridge)
+    };
     let (request_id, announce) = {
         let mut r = lock(registry());
         let mode = r.controls.get(pane).map(|c| c.mode);
-        if mode == Some(ControlMode::Active) {
+        if granted(&r) {
             return Ok("你已经在控制这个窗格，可以直接操作。".into());
         }
         // "Allow without asking" is on. A pane the user paused by hand still asks.
@@ -1151,12 +1237,16 @@ fn request_control(
             return Ok(format!("已自动授权（设置中开启了“MCP 控制无需确认”），你现在控制窗格「{label}」。完成后请用 release_control 归还。"));
         }
         match r.pending.get(pane) {
+            Some(p) if p.rejected_at.is_none() && p.console_bridge != console_bridge => {
+                return Err("该终端正在等待另一客户端的授权".into());
+            }
             Some(p) if p.rejected_at.is_none() => (p.request_id.clone(), None),
             Some(p) if p.rejected_at.is_some_and(|t| now.duration_since(t) < REJECT_COOLDOWN) => {
                 return Err("用户刚刚拒绝了对这个窗格的控制申请。不要重复申请；如果确实需要，先在对话里向用户说明原因。".into());
             }
             _ => {
                 let request = ControlRequest {
+                    console_bridge,
                     request_id: uuid::Uuid::new_v4().to_string(),
                     instance_id: pane.to_string(),
                     client: client_display(caller.client.as_deref()),
@@ -1185,7 +1275,7 @@ fn request_control(
     loop {
         {
             let r = lock(registry());
-            if r.controls.get(pane).is_some_and(|c| c.mode == ControlMode::Active) {
+            if granted(&r) {
                 return Ok(format!("用户已同意，你现在控制窗格「{label}」。完成后请用 release_control 归还。"));
             }
             match r.pending.get(pane) {
@@ -1277,7 +1367,19 @@ fn session_summary(s: &crate::models::SessionConfig) -> String {
 fn open_session(app: &AppHandle, ctx: &crate::AppContext, args: &Value, reason: &str, caller: &Caller, wait: Duration) -> Result<String, String> {
     let session = arg_str(args, "session").map(str::trim).filter(|s| !s.is_empty());
     let target = arg_str(args, "target").map(str::trim).filter(|s| !s.is_empty());
+    let parent = match args.get("rdp_pane") {
+        None => None,
+        Some(v) => {
+            let id = v.as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or("rdp_pane 必须为 RDP 窗格 ID")?;
+            if target.is_some() || session.is_some() || Some(id) == caller.pane.as_deref() {
+                return Err("只指定 rdp_pane，不要同时传入 session 或 target".into());
+            }
+            Some(id)
+        }
+    };
     let mut request = OpenRequest {
+        console_bridge: None,
+        rdp_link: None,
         request_id: uuid::Uuid::new_v4().to_string(),
         client: client_display(caller.client.as_deref()),
         reason: reason.to_string(),
@@ -1287,8 +1389,23 @@ fn open_session(app: &AppHandle, ctx: &crate::AppContext, args: &Value, reason: 
         label: String::new(),
         summary: String::new(),
     };
-    match (session, target) {
-        (Some(key), None) => {
+    match (session, target, parent) {
+        (None, None, Some(id)) => {
+            request.console_bridge = Some(caller.bridge.ok_or("RDP 关联终端需要新版 Nexterm stdio 桥接器")?);
+            if !user_desktop_allowed(id) {
+                return Err("请先归还 RDP 桌面控制权，再申请独立终端".into());
+            }
+            let source = ctx.desktops.terminal_parent(id)?;
+            if !source.projection.ready() || source.projection.attached() {
+                return Err("远端 PowerShell 尚未就绪；已有关联标签时向该标签申请控制".into());
+            }
+            let desktop = ctx.desktops.status(id).ok_or("RDP 已关闭")?;
+            request.summary = format!("{} · RDP 关联 PowerShell · 独立标签", desktop.target);
+            request.label = format!("{} · PowerShell", desktop.label);
+            request.auto_allow = false;
+            request.rdp_link = Some(source.link);
+        }
+        (Some(key), None, None) => {
             let sessions = saved_sessions(ctx)?;
             let s = find_session(&sessions, key)?;
             if s.adb.as_ref().is_some_and(|a| a.view == "logcat") {
@@ -1298,14 +1415,14 @@ fn open_session(app: &AppHandle, ctx: &crate::AppContext, args: &Value, reason: 
             request.label = s.label.clone();
             request.summary = session_summary(s);
         }
-        (None, Some(t)) => {
+        (None, Some(t), None) => {
             if t.contains(['\n', '\r']) || t.chars().count() > 300 {
                 return Err("target 必须是一行快速连接地址".into());
             }
             request.target = Some(t.to_string());
             request.label = t.to_string();
         }
-        _ => return Err("session（已保存会话的名称或 id）和 target（快速连接地址）必须且只能给一个".into()),
+        _ => return Err("必须且只能指定 session、target 或 rdp_pane 中的一项".into()),
     }
     {
         let mut r = lock(registry());
@@ -1366,7 +1483,7 @@ fn open_session(app: &AppHandle, ctx: &crate::AppContext, args: &Value, reason: 
                     if drawn || at.elapsed() >= Duration::from_secs(3) {
                         let s = ctx.desktops.status(&pane).unwrap_or(s);
                         return Ok(format!(
-                            "已打开并连接远程桌面「{}」，你已控制它。先用 desktop_screenshot 查看画面，再用 desktop_action 操作。{}\n{}",
+                            "已打开并连接远程桌面「{}」，你已控制它。图形操作用 desktop_screenshot 和 desktop_action。关联终端见 list_panes 的 linkedTerminal。{}\n{}",
                             request.label,
                             if drawn { "" } else { "（还没有收到画面，稍等再截图。）" },
                             serde_json::to_string_pretty(&json!({
@@ -1451,6 +1568,8 @@ fn open_session(app: &AppHandle, ctx: &crate::AppContext, args: &Value, reason: 
                             "pane": pane,
                             "protocol": rt.protocol,
                             "target": rt.target,
+                            "parentPane": rt.rdp_link.as_ref().map(|s| &s.pane),
+                            "transport": rt.rdp_link.as_ref().map(|_| "rdp"),
                             "status": rt.status,
                             "shellIntegration": rt.shell_integration,
                         }))
@@ -1519,23 +1638,53 @@ fn poll(
     }
 }
 
-fn run_integrated(conns: &crate::manager::ConnectionManager, pane: &str, command: &str, timeout: Duration) -> Result<String, String> {
+fn take_capture_output(pane: &str, mut c: MutexGuard<'_, crate::term_capture::Capture>, allowed: bool) -> String {
+    let raw = c.take_text();
+    if !allowed || c.finished.is_none() || c.dropped > 0 {
+        return raw;
+    }
+    let Some(prompt) = c.rdp_prompt.take() else { return raw };
+    let Some(command) = c.rdp_command.take() else { return raw };
+    drop(c);
+    crate::history::get(pane)
+        .and_then(|h| rdp_output::completed(&h, &prompt, &command))
+        .unwrap_or(raw)
+}
+
+fn run_integrated(
+    conns: &crate::manager::ConnectionManager,
+    pane: &str,
+    command: &str,
+    timeout: Duration,
+    linked_rdp: bool,
+) -> Result<String, String> {
     let cap = conns.arm_capture(pane, CaptureMode::Command).map_err(|e| e.to_string())?;
+    if linked_rdp {
+        let prompt = crate::history::get(pane).and_then(|h| rdp_output::anchor(&h, command));
+        let mut c = lock(&cap);
+        c.rdp_command = Some(command.to_owned());
+        c.rdp_prompt = prompt;
+    }
     let started = Instant::now();
     conns.write(pane, format!("{command}\r").as_bytes()).map_err(|e| e.to_string())?;
     // The C comes as soon as the shell starts the command; output going quiet without it
     // means the shell is not going to (waiting for more input, or a syntax error the
     // integration script could not report).
     let outcome = poll(pane, &cap, timeout, |c, now| c.finished.is_some() || (!c.started && c.quiet_for(now) >= NOT_STARTED_QUIET));
-    let mut c = lock(&cap);
+    let c = lock(&cap);
     let (finished, started_cmd, syntax_error) = (c.finished, c.started, c.syntax_error);
+    let out = if started_cmd {
+        take_capture_output(pane, c, outcome.is_ok())
+    } else {
+        let out = c.pre_text();
+        drop(c);
+        out
+    };
     // Not over: keep collecting for a following wait_for.
     if outcome.is_err() || finished.is_some() {
         conns.disarm_capture(pane, &cap);
     }
-    let out = if started_cmd { plain_text(c.take_unreported()) } else { c.pre_text() };
     let out = clip(&out, OUT_HEAD, OUT_TAIL);
-    drop(c);
     let secs = started.elapsed().as_secs_f32();
     match (outcome, finished) {
         (Err(e), _) => Err(format!("{e}\n--- 已收到的输出 ---\n{out}")),
@@ -1557,7 +1706,7 @@ fn run_integrated(conns: &crate::manager::ConnectionManager, pane: &str, command
             secs
         )),
         (Ok(_), None) => Ok(format!(
-            "命令在 {} 秒内没有结束，仍在运行。可用 wait_for 继续等待（不会丢失期间的输出），或 send_keys 发送 <C-c> 中断。\n--- 已收到的输出 ---\n{out}",
+            "命令在 {} 秒内没有结束，仍在运行。可用 wait_for 继续等待，或 send_keys 发送 <C-c> 中断。\n--- 已收到的输出 ---\n{out}",
             timeout.as_secs()
         )),
     }
@@ -1784,6 +1933,7 @@ fn serve(app: &AppHandle, stream: TcpStream, token: &str) -> std::io::Result<()>
         Err(_) => return respond(&stream, "400 Bad Request", Some(&rpc_error(&Value::Null, -32700, "Parse error").to_string())),
     };
     let caller = Caller {
+        bridge: req.headers.get("x-nexterm-bridge").and_then(|v| uuid::Uuid::parse_str(v).ok()),
         pane: req.headers.get("x-nexterm-pane").filter(|v| !v.is_empty()).cloned(),
         client: req.headers.get("x-nexterm-client").filter(|v| !v.is_empty()).cloned(),
     };
@@ -1809,7 +1959,7 @@ pub fn client_command(client: &str, exe: &str) -> String {
 /// `nexterm.exe mcp` (or `--mcp`): newline-delimited JSON-RPC on stdin / stdout.
 pub fn run_bridge() {
     let out = Arc::new(Mutex::new(std::io::stdout()));
-    let mut caller = Caller { pane: std::env::var("NEXTERM_PANE_ID").ok(), client: None };
+    let mut caller = Caller { bridge: Some(uuid::Uuid::new_v4()), pane: std::env::var("NEXTERM_PANE_ID").ok(), client: None };
     let send = |out: &Arc<Mutex<std::io::Stdout>>, v: &Value| {
         let mut o = lock(out);
         let _ = writeln!(o, "{v}");
@@ -1874,6 +2024,9 @@ fn forward(body: &str, caller: &Caller) -> Result<Value, String> {
     if let Some(c) = &caller.client {
         pane_header.push_str(&format!("X-Nexterm-Client: {c}\r\n"));
     }
+    if let Some(bridge) = caller.bridge {
+        pane_header.push_str(&format!("X-Nexterm-Bridge: {bridge}\r\n"));
+    }
     let request = format!(
         "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nAccept: application/json\r\n{pane_header}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         endpoint.port,
@@ -1910,12 +2063,44 @@ mod tests {
     }
 
     #[test]
+    fn linked_console_grant_is_private_and_revocable() {
+        let pane = "test-linked-rdp-owner";
+        let bridge = Some(uuid::Uuid::new_v4());
+        let other = Some(uuid::Uuid::new_v4());
+        assert!(check_console_owner(pane, None, true).is_err());
+        assert!(check_console_owner(pane, bridge, false).is_err());
+        assert!(check_console_owner(pane, bridge, true).is_ok());
+        let request = ControlRequest {
+            console_bridge: bridge, request_id: pane.into(), instance_id: pane.into(),
+            client: "Codex".into(), reason: String::new(), resume: false,
+            title: pane.into(), rejected_at: None,
+        };
+        assert!(!serde_json::to_string(&request).unwrap().contains(&bridge.unwrap().to_string()));
+        lock(registry()).pending.insert(pane.into(), request.clone());
+        respond_request(pane, false, pane);
+        assert!(check_console_owner(pane, bridge, false).is_err());
+        lock(registry()).pending.insert(pane.into(), request);
+        respond_request(pane, true, pane);
+        assert!(check_console_owner(pane, bridge, false).is_ok());
+        assert!(check_console_owner(pane, other, true).is_err());
+        assert!(check_console_owner(pane, other, false).is_err());
+        set_control(pane, Some(ControlMode::Paused), pane);
+        assert!(control_error(pane).is_some());
+        assert!(check_console_owner(pane, other, true).is_err());
+        set_control(pane, None, "");
+        assert!(check_console_owner(pane, bridge, false).is_err());
+        assert!(check_console_owner(pane, other, true).is_ok());
+        forget(pane);
+    }
+
+    #[test]
     fn requests_settle_on_hand_over_and_cool_down_after_refusal() {
         let pane = "t-req-pane";
         let put = |id: &str| {
             lock(registry()).pending.insert(
                 pane.into(),
                 ControlRequest {
+                    console_bridge: None,
                     request_id: id.into(),
                     instance_id: pane.into(),
                     client: "Codex".into(),
@@ -1972,6 +2157,8 @@ mod tests {
     #[test]
     fn open_request_includes_auto_approval_for_the_frontend() {
         let request = OpenRequest {
+            console_bridge: None,
+            rdp_link: None,
             request_id: "open-auto".into(),
             client: "Codex".into(),
             reason: "test".into(),
@@ -1990,6 +2177,8 @@ mod tests {
             lock(registry()).open_requests.insert(
                 id.into(),
                 OpenRequest {
+                    console_bridge: None,
+                    rdp_link: None,
                     request_id: id.into(),
                     client: "Codex".into(),
                     reason: String::new(),
@@ -2056,6 +2245,8 @@ mod tests {
         let response = local_response(&list).unwrap().unwrap();
         let tools = response["result"]["tools"].as_array().unwrap();
         assert_eq!(tools.len(), 21);
+        let open = tools.iter().find(|tool| tool["name"] == "open_session").unwrap();
+        assert!(open["inputSchema"]["properties"].get("rdp_pane").is_some());
         for name in ["desktop_screenshot", "desktop_action"] {
             assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
         }

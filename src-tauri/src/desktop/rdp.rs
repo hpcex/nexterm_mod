@@ -136,7 +136,9 @@ pub(super) async fn run(ctx: &SessionCtx, mut rx: UnboundedReceiver<Control>) ->
         let factory = clipboard.as_ref().map(|c| c.factory.as_ref());
         #[cfg(not(windows))]
         let factory = None;
-        let connector = build_connector(&ctx.session, &ctx.desktop, DesktopSize { width, height }, ctx.scale, ms_account, factory);
+        // A new login starts without a console.
+        ctx.console.stop();
+        let connector = build_connector(&ctx.session, &ctx.desktop, DesktopSize { width, height }, ctx.scale, ms_account, factory, &ctx.console);
         let (result, framed) = match boxed(connect(ctx, stream, connector)).await {
             Ok(ok) => ok,
             Err(err) if !ms_account && may_be_ms_account(ctx, &format!("{err:#}")) => {
@@ -186,6 +188,7 @@ fn build_connector(
     scale: u32,
     ms_account: bool,
     clipboard: Option<&(dyn CliprdrBackendFactory + Send)>,
+    console: &super::console::Projection,
 ) -> ironrdp_connector::ClientConnector {
     let color_depth = if d.color_depth == 16 { 16 } else { 32 };
     let codecs = client_codecs_capabilities(&[]).unwrap_or_default();
@@ -248,6 +251,7 @@ fn build_connector(
         work_dir: String::new(),
     };
     let mut drdynvc = ironrdp_dvc::DrdynvcClient::new().with_dynamic_channel(DisplayControlClient::new(|_| Ok(Vec::new())));
+    drdynvc = console.register(drdynvc);
     if color_depth == 32 {
         drdynvc = drdynvc.with_dynamic_channel_factory(ironrdp_egfx::CHANNEL_NAME, graphics_pipeline);
     }
@@ -264,18 +268,16 @@ fn build_connector(
     }
     let client_addr: SocketAddr = ([0, 0, 0, 0], 0).into();
     let mut connector = ironrdp_connector::ClientConnector::new(config, client_addr).with_static_channel(drdynvc);
-    if local_audio {
-        // Windows sends nothing on static rdpsnd unless rdpdr was advertised too
-        // ([MS-RDPEA] 2.1, product note 1). Do not redirect any local devices.
-        let computer_name = connector.config.client_name.clone();
-        connector.attach_static_channel(ironrdp_rdpdr::Rdpdr::new(
-            Box::new(ironrdp_rdpdr::NoopRdpdrBackend),
-            computer_name,
-        ));
-        connector = connector.with_static_channel(ironrdp_rdpsnd::client::Rdpsnd::new(Box::new(
-            ironrdp_rdpsnd_native::cpal::RdpsndBackend::new(),
-        )));
-    }
+    // RDPDR must be paired with rdpsnd. Advertise no formats when playback is
+    // off. No local devices are shared. The memory volume is opt-in at runtime.
+    let computer_name = connector.config.client_name.clone();
+    connector.attach_static_channel(console.redirector(computer_name));
+    let audio: Box<dyn ironrdp_rdpsnd::client::RdpsndClientHandler> = if local_audio {
+        Box::new(ironrdp_rdpsnd_native::cpal::RdpsndBackend::new())
+    } else {
+        Box::new(ironrdp_rdpsnd::client::NoopRdpsndBackend)
+    };
+    connector.attach_static_channel(ironrdp_rdpsnd::client::Rdpsnd::new(audio));
     if let Some(factory) = clipboard {
         connector.attach_static_channel(ironrdp_cliprdr::Cliprdr::new(factory.build_cliprdr_backend()));
     }
@@ -357,6 +359,56 @@ struct PendingResize {
 
 const RESIZE_DEBOUNCE: Duration = Duration::from_millis(400);
 
+/// Before Win+R: let the desktop settle after the drive was accepted.
+const LAUNCH_DELAY: Duration = Duration::from_millis(1500);
+/// Between Win+R, typing the path and Enter.
+const LAUNCH_STEP_GAP: Duration = Duration::from_millis(1200);
+
+/// Opens the launcher from the remote Run dialog: Win+R, the quoted path, Enter.
+/// The same file the user can double-click on drive N.
+#[derive(Debug, Default, PartialEq, Eq)]
+enum Launch {
+    #[default]
+    Idle,
+    OpenRun(Instant),
+    Type(Instant),
+    Enter(Instant),
+}
+
+impl Launch {
+    fn due(&self) -> Option<Instant> {
+        match *self {
+            Self::Idle => None,
+            Self::OpenRun(at) | Self::Type(at) | Self::Enter(at) => Some(at),
+        }
+    }
+
+    /// The input of the current step; moves on to the next one.
+    fn advance(&mut self) -> Vec<InputEvent> {
+        let next = Instant::now() + LAUNCH_STEP_GAP;
+        let key = |code: &str, down| InputEvent::Key { code: code.into(), key: String::new(), down };
+        let (events, state) = match self {
+            Self::Idle => (Vec::new(), Self::Idle),
+            Self::OpenRun(_) => (
+                vec![key("MetaLeft", true), key("KeyR", true), key("KeyR", false), key("MetaLeft", false)],
+                Self::Type(next),
+            ),
+            Self::Type(_) => (vec![InputEvent::Text { text: super::console::launcher_path() }], Self::Enter(next)),
+            Self::Enter(_) => (vec![key("Enter", true), key("Enter", false)], Self::Idle),
+        };
+        *self = state;
+        events
+    }
+}
+
+/// Never completes for `None`.
+async fn sleep_until(at: Option<Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
+    }
+}
+
 fn paint_deadline(framed: bool, first: bool, start: Instant, now: Instant) -> Instant {
     if framed {
         start
@@ -374,6 +426,7 @@ async fn active(
     rx: &mut UnboundedReceiver<Control>,
     clip_rx: &mut UnboundedReceiver<ClipboardMessage>,
 ) -> Result<Flow> {
+    let mut console_out = ctx.console.new_outbox();
     let (mut reader, mut writer) = split_tokio_framed(framed);
     let size = result.desktop_size;
     let mut image = DecodedImage::new(PixelFormat::RgbA32, size.width, size.height);
@@ -402,9 +455,13 @@ async fn active(
     let mut pending: Option<PendingResize> = None;
     let mut timeouts = tokio::time::interval(Duration::from_secs(5));
     let follow_pane = ctx.desktop.resize != "fixed";
+    // Startup drive and console (`console.rs`).
+    let mut announced = false;
+    let mut launch = Launch::Idle;
 
     loop {
         let resize_at = pending.as_ref().map(|p| p.at);
+        let launch_at = launch.due();
         let outputs: Vec<ActiveStageOutput> = tokio::select! {
             frame = boxed(reader.read_pdu()) => {
                 let (action, payload) = frame.context("RDP 连接已断开")?;
@@ -445,12 +502,24 @@ async fn active(
                 }
             },
             Some(message) = clip_rx.recv() => clipboard_message(&mut stage, message),
-            _ = async {
-                match resize_at {
-                    Some(at) => tokio::time::sleep_until(at).await,
-                    None => std::future::pending().await,
+            _ = ctx.console.changed() => {
+                if ctx.console.take_launch() {
+                    launch = Launch::OpenRun(Instant::now() + LAUNCH_DELAY);
                 }
-            } => {
+                ctx.console.update_drive(&mut stage, &mut announced)
+            }
+            Some(message) = console_out.recv() => ctx.console.flush(&mut stage, message),
+            _ = sleep_until(launch_at) => {
+                // A host that already connected (perhaps started by hand) would get the keys.
+                let events = if ctx.console.awaiting_host() { launch.advance() } else { Vec::new() };
+                if events.is_empty() {
+                    launch = Launch::Idle;
+                    Vec::new()
+                } else {
+                    stage.process_fastpath_input(&mut image, &to_fast_path(&mut input, events)).map_err(friendly)?
+                }
+            }
+            _ = sleep_until(resize_at) => {
                 let p = pending.take().expect("pending resize");
                 if (u32::from(p.width), u32::from(p.height)) == ctx.frames.size() {
                     Vec::new()
@@ -469,6 +538,7 @@ async fn active(
                 }
             }
             _ = timeouts.tick() => {
+                ctx.console.expire();
                 // Expires file locks and stalled file transfers.
                 match stage.get_svc_processor_mut::<ironrdp_cliprdr::CliprdrClient>() {
                     Some(clip) => match clip.drive_timeouts().map(|m| stage.process_svc_processor_messages(m)) {
@@ -800,14 +870,32 @@ mod tests {
 
     fn audio_connector(mode: &str) -> ironrdp_connector::ClientConnector {
         let desktop = DesktopConfig { audio: mode.to_owned(), ..DesktopConfig::default() };
-        build_connector(&SessionConfig::default(), &desktop, DesktopSize { width: 1024, height: 768 }, 100, false, None)
+        build_connector(&SessionConfig::default(), &desktop, DesktopSize { width: 1024, height: 768 }, 100, false, None, &Default::default())
+    }
+
+    #[test]
+    fn launch_presses_win_r_types_the_launcher_and_enter() {
+        let mut db = Database::new();
+        let mut launch = Launch::OpenRun(Instant::now());
+        let win_r = to_fast_path(&mut db, launch.advance());
+        assert_eq!(win_r.len(), 4, "Win down, R down / up, Win up");
+        assert!(matches!(launch, Launch::Type(_)));
+        let typed = launch.advance();
+        let path = super::super::console::launcher_path();
+        assert_eq!(path, r#""\\tsclient\N\Open PowerShell.cmd""#);
+        assert!(matches!(&typed[..], [InputEvent::Text { text }] if *text == path));
+        assert!(matches!(launch, Launch::Enter(_)));
+        assert_eq!(to_fast_path(&mut db, launch.advance()).len(), 2, "Enter down / up");
+        assert_eq!(launch, Launch::Idle);
+        assert_eq!(launch.due(), None);
+        assert!(launch.advance().is_empty());
     }
 
     #[test]
     fn gfx_channel_matches_the_advertised_color_depth() {
         for (color_depth, gfx) in [(32, true), (16, false)] {
             let desktop = DesktopConfig { color_depth, ..DesktopConfig::default() };
-            let mut client = build_connector(&SessionConfig::default(), &desktop, DesktopSize { width: 800, height: 600 }, 100, false, None);
+            let mut client = build_connector(&SessionConfig::default(), &desktop, DesktopSize { width: 800, height: 600 }, 100, false, None, &Default::default());
             assert_eq!(client.config.support_dyn_vc_gfx_protocol, gfx);
             assert_eq!(client.get_static_channel_processor::<ironrdp_dvc::DrdynvcClient>().unwrap()
                 .has_registered_dvc::<GraphicsPipelineClient>(), gfx);
@@ -858,12 +946,12 @@ mod tests {
     }
 
     #[test]
-    fn local_playback_advertises_the_paired_static_channels_only_when_enabled() {
+    fn redirection_is_available_without_turning_on_audio_playback() {
         for (mode, enabled) in [("local", true), ("off", false), ("remote", false)] {
             let mut client = audio_connector(mode);
             assert_eq!(client.config.enable_audio_playback, enabled);
-            assert_eq!(client.get_static_channel_processor::<ironrdp_rdpsnd::client::Rdpsnd>().is_some(), enabled);
-            assert_eq!(client.get_static_channel_processor::<ironrdp_rdpdr::Rdpdr>().is_some(), enabled);
+            assert!(client.get_static_channel_processor::<ironrdp_rdpsnd::client::Rdpsnd>().is_some());
+            assert!(client.get_static_channel_processor::<ironrdp_rdpdr::Rdpdr>().unwrap().drive_hotplug_available());
         }
     }
 

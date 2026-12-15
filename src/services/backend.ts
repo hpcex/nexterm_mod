@@ -29,6 +29,7 @@ import type {
   NodeStatus,
   NodeSummary,
   SessionConfig,
+  RdpTerminalLink,
   TunnelConfig,
   TerminalStatePayload,
   ConfigBundleInfo,
@@ -101,6 +102,12 @@ export interface HostKeyPromptPayload {
   knownHosts: string;
   /** "ssh": host key; "rdp": the server's TLS certificate. */
   kind?: "ssh" | "rdp";
+}
+
+/** The remote PowerShell of an RDP pane (`desktop/console.rs`). */
+export interface RdpConsoleStatus {
+  console: "off" | "waiting" | "starting" | "ready" | "error" | "manual";
+  consoleDrive: "off" | "mounting" | "mounted" | "unavailable";
 }
 
 /** An MCP agent's mouse on a remote desktop (`mcp_desktop.rs`), in remote pixels. */
@@ -640,7 +647,8 @@ export const backend = {
     session: SessionConfig,
     cols: number,
     rows: number,
-    reuseFrom?: string | null
+    reuseFrom?: string | null,
+    rdpLink?: RdpTerminalLink
   ): Promise<string | null> {
     if (!isTauriRuntime()) return null;
     return invoke<string | null>("connect_terminal", {
@@ -649,6 +657,7 @@ export const backend = {
       cols: Math.max(10, Math.floor(cols)),
       rows: Math.max(2, Math.floor(rows)),
       reuseFrom: reuseFrom ?? null,
+      rdpLink: rdpLink ?? null,
     });
   },
 
@@ -745,6 +754,14 @@ export const backend = {
   async desktopDisconnect(instanceId: string): Promise<void> {
     if (!isTauriRuntime()) return;
     await invoke("desktop_disconnect", { instanceId });
+  },
+
+  rdpConsoleControl(instanceId: string, action: "status" | "mount" | "stop"): Promise<RdpConsoleStatus> {
+    return invoke("rdp_console_control", { instanceId, action });
+  },
+
+  rdpTerminalLink(instanceId: string): Promise<RdpTerminalLink> {
+    return invoke("rdp_terminal_link", { instanceId });
   },
 
   /** VNC server clipboard text. */

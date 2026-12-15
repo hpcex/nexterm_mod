@@ -43,6 +43,7 @@ import type {
   ImportResult,
   ProtocolType,
   QuickCommand,
+  RdpTerminalLink,
   SessionConfig,
   SplitDirection,
   PaneGroup,
@@ -92,6 +93,7 @@ import type { HighlightRule, StorageLocationInfo } from "./types/domain";
 import { ShareDialog } from "./components/ShareDialog";
 import { shareStore, useShareStore } from "./services/shares";
 import { nodeStore, useNodeStore } from "./services/nodes";
+import { insertLinkedTab, isSyncTerminal, linkedTab, RDP_CONSOLE_PREFIX, terminalForDesktop } from "./utils/rdpTerminal";
 import { NodeConnectDialog } from "./components/NodeConnectDialog";
 import { SenderPanel } from "./components/SenderPanel";
 import { BatchTasks } from "./components/BatchTasks";
@@ -561,7 +563,7 @@ export const App: React.FC = () => {
       void backend.saveDataFile("last_workspace", snap);
       const known = new Set(ids);
       const list = allLeaves(wsRef.current.root)
-        .filter((l) => known.has(l.session.id))
+        .filter((l) => !l.rdpLink && known.has(l.session.id))
         .map((l) => ({ id: l.session.id, label: l.session.label }));
       void backend.saveDataFile("last_sessions", list);
     }, 800);
@@ -666,6 +668,8 @@ export const App: React.FC = () => {
   /** Open a session in a new split group beside the active group. */
   const openSessionInSplit = useCallback(
     (session: SessionConfig, direction: SplitDirection = "horizontal", besideGroupId?: string, reuseFrom?: string) => {
+      // A linked tab only opens next to its RDP tab (insertLinkedTab).
+      if (session.id.startsWith(RDP_CONSOLE_PREFIX)) return "";
       const leaf = { ...makeLeafFromSession(session), ...(reuseFrom ? {reuseFrom} : {}) };
       const group = makeGroup(leaf);
       setWs((prev) => {
@@ -733,6 +737,22 @@ export const App: React.FC = () => {
       };
     });
   }, []);
+
+  const openLinkedTerminal = (link: RdpTerminalLink) => {
+    const root = wsRef.current.root;
+    const shell = terminalForDesktop(root, link);
+    if (!shell || linkedTab(root, link.pane)) return null;
+    const child = { ...makeLeafFromSession(shell), rdpLink: link };
+    setWs((prev) => insertLinkedTab(prev, child));
+    return child;
+  };
+
+  const openPowerShellTab = async (pane: string) => {
+    const existing = linkedTab(wsRef.current.root, pane);
+    if (existing) return activatePane(existing.paneId);
+    const link = await backend.rdpTerminalLink(pane);
+    if (!openLinkedTerminal(link)) throw new Error(t("desktop.shell.unavailable"));
+  };
 
   /** Close tabs (terminals). Emptied groups disappear from the layout. */
   const closePanes = useCallback((requested: string[]) => {
@@ -888,7 +908,13 @@ export const App: React.FC = () => {
   }, []);
 
   const handleReconnectPane = useCallback((paneId: string, creds?: ReconnectCredentials) => {
-    const current = findLeaf(wsRef.current.root, paneId)?.session;
+    const source = findLeaf(wsRef.current.root, paneId);
+    if (source?.rdpLink) {
+      if (findLeaf(wsRef.current.root, source.rdpLink.pane)) activatePane(source.rdpLink.pane);
+      else setToast(t("desktop.shell.unavailable"));
+      return;
+    }
+    const current = source?.session;
     if (!current) return;
     const credentials = loginPatch(creds);
 
@@ -915,13 +941,19 @@ export const App: React.FC = () => {
   const dispatchTerminalInput = useCallback((sourcePaneId: string, data: string) => {
     const root = wsRef.current.root;
     const scope = syncScopeRef.current;
+    if (scope === "off" || findLeaf(root, sourcePaneId)?.rdpLink) {
+      void backend.writeTerminal(sourcePaneId, data);
+      return;
+    }
     const targets = syncTargets({
       scope,
       pausedAll: syncPausedRef.current,
       pausedPanes: syncPausedPanesRef.current,
       channels: syncChannelsRef.current,
-      allPanes: scope === "off" ? [] : allLeaves(root).filter((l) => isTerminalSession(l.session)).map((l) => l.paneId),
-      visiblePanes: scope === "visible" ? allGroups(root).map((g) => activeLeafOf(g)!.paneId) : [],
+      allPanes: scope === "visible" ? [] : allLeaves(root).filter(isSyncTerminal).map((l) => l.paneId),
+      visiblePanes: scope === "visible"
+        ? allGroups(root).map((g) => activeLeafOf(g)!).filter(isSyncTerminal).map((l) => l.paneId)
+        : [],
       sourcePaneId,
     });
     if (targets.length <= 1) void backend.writeTerminal(sourcePaneId, data);
@@ -2009,7 +2041,7 @@ export const App: React.FC = () => {
       const inXterm = Boolean(target?.closest?.(".xterm"));
       const inField = !inXterm && Boolean(target?.closest?.("input, textarea, select, [contenteditable]"));
       // Capture phase runs before DesktopPane: don't execute a local action for a remote keystroke.
-      if (locked || target?.matches("[data-desktop-input]")) return;
+      if (locked || target?.matches("[data-desktop-input]") || target?.closest(".rdp-drive-guide")) return;
       const combo = comboFromEvent(e);
       const action = combo && actionForCombo(keymapRef.current, combo);
       if (inField) {
@@ -2098,7 +2130,7 @@ export const App: React.FC = () => {
     if (syncScope === "off") return out;
     if (syncScope === "channels") {
       for (const [paneId, ch] of Object.entries(syncChannels)) {
-        out[paneId] = t("pane.syncChannel", { channel: ch });
+        if (!findLeaf(ws.root, paneId)?.rdpLink) out[paneId] = t("pane.syncChannel", { channel: ch });
       }
       return out;
     }
@@ -2106,7 +2138,7 @@ export const App: React.FC = () => {
       syncScope === "all"
         ? allLeaves(ws.root)
         : allGroups(ws.root).map((g) => activeLeafOf(g)!)
-    ).filter((l) => isTerminalSession(l.session));
+    ).filter(isSyncTerminal);
     if (leaves.length > 1) leaves.forEach((l) => (out[l.paneId] = t("pane.syncing")));
     return out;
   }, [syncScope, syncChannels, ws.root, t]);
@@ -2349,6 +2381,14 @@ export const App: React.FC = () => {
     setAiOpenRequests((prev) => prev.filter((r) => r.requestId !== req.requestId));
     if (!accept) {
       void backend.mcpOpenRespond(req.requestId, { accept: false });
+      return;
+    }
+    if (req.rdpLink) {
+      const existing = linkedTab(wsRef.current.root, req.rdpLink.pane);
+      const child = !existing && openLinkedTerminal(req.rdpLink);
+      void backend.mcpOpenRespond(req.requestId, child
+        ? { accept: true, pane: child.paneId, title: tabTitle(child) }
+        : { accept: true, error: t(existing ? "desktop.shell.alreadyOpen" : "desktop.shell.unavailable") });
       return;
     }
     const session = req.sessionId
@@ -2621,6 +2661,8 @@ export const App: React.FC = () => {
   };
 
   const paneExtras: PaneExtras = {
+    onRdpPowerShell: openPowerShellTab,
+    linkedPowerShell: (pane) => linkedTab(ws.root, pane)?.paneId,
     onLogcatPrefs: (paneId: string, prefs: LogcatPrefs) =>
       setWs((prev) => ({
         ...prev,
@@ -2771,6 +2813,7 @@ export const App: React.FC = () => {
     onLogStarted: (paneId, path) => setLogPaths((prev) => ({ ...prev, [paneId]: path })),
     onRevealLog: (paneId) => void backend.revealLog(logPaths[paneId] ?? null),
     onDuplicateInNewTab: (leaf, reuse) => {
+      if (leaf.rdpLink) return activatePane(leaf.paneId);
       const group = findGroupOfPane(wsRef.current.root, leaf.paneId);
       // Menu items pass reuse explicitly; the shortcut and tab mouse action follow the setting.
       const useSsh = reuse === undefined ? duplicateReusesSsh(settingsRef.current.reuseSshConnection, leaf) : reuse && canReuseSsh(leaf);

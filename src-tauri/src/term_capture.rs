@@ -11,6 +11,8 @@
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+pub(crate) mod rdp_rows;
+
 /// Captured bytes kept per request; older output is dropped (the tail matters most).
 const CAPTURE_LIMIT: usize = 2 * 1024 * 1024;
 /// OSC payloads longer than this are not ours (images, clipboard): skip them.
@@ -46,6 +48,10 @@ pub struct Capture {
     /// Stream offset (counting dropped bytes) already handed to the agent: a later call
     /// continuing this capture returns only what came after.
     pub reported: usize,
+    /// Only integrated RDP commands may contain ConPTY's replay of the old screen.
+    /// Keep the submitted line across a timeout, never a copy of the screen.
+    pub(crate) rdp_command: Option<String>,
+    pub(crate) rdp_prompt: Option<rdp_rows::Prompt>,
 }
 
 impl Capture {
@@ -61,12 +67,14 @@ impl Capture {
             armed_at: now,
             last_output: None,
             reported: 0,
+            rdp_command: None,
+            rdp_prompt: None,
         }
     }
 
     /// Output not handed to the agent yet; marks it handed over.
     pub fn take_unreported(&mut self) -> &[u8] {
-        let from = self.reported.saturating_sub(self.dropped).min(self.raw.len());
+        let from = self.unreported_start();
         self.reported = self.dropped + self.raw.len();
         &self.raw[from..]
     }
@@ -74,6 +82,39 @@ impl Capture {
     /// Start of the unreported part within `raw`.
     pub fn unreported_start(&self) -> usize {
         self.reported.saturating_sub(self.dropped).min(self.raw.len())
+    }
+
+    /// Inspect the same text we will deliver. Do not let a wait match text
+    /// from an older command repainted by ConPTY.
+    pub(crate) fn pending_text(&self) -> String {
+        let from = self.unreported_start();
+        let text = plain_text(&self.raw[from..]);
+        let Some(command) = &self.rdp_command else { return text };
+        let Some(body) = after_powershell_echo(&text, command) else { return text };
+        if from != 0 && self.dropped == 0 {
+            // A fresh repaint can include the part we already returned on
+            // timeout. Only subtract it after seeing the same command again.
+            let previous = plain_text(&self.raw[..from]);
+            let delivered = after_powershell_echo(&previous, command).unwrap_or(&previous);
+            if !delivered.is_empty() {
+                if let Some(new) = body.strip_prefix(delivered) {
+                    return new.strip_prefix('\n').unwrap_or(new).to_owned();
+                }
+            }
+        }
+        body.to_owned()
+    }
+
+    pub(crate) fn take_text(&mut self) -> String {
+        if self.rdp_command.is_none() {
+            return plain_text(self.take_unreported());
+        }
+        let text = self.pending_text();
+        if self.finished.is_none() && self.rdp_prompt.as_mut().is_some_and(|p| !p.remember(&text)) {
+            self.rdp_prompt = None;
+        }
+        self.reported = self.dropped + self.raw.len();
+        text
     }
 
     /// Output after the command started goes to `raw`; before it (command mode) to `pre`.
@@ -327,6 +368,28 @@ pub fn is_terminal_reply(data: &[u8]) -> bool {
     }
 }
 
+/// Older Windows ConPTYs repaint entire screens *after* OSC 133 C, sometimes
+/// several times. The last complete prompt + exact input line bounds the
+/// output. Never trim a bare command, a partial suffix or an arbitrary prompt.
+fn after_powershell_echo<'a>(text: &'a str, command: &str) -> Option<&'a str> {
+    for (start, _) in text.rmatch_indices("PS ") {
+        if start != 0 && text.as_bytes()[start - 1] != b'\n' {
+            continue;
+        }
+        let prompt = &text[start + 3..];
+        let Some((path, _)) = prompt.lines().next().and_then(|line| line.split_once("> ")) else {
+            continue;
+        };
+        if path.is_empty() || path.contains('>') {
+            continue;
+        }
+        if let Some(body) = rdp_rows::after_command(&prompt[path.len() + 2..], command) {
+            return Some(body);
+        }
+    }
+    None
+}
+
 /// Captured output as plain text: escape sequences removed, `\r` / backspace / erase-line
 /// applied the way a terminal shows them, trailing blanks trimmed.
 pub fn plain_text(raw: &[u8]) -> String {
@@ -413,13 +476,14 @@ pub fn plain_text(raw: &[u8]) -> String {
     if !line.is_empty() {
         lines.push(line.iter().collect::<String>().trim_end().to_string());
     }
+    // Skip padding in one pass, including large mostly-blank ConPTY redraws.
+    let Some(start) = lines.iter().position(|l| !l.is_empty()) else {
+        return String::new();
+    };
     while lines.last().is_some_and(|l| l.is_empty()) {
         lines.pop();
     }
-    while lines.first().is_some_and(|l| l.is_empty()) {
-        lines.remove(0);
-    }
-    lines.join("\n")
+    lines[start..].join("\n")
 }
 
 /// Keep long output readable for a model: the head and the (more useful) tail.
@@ -561,6 +625,70 @@ mod tests {
         let (mut t, cap) = tracker_with(CaptureMode::Watch);
         t.feed(b"\x1b[32mok\x1b[0m\r\n", Instant::now());
         assert_eq!(plain_text(&cap.lock().unwrap().raw), "ok");
+    }
+
+    #[test]
+    fn rdp_redraws_do_not_replay_history_or_strip_output_rows() {
+        let (mut tracker, cap) = tracker_with(CaptureMode::Command);
+        let now = Instant::now();
+        let command = "Write-Output '中文'";
+        cap.lock().unwrap().rdp_command = Some(command.into());
+        let redraw = format!("old data\r\nPS C:\\> last\r\nPS C:\\> \x1b[93m{command}\x1b[m\r\n");
+        let stream = format!("echo\x1b]133;C\x07{redraw}old\r\n{redraw}中文\r\n  column\r\n\r\nsame\r\nsame\r\n\x1b]133;D;7\x07PS C:\\> ");
+        for byte in stream.as_bytes().chunks(1) {
+            tracker.feed(byte, now);
+        }
+        let mut c = cap.lock().unwrap();
+        assert_eq!(c.finished, Some(Some(7)));
+        assert_eq!(c.take_text(), "中文\n  column\n\nsame\nsame");
+        assert!(c.take_text().is_empty());
+    }
+
+    #[test]
+    fn rdp_echo_matches_wrapped_commands_but_never_partial_commands() {
+        let cmd = format!("Write-Output ('NX-WRAP-' + '{}'.Length)", "abcdefghijklmnopqrstuv".repeat(6));
+        let text = format!("NX-L080\nPS C:\\Users\\Administrator> {}\n{}\nNX-WRAP-132", &cmd[..92], &cmd[92..]);
+        assert_eq!(after_powershell_echo(&text, &cmd), Some("NX-WRAP-132"));
+        assert_eq!(after_powershell_echo("PS C:\\> Write-Output\n'数\n字'\n  正文", "Write-Output '数字'"), Some("  正文"));
+        assert_eq!(after_powershell_echo("PS C:\\> echo abc", "echo abc"), Some(""));
+        for text in ["echo abc\nout", "PS C:\\> echo abcd\nout", "PS C:\\> echo ab\nout", "log PS C:\\> echo abc\nout", "PS C:\\> echo test > echo abc\nout"] {
+            assert_eq!(after_powershell_echo(text, "echo abc"), None);
+        }
+    }
+
+    #[test]
+    fn timeout_followed_by_new_redraw_emits_only_the_new_portion() {
+        let mut c = Capture::new(CaptureMode::Command, Instant::now());
+        c.started = true;
+        c.rdp_command = Some("test".into());
+        c.record(b"previous\r\nPS C:\\> test\r\npart1\r\n");
+        assert_eq!(c.take_text(), "part1");
+        c.record(b"previous\r\nPS C:\\> test\r\npart1\r\npart2\r\npart2\r\n");
+        assert_eq!(c.pending_text(), "part2\npart2");
+        assert_eq!(c.take_text(), "part2\npart2");
+        c.record(b"part2\r\n");
+        assert_eq!(c.take_text(), "part2");
+    }
+
+    #[test]
+    fn rdp_preserves_long_real_output_and_never_filters_other_panes() {
+        let lines = "real result\n".repeat(3500);
+        let text = format!("old\nPS D:\\> test\n{lines}");
+        let mut c = Capture::new(CaptureMode::Watch, Instant::now());
+        c.record(text.as_bytes());
+        assert_eq!(c.take_text(), text.trim_end());
+        let out = after_powershell_echo(&text, "test").unwrap();
+        assert_eq!(out, lines);
+        let clipped = clip(out, 4000, 26000);
+        assert!(clipped.starts_with("real result\n"));
+        assert!(clipped.contains("省略 12000 个字符"));
+        assert!(clipped.ends_with("real result\n"));
+    }
+
+    #[test]
+    fn plain_text_drops_outer_padding_and_keeps_interior_blanks() {
+        assert!(plain_text(&vec![b'\n'; 8192]).is_empty());
+        assert_eq!(plain_text(b"\n \n  first\r\n\r\nlast\n \n"), "  first\n\nlast");
     }
 
     #[test]
