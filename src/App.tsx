@@ -579,12 +579,6 @@ export const App: React.FC = () => {
     () => rankSessionsByUse(sessions, sessionUsage, "recent", 5),
     [sessionUsage, sessions]
   );
-  /** Saved sessions opened most often first (the sidebar's "Frequent" section). */
-  const frequentSessionIds = useMemo(
-    // Twice or more: a session opened once is already under "Recent".
-    () => rankSessionsByUse(sessions, sessionUsage, "frequent", 5, 2),
-    [sessionUsage, sessions]
-  );
   const [paletteOpen, setPaletteOpen] = useState(false);
   /** Addresses typed into quick connect, newest first. */
   const [quickHistory, setQuickHistory] = useState<string[]>([]);
@@ -3284,7 +3278,8 @@ export const App: React.FC = () => {
         onFocusPluginSession={focusPluginSession}
         openState={sessionOpenState}
         recentIds={recentSessionIds}
-        frequentIds={frequentSessionIds}
+        sections={settings.sessionSections}
+        onChangeSections={(sessionSections) => saveSettings({ ...settingsRef.current, sessionSections })}
         quickHistory={quickHistory}
         onQuickConnect={(raw) => handleQuickConnect(raw, false)}
         onSaveQuickConnect={saveQuickConnect}

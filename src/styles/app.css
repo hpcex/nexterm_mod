@@ -4585,14 +4585,18 @@ html.ctxmenu-host #root {
 .recent-icon {
   color: var(--fg-muted);
 }
-/* "Frequent": the same rows ranked by use count, with how often each was opened. */
+/* "Frequent": pinned sessions followed by the most used ones. */
 .sidebar-section {
   margin-bottom: 4px;
   padding-bottom: 4px;
   border-bottom: 1px solid var(--border-subtle);
 }
-.frequent-icon {
+.frequent-icon,
+.session-row-pin {
   color: var(--warning);
+}
+.session-row-pin {
+  flex-shrink: 0;
 }
 .session-row-uses {
   flex-shrink: 0;
@@ -4606,7 +4610,8 @@ html.ctxmenu-host #root {
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
-/* The action buttons take the badge's place while hovering. */
+/* The action buttons take the badges' place while hovering. */
+.session-sidebar:not(.no-hover-actions) .tree-session-row:hover .session-row-pin,
 .session-sidebar:not(.no-hover-actions) .tree-session-row:hover .session-row-uses {
   display: none;
 }

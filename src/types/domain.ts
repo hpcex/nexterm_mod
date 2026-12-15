@@ -691,8 +691,19 @@ export interface AppSettings {
 
   /** Session sidebar order: saved order, name, most recently used, most used. */
   sessionSort?: "default" | "name" | "recent" | "frequent";
+  /** Sections above the session tree. Visibility is independent of folding. */
+  sessionSections?: SessionSections;
   /** Session sidebar folders by group path ("A>B"): created empty, dragged order, icon. */
   sessionFolders?: Record<string, SessionFolderMeta>;
+}
+
+export interface SessionSections {
+  showRecent?: boolean;
+  showFrequent?: boolean;
+  /** Saved session IDs, most recently pinned first. */
+  pinned?: string[];
+  /** Removed sessions stay out of the automatic ranking until added again. */
+  excluded?: string[];
 }
 
 export interface SessionFolderMeta {
