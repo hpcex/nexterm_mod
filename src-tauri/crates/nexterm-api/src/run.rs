@@ -73,6 +73,27 @@ pub fn process_env(collection_dir: &Path, chain: &[Environment]) -> Map<String, 
     env
 }
 
+/// A test (`test("name", fn)`) or assertion of a request.
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TestView {
+    pub name: String,
+    pub passed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// A `console.log` line of a script.
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct LogView {
+    /// log, info, warn, error
+    pub level: String,
+    pub text: String,
+    /// before-request, after-response, tests
+    pub phase: String,
+}
+
 /// What a run produced.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -96,6 +117,21 @@ pub struct RunSummary {
     pub url: String,
     /// The body was stopped while it was arriving (a stream the user stopped).
     pub aborted: bool,
+    /// Script tests.
+    pub tests: Vec<TestView>,
+    /// Assertions of the request.
+    pub assertions: Vec<TestView>,
+    /// Script output.
+    pub logs: Vec<LogView>,
+    /// Script errors (a failing pre-request script stops the request).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub script_errors: Vec<String>,
+    /// Runtime variables after the request (scripts and actions may set them).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime_after: Option<serde_json::Map<String, Value>>,
+    /// Runner directive from a script: a request path to go to, "skip" or "stop".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
 }
 
 pub struct RunInput {
@@ -141,6 +177,12 @@ fn summary_of(request: Option<RequestView>, unresolved: Vec<String>, response: O
         error,
         url: response.map(|r| r.url.clone()).unwrap_or_default(),
         aborted: response.is_some_and(|r| r.aborted),
+        tests: Vec::new(),
+        assertions: Vec::new(),
+        logs: Vec::new(),
+        script_errors: Vec::new(),
+        runtime_after: None,
+        next: None,
     }
 }
 
