@@ -30,7 +30,8 @@ impl Connector for DialerConnector {
     }
 
     fn describe(&self) -> String {
-        self.desc.clone()
+        // Known once the saved session's connection is found: "经 prod-bastion（复用窗格的连接）".
+        self.dialer.via_route().map(|r| format!("经 {r}")).unwrap_or_else(|| self.desc.clone())
     }
 }
 
@@ -42,6 +43,11 @@ pub enum Route {
     #[default]
     Session,
     Direct,
+    /// Through a saved SSH session (its open pane's connection when there is one).
+    Via {
+        #[serde(rename = "sessionId")]
+        session_id: String,
+    },
     /// Through a remote node.
     Node { id: String },
 }
@@ -55,10 +61,18 @@ pub fn routed_session(session: &SessionConfig, route: &Route) -> SessionConfig {
             s.proxy = None;
             s.jump_host = None;
             s.node = None;
+            s.via = None;
+        }
+        Route::Via { session_id } => {
+            s.proxy = None;
+            s.jump_host = None;
+            s.node = None;
+            s.via = Some(session_id.clone());
         }
         Route::Node { id } => {
             s.proxy = None;
             s.jump_host = None;
+            s.via = None;
             s.node = Some(id.clone());
         }
     }
@@ -69,11 +83,14 @@ fn uses_route(session: &SessionConfig) -> bool {
     let jump = session.jump_host.as_ref().is_some_and(|j| j.enabled && !j.host.trim().is_empty());
     let proxy = session.proxy.as_ref().is_some_and(crate::net::is_enabled);
     let node = crate::node_manager::session_node(session).is_some();
-    jump || proxy || node
+    jump || proxy || node || session.via_session().is_some()
 }
 
 /// How the route reads in the timeline.
 pub fn describe(session: &SessionConfig) -> String {
+    if session.via_session().is_some() {
+        return "经由会话".into();
+    }
     if let Some(j) = session.jump_host.as_ref().filter(|j| j.enabled && !j.host.trim().is_empty()) {
         return format!("经跳板机 {}:{}", j.host.trim(), j.port);
     }

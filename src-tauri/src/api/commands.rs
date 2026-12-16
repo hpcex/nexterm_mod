@@ -24,8 +24,10 @@ fn err(e: anyhow::Error) -> String {
 }
 
 #[tauri::command]
-pub async fn api_open(app: AppHandle, ctx: State<'_, AppContext>, instance_id: String, session: SessionConfig) -> Result<OpenInfo, String> {
+pub async fn api_open(app: AppHandle, ctx: State<'_, AppContext>, instance_id: String, mut session: SessionConfig) -> Result<OpenInfo, String> {
     let sink = TauriSink { app };
+    // Jump host logins from the credential manager; a via session replaces the other routes.
+    ctx.apply_credentials(&instance_id, &mut session, &sink)?;
     match ctx.apis.open(&instance_id, session) {
         Ok(info) => {
             sink.emit_state(&instance_id, "connected", None);
@@ -46,8 +48,10 @@ pub fn api_close(ctx: State<'_, AppContext>, instance_id: String) {
 
 /// The pane's session changed in the session editor.
 #[tauri::command]
-pub fn api_update_session(ctx: State<'_, AppContext>, instance_id: String, session: SessionConfig) {
+pub fn api_update_session(app: AppHandle, ctx: State<'_, AppContext>, instance_id: String, mut session: SessionConfig) -> Result<(), String> {
+    ctx.apply_credentials(&instance_id, &mut session, &TauriSink { app })?;
     ctx.apis.update_session(&instance_id, session);
+    Ok(())
 }
 
 #[tauri::command]
