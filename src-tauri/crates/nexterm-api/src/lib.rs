@@ -7,5 +7,6 @@ pub mod http;
 pub mod model;
 pub mod net;
 pub mod prepare;
+pub mod script;
 pub mod vars;
 pub mod yaml;
