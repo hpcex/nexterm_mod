@@ -4,7 +4,7 @@
 import type { ImportedRequest } from "./types";
 import { emptyAuth, emptyBody, type BAuth, type BBody, type BItem, type BKeyValue, type BMultipartEntry } from "./bruno/model";
 import { brunoItemToImported } from "./bruno/collection";
-import { findCommand, splitCommands, programName } from "./shellWords";
+import { findCommand } from "./shellWords";
 import {
   headerValue,
   isJsonType,
@@ -17,13 +17,7 @@ import {
   splitUrl,
 } from "./util";
 
-/** Whether pasted text is a curl command (for the URL bar and quick connect). */
-export const looksLikeCurl = (text: string): boolean => {
-  const t = text.trim().replace(/^\$\s+/, "");
-  if (!/^curl(?:\.exe)?\s/i.test(t)) return false;
-  const commands = splitCommands(t);
-  return commands.length > 0 && programName(commands[0][0]) === "curl" && commands[0].length > 1;
-};
+export { looksLikeCurl } from "./curlDetect";
 
 // Options that take an argument. Anything not listed is treated as a flag.
 const WITH_ARG = new Set([

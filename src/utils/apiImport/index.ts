@@ -1,15 +1,14 @@
 // Entry point of the API importers. Only the format detection and the curl check are loaded
-// eagerly; every importer (and the YAML / GraphQL libraries they use) is a separate chunk loaded
-// with `import()` when an import actually runs.
+// eagerly; every importer (and the YAML / GraphQL libraries some of them use) is a separate chunk
+// loaded with `import()` when an import actually runs.
 
 import type { ImportedCollection, ImportedRequest, ImportFile } from "./types";
 import { detectImportFormat, detectTextFormat, type ImportFormat } from "./detect";
-import { curlToRequest } from "./curl";
 
 export type { ImportedCollection, ImportedFolder, ImportedGlobal, ImportedItem, ImportedRequest, ImportedSecret, ImportFile } from "./types";
 export type { ImportFormat } from "./detect";
 export { detectImportFormat, detectTextFormat } from "./detect";
-export { looksLikeCurl } from "./curl";
+export { looksLikeCurl } from "./curlDetect";
 
 export type ImportResult =
   | { kind: "collection"; format: ImportFormat; collection: ImportedCollection }
@@ -43,7 +42,10 @@ export const importFiles = async (files: ImportFile[], options: ImportOptions = 
     case "websocat": {
       const text = single(files);
       const warnings: string[] = [];
-      if (format === "curl") return { kind: "request", format, item: curlToRequest(text, warnings), warnings };
+      if (format === "curl") {
+        const { curlToRequest } = await import("./curl");
+        return { kind: "request", format, item: curlToRequest(text, warnings), warnings };
+      }
       const commands = await import("./commands");
       const item = format === "grpcurl" ? commands.grpcurlToRequest(text, warnings) : commands.websocatToRequest(text, warnings);
       return { kind: "request", format, item, warnings };

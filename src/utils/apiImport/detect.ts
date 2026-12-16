@@ -2,7 +2,7 @@
 // GraphQL libraries so it can run before the importer chunk is loaded.
 
 import type { ImportFile } from "./types";
-import { looksLikeCurl } from "./curl";
+import { looksLikeCurl } from "./curlDetect";
 import { isObj, parseJson } from "./util";
 
 export type ImportFormat =
