@@ -2,4 +2,5 @@
 //! No Tauri here: connections come in through [`net::Connector`], secrets and storage
 //! locations from the caller.
 
+pub mod collection;
 pub mod yaml;
