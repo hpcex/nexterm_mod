@@ -2,6 +2,7 @@
 //! No Tauri here: connections come in through [`net::Connector`], secrets and storage
 //! locations from the caller.
 
+pub mod auth;
 pub mod collection;
 pub mod grpc;
 pub mod http;

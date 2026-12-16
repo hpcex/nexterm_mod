@@ -46,6 +46,15 @@ prost-types = "0.14"
 prost-reflect = { version = "0.16", features = ["serde", "text-format"] }
 protox = "0.10"
 miette = { version = "7", default-features = false }
+# Authentication (src/auth): MD5 / MD4 / HMAC-MD5 for Digest and NTLM (ring has none of them),
+# RSA PKCS#1 v1.5 signing for OAuth 1 RSA-SHA* (ring cannot sign with SHA-1). All already in the
+# lock file through russh / picky.
+md-5 = "0.11"
+md4 = "0.11"
+hmac = "0.13"
+rsa = "0.10.0-rc.18"
+sha1 = { version = "0.11", features = ["oid"] }
+sha2 = { version = "0.11", features = ["oid"] }
 
 [dev-dependencies]
 tempfile = "3"
