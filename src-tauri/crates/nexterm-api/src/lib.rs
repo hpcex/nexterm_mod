@@ -3,4 +3,5 @@
 //! locations from the caller.
 
 pub mod collection;
+pub mod net;
 pub mod yaml;

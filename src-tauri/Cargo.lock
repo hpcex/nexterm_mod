@@ -4621,10 +4621,16 @@ name = "nexterm-api"
 version = "0.5.0"
 dependencies = [
  "anyhow",
+ "futures-util",
+ "native-tls",
+ "ring",
  "saphyr",
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
+ "tokio-native-tls",
+ "x509-cert",
 ]
 
 [[package]]
