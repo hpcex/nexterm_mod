@@ -411,6 +411,7 @@ pub async fn api_send(app: AppHandle, ctx: State<'_, AppContext>, instance_id: S
                 unresolved: vec![],
                 error: Some(format!("无法建立网络路由：{e:#}")),
                 url: String::new(),
+                aborted: false,
             };
             return Ok(SendResult { response_id: None, summary, spilled: false });
         }

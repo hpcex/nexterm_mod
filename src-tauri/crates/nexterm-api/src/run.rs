@@ -91,6 +91,8 @@ pub struct RunSummary {
     pub error: Option<String>,
     /// Final URL (after redirects).
     pub url: String,
+    /// The body was stopped while it was arriving (a stream the user stopped).
+    pub aborted: bool,
 }
 
 pub struct RunInput {
@@ -120,6 +122,7 @@ fn summary_of(request: Option<RequestView>, unresolved: Vec<String>, response: O
         unresolved,
         error,
         url: response.map(|r| r.url.clone()).unwrap_or_default(),
+        aborted: response.is_some_and(|r| r.aborted),
     }
 }
 

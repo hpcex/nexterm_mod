@@ -104,6 +104,8 @@ pub struct ClientConfig {
     pub default_headers: bool,
     /// Header names (lower case) never to send.
     pub omit_headers: Vec<String>,
+    /// Called when the final response's status and headers arrive, before its body (streams).
+    pub on_response_start: Option<Arc<dyn Fn(u16, &[(String, String)]) + Send + Sync>>,
 }
 
 impl ClientConfig {
@@ -125,6 +127,7 @@ impl ClientConfig {
             cancel: CancellationToken::new(),
             default_headers: true,
             omit_headers: Vec::new(),
+            on_response_start: None,
         }
     }
 }
@@ -188,6 +191,8 @@ pub struct HttpResponse {
     pub wire_size: u64,
     pub exchanges: Vec<Exchange>,
     pub total_ms: f64,
+    /// Stopped (cancelled) while the body was arriving: the body is what came until then.
+    pub aborted: bool,
 }
 
 impl HttpResponse {
@@ -597,13 +602,9 @@ fn header_values(headers: &[(String, String)], name: &str) -> Vec<String> {
 /// Sends `req`, following redirects and answering authentication challenges.
 pub async fn execute(cfg: &ClientConfig, req: OutgoingRequest, mut challenge: Option<Box<dyn ChallengeAuth>>) -> Result<HttpResponse> {
     let started = Instant::now();
+    // Cancelling before the response stops the request; while the body arrives it ends the body
+    // (`aborted`), so a stream that was stopped keeps what it received.
     let fut = execute_inner(cfg, req, &mut challenge, started);
-    let fut = async {
-        tokio::select! {
-            r = fut => r,
-            _ = cfg.cancel.cancelled() => Err(anyhow!("cancelled: 已取消")),
-        }
-    };
     match cfg.timeout {
         Some(t) if !t.is_zero() => tokio::time::timeout(t, fut).await.map_err(|_| anyhow!("timeout: 请求超时（{} 毫秒）", t.as_millis()))?,
         _ => fut.await,
@@ -626,11 +627,17 @@ async fn execute_inner(cfg: &ClientConfig, mut req: OutgoingRequest, challenge: 
         let key = origin_key(&url);
         let reuse = conns.get(&key).is_some_and(|c| !c.is_closed());
         if !reuse {
-            let c = open_conn(cfg, &url).await?;
+            let c = tokio::select! {
+                c = open_conn(cfg, &url) => c?,
+                _ = cfg.cancel.cancelled() => bail!("cancelled: 已取消"),
+            };
             conns.insert(key.clone(), c);
         }
         let conn = conns.get_mut(&key).unwrap();
-        let attempt = send_once(cfg, conn, &req, &url, &extra).await?;
+        let attempt = tokio::select! {
+            a = send_once(cfg, conn, &req, &url, &extra) => a?,
+            _ = cfg.cancel.cancelled() => bail!("cancelled: 已取消"),
+        };
         if let Some(jar) = &cfg.cookies {
             let set = header_values(&attempt.headers, "set-cookie");
             if !set.is_empty() {
@@ -696,10 +703,22 @@ async fn execute_inner(cfg: &ClientConfig, mut req: OutgoingRequest, challenge: 
         let Attempt { status, status_text, version, headers, response, mut exchange, started: attempt_started, headers_at } = attempt;
         let encoding = header_values(&headers, "content-encoding").join(",");
         let mut decoder = decode::Decoder::new(if encoding.is_empty() { None } else { Some(encoding.as_str()) })?;
+        if let Some(cb) = &cfg.on_response_start {
+            cb(status, &headers);
+        }
         let mut sink = BodySink::new(cfg);
         let mut wire_size = 0u64;
+        let mut aborted = false;
         let mut incoming = response.into_body();
-        while let Some(frame) = incoming.frame().await {
+        loop {
+            let frame = tokio::select! {
+                f = incoming.frame() => f,
+                _ = cfg.cancel.cancelled() => {
+                    aborted = true;
+                    break;
+                }
+            };
+            let Some(frame) = frame else { break };
             let frame = frame.map_err(|e| anyhow!("读取响应失败：{e}"))?;
             let Some(data) = frame.data_ref() else { continue };
             wire_size += data.len() as u64;
@@ -724,6 +743,7 @@ async fn execute_inner(cfg: &ClientConfig, mut req: OutgoingRequest, challenge: 
             wire_size,
             exchanges,
             total_ms: ms(started.elapsed()),
+            aborted,
         });
     }
 }

@@ -4720,6 +4720,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-native-tls",
+ "tokio-tungstenite",
  "tokio-util",
  "tonic",
  "tonic-prost",

@@ -9,5 +9,7 @@ pub mod model;
 pub mod net;
 pub mod prepare;
 pub mod run;
+pub mod sse;
 pub mod vars;
+pub mod ws;
 pub mod yaml;
