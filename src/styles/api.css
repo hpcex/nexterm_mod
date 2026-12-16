@@ -1,0 +1,36 @@
+/* API workbench pane (components/api/**). Panels follow the shared pane colours so a terminal
+   background image shows through like in database and file panes. */
+.api-pane-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.api-pane-error,
+.api-pane-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 24px;
+  color: var(--text-dim, #999);
+}
+.api-pane-error {
+  color: var(--danger, #e5534b);
+}
+.api-session-fields .seg-row {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.api-session-fields .radio-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.api-folder-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.proto-badge.proto-api {
+  color: #e0823d;
+}

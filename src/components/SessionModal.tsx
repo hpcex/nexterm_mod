@@ -9,6 +9,7 @@ import { IconPickerButton } from "./IconPicker";
 import { AdbSessionFields } from "./AdbSessionFields";
 import { DbProxyFields, DbSessionFields } from "./DbSessionFields";
 import { FilesCharsetField, FilesSessionFields } from "./FilesSessionFields";
+import { ApiSessionFields } from "./ApiSessionFields";
 import { DEFAULT_FILES, FILES_DEFAULT_PORTS, filesBackendLabel, filesDefaultPort, filesTargetSummary, isSshFiles } from "../utils/filesSession";
 import { SESSION_CATEGORIES, categoryOf, currentKindKey, kindKey, kindsOf, type SessionCategory, type SessionKind } from "../utils/sessionKinds";
 import { DbEngineIcon } from "./DbEngineIcon";
@@ -25,6 +26,7 @@ import { useCredentials } from "../services/credentials";
 import { resolveLogin } from "../utils/credentials";
 import { formatEnvText, parseEnvText } from "../utils/sessionEnv";
 import {
+  ApiConfig,
   DEFAULT_DESKTOP,
   type AdbConfig,
   type DbConfig,
@@ -160,11 +162,13 @@ export const SessionModal: React.FC<SessionModalProps> = ({
   const [filesCfg, setFilesCfg] = useState<FilesConfig>({ ...DEFAULT_FILES, ...(initial?.files ?? {}) });
   const setFiles = (patch: Partial<FilesConfig>) => setFilesCfg((c) => ({ ...c, ...patch }));
   const isFiles = protocol === "files";
+  const [apiCfg, setApiCfg] = useState<ApiConfig>({ ...(initial?.api ?? {}) });
+  const isApi = protocol === "api";
   /** SFTP / SCP: an SSH login (private keys, SSH credentials). */
   const sshLike = protocol === "ssh" || (isFiles && isSshFiles(filesCfg));
   // Databases and file sessions: SOCKS / HTTP proxy (no ProxyCommand), set in their own fields.
   const [dbProxy, setDbProxy] = useState<ProxyConfig>(
-    (initial?.protocol === "database" || initial?.protocol === "files") && initial.proxy ? initial.proxy : { kind: "none", host: "", port: 1080 }
+    (initial?.protocol === "database" || initial?.protocol === "files" || initial?.protocol === "api") && initial.proxy ? initial.proxy : { kind: "none", host: "", port: 1080 }
   );
   const [serialPorts, setSerialPorts] = useState<string[]>([]);
   const [node, setNode] = useState<string | null>(initial?.node ?? null);
@@ -310,13 +314,15 @@ export const SessionModal: React.FC<SessionModalProps> = ({
       ? filesTargetSummary({ host, port, username: login.username, files: filesCfg })
       : isDb
       ? dbFallbackLabel({ host, port, username: login.username, db: dbCfg })
+      : isApi
+      ? "API"
       : isDesktop
       ? `${protocol.toUpperCase()} ${host}${port && port !== DEFAULT_PORTS[protocol] ? `:${port}` : ""}`
       : protocol.toUpperCase();
 
   const buildResult = (): SessionConfig => {
     const jumpCfg: JumpHostConfig | null =
-      (protocol === "ssh" || isDesktop || isFiles || (isDb && dbCfg.engine !== "sqlite")) && !viaOn && jumpEnabled && jumpHost.trim()
+      (protocol === "ssh" || isDesktop || isFiles || isApi || (isDb && dbCfg.engine !== "sqlite")) && !viaOn && jumpEnabled && jumpHost.trim()
         ? {
             enabled: true,
             host: jumpHost.trim(),
@@ -337,7 +343,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
       icon,
       protocol,
       host: host.trim(),
-      port: protocol === "serial" || (protocol === "adb" && adbCfg.connect !== "wlan") || (isDb && dbCfg.engine === "sqlite") ? 0 : protocol === "adb" ? Number(port) || 5555 : isDb ? Number(port) || dbDefaultPort(dbCfg.engine, dbCfg.variant) : isFiles ? Number(port) || filesDefaultPort(filesCfg) : Number(port) || DEFAULT_PORTS[protocol] || 0,
+      port: protocol === "serial" || isApi || (protocol === "adb" && adbCfg.connect !== "wlan") || (isDb && dbCfg.engine === "sqlite") ? 0 : protocol === "adb" ? Number(port) || 5555 : isDb ? Number(port) || dbDefaultPort(dbCfg.engine, dbCfg.variant) : isFiles ? Number(port) || filesDefaultPort(filesCfg) : Number(port) || DEFAULT_PORTS[protocol] || 0,
       username: login.username.trim(),
       authType: sshLike ? login.authType : isFiles ? "password" : "none",
       // A credential replaces the session's own secrets.
@@ -378,6 +384,22 @@ export const SessionModal: React.FC<SessionModalProps> = ({
             env: undefined,
             startupCommand: undefined,
             charset: filesCfg.backend === "ftp" || filesCfg.backend === "ftps" ? advanced.charset : "",
+          }
+        : {}),
+      api: isApi
+        ? {
+            ...(apiCfg.folder?.trim() ? { folder: apiCfg.folder.trim() } : apiCfg.collectionId?.trim() ? { collectionId: apiCfg.collectionId.trim() } : {}),
+            ...(apiCfg.environment?.trim() ? { environment: apiCfg.environment.trim() } : {}),
+          }
+        : null,
+      ...(isApi
+        ? {
+            host: "",
+            proxy: !viaOn && dbProxy.kind !== "none" && dbProxy.kind !== "command" && dbProxy.host.trim() ? { ...dbProxy, command: null } : null,
+            tunnels: [],
+            x11: null,
+            env: undefined,
+            startupCommand: undefined,
           }
         : {}),
       ...(isDb
@@ -614,6 +636,8 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                 </label>
               </div>
             )}
+
+            {isApi && <ApiSessionFields cfg={apiCfg} onCfg={setApiCfg} label={label} />}
 
             {isDb && (
               <DbSessionFields
@@ -1041,7 +1065,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                 )}
 
                 {viaOn && <p className="adv-hint">{t("via.othersOff")}</p>}
-                {((isDb && dbCfg.engine !== "sqlite") || isFiles) && !viaOn && <DbProxyFields proxy={dbProxy} onChange={setDbProxy} />}
+                {((isDb && dbCfg.engine !== "sqlite") || isFiles || isApi) && !viaOn && <DbProxyFields proxy={dbProxy} onChange={setDbProxy} />}
                 {isFiles && (filesCfg.backend === "ftp" || filesCfg.backend === "ftps") && (
                   <div className="form-grid-2">
                     <FilesCharsetField value={advanced.charset} onChange={(charset) => setAdvanced({ ...advanced, charset })} />
@@ -1062,7 +1086,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                   </label>
                 )}
 
-                {(protocol === "ssh" || isDesktop || isFiles || (isDb && dbCfg.engine !== "sqlite")) && !viaOn && (
+                {(protocol === "ssh" || isDesktop || isFiles || isApi || (isDb && dbCfg.engine !== "sqlite")) && !viaOn && (
                   <div className="JumpBox">
                     <label className="checkbox-row">
                       <input type="checkbox" checked={jumpEnabled} onChange={(e) => setJumpEnabled(e.target.checked)} />

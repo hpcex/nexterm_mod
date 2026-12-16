@@ -12,7 +12,8 @@ export type ProtocolType =
   | "vnc"
   | "adb"
   | "database"
-  | "files";
+  | "files"
+  | "api";
 
 /** RDP / VNC: graphical panes (`DesktopPane`), not terminals. */
 export function isDesktopProtocol(protocol: ProtocolType | undefined): boolean {
@@ -65,10 +66,28 @@ export interface FilesConfig {
   insecure: boolean;
 }
 
+/**
+ * The collection of an API session (Rust `ApiConfig`): one in Nexterm's data folder
+ * (`collectionId`, synced) or a folder on disk (`folder`, usually a git repository). Neither:
+ * the built-in drafts collection.
+ */
+export interface ApiConfig {
+  collectionId?: string;
+  folder?: string;
+  /** Environment selected when the session opens. */
+  environment?: string;
+}
+
 /** Panes that are not terminals: no input, no broadcast, no screen to mirror or share. */
 export function isTerminalSession(s: Pick<SessionConfig, "protocol" | "adb"> | undefined): boolean {
   if (!s) return true;
-  return !isDesktopProtocol(s.protocol) && s.protocol !== "database" && s.protocol !== "files" && !(s.protocol === "adb" && s.adb?.view === "logcat");
+  return (
+    !isDesktopProtocol(s.protocol) &&
+    s.protocol !== "database" &&
+    s.protocol !== "files" &&
+    s.protocol !== "api" &&
+    !(s.protocol === "adb" && s.adb?.view === "logcat")
+  );
 }
 
 /** RDP / VNC session options (Rust `DesktopConfig`). */
@@ -274,6 +293,8 @@ export interface SessionConfig {
   db?: DbConfig | null;
   /** File manager protocol and options (protocol "files"). */
   files?: FilesConfig | null;
+  /** The collection of an API workbench session (protocol "api"). */
+  api?: ApiConfig | null;
   /** Remote node (10-digit ID) the first hop goes through (SSH / Telnet / TCP). */
   node?: string | null;
   /**

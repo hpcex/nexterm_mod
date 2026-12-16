@@ -2,6 +2,7 @@ import type { SessionConfig } from "../types/domain";
 import { adbTargetSummary } from "./adbSession";
 import { dbTargetSummary } from "./dbSession";
 import { filesTargetSummary } from "./filesSession";
+import { apiTargetSummary } from "./apiSession";
 
 /** One-line target description shown in the sidebar, pane header and status bar. */
 export function sessionTargetSummary(s: SessionConfig): string {
@@ -22,6 +23,8 @@ export function sessionTargetSummary(s: SessionConfig): string {
       return dbTargetSummary(s);
     case "files":
       return filesTargetSummary(s);
+    case "api":
+      return apiTargetSummary(s);
     default:
       return s.protocol.toUpperCase();
   }

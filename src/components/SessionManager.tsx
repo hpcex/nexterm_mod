@@ -31,7 +31,7 @@ import { removeSessions, viaName, viaReferrers } from "../utils/viaSession";
 
 type SortKey = "label" | "group" | "protocol" | "target";
 
-const PROTOCOLS: ProtocolType[] = ["ssh", "rdp", "vnc", "database", "files", "adb", "telnet", "serial", "powershell", "cmd", "wsl", "gitbash", "custom", "tcp"];
+const PROTOCOLS: ProtocolType[] = ["ssh", "rdp", "vnc", "database", "files", "api", "adb", "telnet", "serial", "powershell", "cmd", "wsl", "gitbash", "custom", "tcp"];
 
 function uid(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto

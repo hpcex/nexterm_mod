@@ -1,7 +1,7 @@
 import type { ProtocolType, SessionConfig } from "../types/domain";
 
 /**
- * "Via session" (`SessionConfig.via`, Rust `via.rs`): database, file and remote desktop
+ * "Via session" (`SessionConfig.via`, Rust `via.rs`): database, file, remote desktop and API
  * sessions reach their server through a saved SSH session. Only SSH sessions can be gone
  * through, and they never go through one themselves, so references cannot loop.
  */
@@ -9,7 +9,7 @@ import type { ProtocolType, SessionConfig } from "../types/domain";
 /** Sessions that can go through a saved SSH session (Rust `SessionConfig::via_session`). */
 export function takesVia(protocol: ProtocolType, dbEngine?: string): boolean {
   if (protocol === "database") return (dbEngine ?? "").trim().toLowerCase() !== "sqlite";
-  return protocol === "files" || protocol === "rdp" || protocol === "vnc";
+  return protocol === "files" || protocol === "rdp" || protocol === "vnc" || protocol === "api";
 }
 
 /** The session id a session goes through, when it takes one. */

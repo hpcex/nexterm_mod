@@ -708,6 +708,7 @@ export const App: React.FC = () => {
         adb: "ADB",
         database: "Database",
         files: "Files",
+        api: "API",
       };
       openSessionInNewTab(
         {
@@ -2377,7 +2378,7 @@ export const App: React.FC = () => {
   const remoteTabsJson = JSON.stringify(
     allGroups(ws.root).flatMap((g) =>
       // Database and file panes have no screen to mirror on the phone.
-      g.tabs.filter((l) => l.session.protocol !== "database" && l.session.protocol !== "files").map((l) => ({
+      g.tabs.filter((l) => l.session.protocol !== "database" && l.session.protocol !== "files" && l.session.protocol !== "api").map((l) => ({
         id: l.paneId,
         title: tabTitle(l),
         status: l.status,
