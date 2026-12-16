@@ -115,6 +115,11 @@ pub struct AppContext {
 }
 
 impl AppContext {
+    /// A value of `settings.extra` (newer settings live there).
+    pub fn settings_extra(&self, key: &str) -> Option<serde_json::Value> {
+        self.settings().extra.get(key).cloned()
+    }
+
     fn settings(&self) -> AppSettings {
         self.storage
             .lock()
@@ -2673,6 +2678,10 @@ pub fn run() {
             api::commands::api_oauth2,
             api::commands::api_oauth2_list,
             api::commands::api_graphql_schema,
+            api::commands::api_history_list,
+            api::commands::api_history_get,
+            api::commands::api_history_delete,
+            api::commands::api_history_clear,
             api::streams::api_grpc_describe,
             api::streams::api_grpc_template,
             api::streams::api_grpc_start,

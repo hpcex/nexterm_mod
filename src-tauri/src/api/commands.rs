@@ -427,12 +427,25 @@ pub async fn api_send(app: AppHandle, ctx: State<'_, AppContext>, instance_id: S
         ctx.apis.finish(&instance_id, &args.request_id);
         return Err(err(e));
     }
+    let name = item_ctx.item.pointer("/info/name").and_then(Value::as_str).unwrap_or("").to_string();
     let out = run::run_http(RunInput { ctx: item_ctx, scopes, client, auth: hooks }).await;
     ctx.apis.finish(&instance_id, &args.request_id);
     if out.summary.error.as_deref().is_some_and(|e| e.contains("跳板机") || e.contains("节点")) {
         ctx.apis.reset_connector(&instance_id);
     }
     s.save_cookies();
+    if history_enabled(&ctx) {
+        let secrets = args.environment.as_deref().map(|e| store::secrets(&s.key, e)).unwrap_or_default();
+        super::history::record(super::history::Record {
+            collection: &s.key,
+            root: &args.root,
+            path: &args.path,
+            name: &name,
+            summary: &out.summary,
+            body: out.response.as_ref().and_then(|r| r.bytes()),
+            secrets: &super::history::secret_values(&secrets),
+        });
+    }
     let (response_id, spilled) = match out.response {
         Some(r) => {
             let spilled = matches!(r.body, ResponseBody::File { .. });
@@ -688,4 +701,29 @@ pub async fn api_graphql_schema(app: AppHandle, ctx: State<'_, AppContext>, inst
         }
     }
     json.get("data").cloned().filter(|d| d.get("__schema").is_some()).ok_or_else(|| format!("内省查询没有返回 schema（HTTP {}）", resp.status))
+}
+
+/// `settings.extra.apiHistory` (default on).
+fn history_enabled(ctx: &AppContext) -> bool {
+    ctx.settings_extra("apiHistory").and_then(|v| v.as_bool()).unwrap_or(true)
+}
+
+#[tauri::command]
+pub fn api_history_list(collection: Option<String>) -> Vec<super::history::Entry> {
+    super::history::list(collection.as_deref())
+}
+
+#[tauri::command]
+pub fn api_history_get(id: String) -> Option<super::history::Detail> {
+    super::history::get(&id)
+}
+
+#[tauri::command]
+pub fn api_history_delete(id: String) {
+    super::history::delete(&id);
+}
+
+#[tauri::command]
+pub fn api_history_clear(collection: Option<String>) {
+    super::history::clear(collection.as_deref());
 }

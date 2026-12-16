@@ -8,6 +8,8 @@ import type {
   ApiFileContent,
   ApiFolderKind,
   ApiGrpcDescription,
+  ApiHistoryDetail,
+  ApiHistoryEntry,
   ApiGrpcEvent,
   ApiSendEvent,
   ApiWsConnectInfo,
@@ -103,6 +105,11 @@ export const apiBackend = {
   wsSend: (id: string, kind: "text" | "json" | "xml" | "binary", data: string) => call<void>("api_ws_send", { id, kind, data }),
   wsPing: (id: string) => call<void>("api_ws_ping", { id }),
   wsClose: (id: string, code?: number, reason?: string) => call<void>("api_ws_close", { id, code: code ?? null, reason: reason ?? null }),
+  // ---- history (this machine only)
+  historyList: (collection?: string) => call<ApiHistoryEntry[]>("api_history_list", { collection: collection ?? null }),
+  historyGet: (id: string) => call<ApiHistoryDetail | null>("api_history_get", { id }),
+  historyDelete: (id: string) => call<void>("api_history_delete", { id }),
+  historyClear: (collection?: string) => call<void>("api_history_clear", { collection: collection ?? null }),
   /** A collection changed on disk (edited elsewhere, git pull): its root. */
   onCollectionChanged: (cb: (root: string) => void): Promise<UnlistenFn> => {
     if (!tauri()) return Promise.resolve(() => undefined);

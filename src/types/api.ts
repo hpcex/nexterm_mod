@@ -269,4 +269,30 @@ export type ApiWsEvent =
   | { type: "closed"; code: number; reason: string; at: number }
   | { type: "error"; message: string; at: number };
 
+/** A request in the history (`api_history_list`). */
+export interface ApiHistoryEntry {
+  id: string;
+  /** Unix milliseconds. */
+  time: number;
+  /** Collection key (`ApiOpenInfo.key`). */
+  collection: string;
+  root: string;
+  path: string;
+  name: string;
+  method: string;
+  url: string;
+  status?: number;
+  totalMs: number;
+  bodySize: number;
+  error?: string;
+}
+
+export interface ApiHistoryDetail {
+  entry: ApiHistoryEntry;
+  summary: ApiRunSummary;
+  /** Base64 of (the start of) the body; secret values masked. */
+  body?: string;
+  bodyTruncated: boolean;
+}
+
 export type ApiFolderKind = "opencollection" | "bru" | "empty" | "other" | "missing";

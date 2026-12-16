@@ -8,6 +8,7 @@
 //! collection is open.
 
 pub mod commands;
+pub mod history;
 pub mod oauth;
 pub mod route;
 pub mod store;
