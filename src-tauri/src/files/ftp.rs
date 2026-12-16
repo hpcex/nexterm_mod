@@ -569,6 +569,10 @@ impl RemoteFs for FtpFs {
         "ftp"
     }
 
+    fn route(&self) -> Option<String> {
+        self.inner.dialer.via_route()
+    }
+
     fn home(&self) -> Fut<'_, String> {
         Box::pin(async move { Ok(self.inner.start.clone()) })
     }

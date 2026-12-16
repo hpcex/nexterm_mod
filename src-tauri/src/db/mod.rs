@@ -440,6 +440,7 @@ async fn open_pane(instance_id: &str, session: &SessionConfig, sink: Arc<dyn Ter
             }
         }
     }
+    info.route = ctx.dialer.via_route();
     pane.info = info;
     Ok(pane)
 }

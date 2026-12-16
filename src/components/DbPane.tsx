@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Boxes, ChevronDown, ChevronRight, Copy, Database, FileCode2, KeyRound, Loader2, Plus, RotateCw, Table2, Terminal, X } from "lucide-react";
+import { AlertTriangle, Boxes, ChevronDown, ChevronRight, Copy, Database, FileCode2, KeyRound, Loader2, Plus, Route, RotateCw, Table2, Terminal, X } from "lucide-react";
 import { db } from "../services/db";
 import { setDbPaneDirty } from "../services/dbPanes";
 import type { DbInfo, TableRef } from "../types/db";
@@ -363,11 +363,16 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
         ) : info ? (
           <>
             <div className="db-side" style={{ width: treeWidth }}>
-              <div className="db-side-head" title={title}>
+              <div className="db-side-head" title={info.route ? `${title}\n${t("via.route", { route: info.route })}` : title}>
                 <DbEngineIcon db={cfg} size={14} />
                 <span className="db-side-title">{dbEngineLabel(cfg)}</span>
                 <span className="db-side-version">{info.version}</span>
                 {info.readOnly && <span className="db-ro-badge">{t("db.readOnly")}</span>}
+                {info.route && (
+                  <span className="via-route-mark" aria-label={t("via.route", { route: info.route })}>
+                    <Route size={12} />
+                  </span>
+                )}
               </div>
               <DbObjectTree paneId={paneId} info={info} onOpen={openObject} onNewQuery={newQuery} onSelectGroup={openObjects} tableMenu={tableMenu} onError={extras.onToast} refreshKey={leaf.reconnectCount} reloadKey={schemaVersion} />
             </div>

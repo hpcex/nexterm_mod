@@ -1,5 +1,7 @@
-//! How a database pane reaches its server: directly, through the session's SOCKS / HTTP
-//! proxy, or through its SSH jump host.
+//! How a database pane (and a file pane on FTP / WebDAV / S3) reaches its server: directly,
+//! through the session's SOCKS / HTTP proxy, its SSH jump host, its remote node, or a saved SSH
+//! session it goes through (`SessionConfig::via`, see `via.rs`; that one wins over the others).
+//! Whatever dials through a [`Dialer`] gets every route without knowing them.
 //!
 //! Drivers that take a stream (PostgreSQL, SQL Server, Redis) dial through [`Dialer`]
 //! directly, so TLS sees the real server name. Drivers that only connect by address get a
@@ -22,6 +24,7 @@ use crate::manager::TerminalSink;
 use crate::models::{ProxyConfig, SessionConfig};
 use crate::net::{self, BoxedStream};
 use crate::ssh_conn::JumpSession;
+use crate::via::ViaLink;
 
 pub struct Dialer {
     instance_id: String,
@@ -29,12 +32,31 @@ pub struct Dialer {
     sink: Arc<dyn TerminalSink>,
     jump: Option<Mutex<Option<Arc<JumpSession>>>>,
     proxy: Option<ProxyConfig>,
+    /// The saved SSH session gone through (its ID) and its connection, once borrowed.
+    via: Option<(String, Mutex<Option<Arc<ViaLink>>>)>,
+    /// How that connection was reached last (`ViaLink::route`).
+    via_route: std::sync::Mutex<Option<String>>,
     timeout: Duration,
 }
 
 impl Dialer {
-    /// Log in to the jump host now (when there is one), so a bad login fails the connect.
+    /// Log in to the jump host (or reach the session gone through) now, when there is one, so
+    /// a bad login fails the connect.
     pub async fn new(instance_id: &str, session: &SessionConfig, sink: Arc<dyn TerminalSink>, timeout: Duration) -> Result<Arc<Self>> {
+        if let Some(via) = session.via_session() {
+            let dialer = Arc::new(Self {
+                instance_id: instance_id.to_string(),
+                session: session.clone(),
+                sink,
+                jump: None,
+                proxy: None,
+                via: Some((via.to_string(), Mutex::new(None))),
+                via_route: Default::default(),
+                timeout,
+            });
+            dialer.via_link().await?;
+            return Ok(dialer);
+        }
         let jump_cfg = session.jump_host.as_ref().filter(|j| j.enabled && !j.host.trim().is_empty());
         let proxy = session.proxy.clone().filter(net::is_enabled);
         if proxy.as_ref().is_some_and(|p| p.kind.eq_ignore_ascii_case("command")) && jump_cfg.is_none() {
@@ -46,6 +68,8 @@ impl Dialer {
             sink,
             jump: jump_cfg.map(|_| Mutex::new(None)),
             proxy,
+            via: None,
+            via_route: Default::default(),
             timeout,
         });
         if dialer.jump.is_some() {
@@ -55,7 +79,28 @@ impl Dialer {
     }
 
     pub fn is_direct(&self) -> bool {
-        self.jump.is_none() && self.proxy.is_none()
+        self.jump.is_none() && self.proxy.is_none() && self.via.is_none()
+    }
+
+    /// The route through a saved session, for the pane to show: "prod-bastion（后台登录）".
+    pub fn via_route(&self) -> Option<String> {
+        self.via_route.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The connection of the session gone through: the one in use while it works, else an open
+    /// pane's or a (shared) background login, looked up again.
+    async fn via_link(&self) -> Result<Arc<ViaLink>> {
+        let (id, slot) = self.via.as_ref().context("no via session")?;
+        let mut slot = slot.lock().await;
+        if let Some(l) = slot.as_ref().filter(|l| !l.is_closed()) {
+            return Ok(Arc::clone(l));
+        }
+        // The broken one goes first: its background login can close.
+        *slot = None;
+        let link = crate::via::connect(&self.instance_id, id, &self.sink).await?;
+        *self.via_route.lock().unwrap_or_else(|e| e.into_inner()) = Some(link.route().to_string());
+        *slot = Some(Arc::clone(&link));
+        Ok(link)
     }
 
     async fn jump_session(&self) -> Result<Arc<JumpSession>> {
@@ -76,6 +121,12 @@ impl Dialer {
     }
 
     async fn dial_inner(&self, host: &str, port: u16) -> Result<BoxedStream> {
+        if self.via.is_some() {
+            let via = self.via_link().await?;
+            return tokio::time::timeout(self.timeout, via.open(host, port))
+                .await
+                .with_context(|| format!("连接超时 ({host}:{port})"))?;
+        }
         if self.jump.is_some() {
             let jump = self.jump_session().await?;
             return tokio::time::timeout(self.timeout, jump.open(host, port))

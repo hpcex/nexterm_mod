@@ -71,6 +71,10 @@ pub trait RemoteFs: Send + Sync {
     fn set_mtime<'a>(&'a self, _path: &'a str, _mtime: u64) -> Fut<'a, ()> {
         Box::pin(async { Ok(()) })
     }
+    /// The saved SSH session gone through, to show in the pane (`Dialer::via_route`).
+    fn route(&self) -> Option<String> {
+        None
+    }
 }
 
 pub trait Reader: Send {
@@ -155,6 +159,9 @@ pub struct FilesInfo {
     pub backend: String,
     /// Folder to open first (the session's, else the home folder).
     pub start: String,
+    /// The saved SSH session gone through (`SessionConfig::via`): "prod-bastion（后台登录）".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route: Option<String>,
 }
 
 type Panes = Arc<Mutex<HashMap<String, Arc<Pane>>>>;
@@ -269,6 +276,10 @@ impl FileManager {
         match result {
             Ok(backend) => {
                 let start = cfg.path.trim().to_string();
+                let route = match &backend {
+                    Backend::Ssh { link, .. } => link.via_route(),
+                    Backend::Remote(fs) => fs.route(),
+                };
                 let watch = match &backend {
                     Backend::Ssh { link, .. } => Some(watch_ssh(
                         instance_id.to_string(),
@@ -281,7 +292,7 @@ impl FileManager {
                 };
                 lock(&self.panes).insert(instance_id.to_string(), Arc::new(Pane { backend, label: session.label.clone(), _watch: watch }));
                 sink.emit_state(instance_id, "connected", None);
-                Ok(FilesInfo { backend: cfg.backend, start })
+                Ok(FilesInfo { backend: cfg.backend, start, route })
             }
             Err(e) => {
                 sink.emit_state(instance_id, "error", Some(format!("{e:#}")));

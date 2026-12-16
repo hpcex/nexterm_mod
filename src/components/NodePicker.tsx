@@ -11,13 +11,15 @@ interface Props {
   /** The session's node ID (bare digits), or null for this computer. */
   value: string | null;
   onChange: (node: string | null) => void;
+  /** Why no node can be picked now (another route is chosen, e.g. a via session). */
+  disabledReason?: string;
 }
 
 const LOCAL = "";
 const ENTER = "__enter__";
 
 /** "Via": this computer, a saved node, or a node ID typed in. */
-export const NodePicker: React.FC<Props> = ({ protocol, dbEngine, value, onChange }) => {
+export const NodePicker: React.FC<Props> = ({ protocol, dbEngine, value, onChange, disabledReason }) => {
   const { t } = useTranslation();
   const { nodes, status } = useNodeStore();
   const supported = protocolUsesNode(protocol, dbEngine);
@@ -26,15 +28,16 @@ export const NodePicker: React.FC<Props> = ({ protocol, dbEngine, value, onChang
   const [typing, setTyping] = useState(Boolean(value && !saved));
   const [typed, setTyped] = useState(value && !saved ? formatNodeId(value) : "");
 
-  if (!supported) {
+  if (!supported || disabledReason) {
     // A node saved on a session whose protocol changed is dropped on save (see SessionModal).
+    const why = disabledReason ?? t("nodes.viaUnsupported");
     return (
       <label className="field">
         <span>{t("nodes.via")}</span>
-        <select className="text-input" disabled value={LOCAL} title={t("nodes.viaUnsupported")}>
+        <select className="text-input" disabled value={LOCAL} title={why}>
           <option value={LOCAL}>{t("nodes.viaLocal")}</option>
         </select>
-        <span className="adv-hint">{t("nodes.viaUnsupported")}</span>
+        <span className="adv-hint">{why}</span>
       </label>
     );
   }

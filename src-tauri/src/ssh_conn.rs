@@ -286,8 +286,9 @@ pub struct SshShared {
     forwards: RemoteForwards,
     /// X11 target and screen, when the connection was opened with X11 forwarding.
     x11: Option<(Arc<X11Target>, u32)>,
-    /// Keeps the jump host connection (the tunnel this connection runs through) open.
-    _jump: Option<client::Handle<SshHandler>>,
+    /// Keeps what this connection runs through open: its jump host's login, or the saved
+    /// session it goes through (`via.rs`).
+    _jump: Option<FirstHop>,
     /// Command that serves SFTP over an exec channel instead of the `sftp` subsystem
     /// (`sudo /usr/lib/openssh/sftp-server`, to browse files as root). From `sftpCommand`.
     sftp_command: Option<String>,
@@ -304,6 +305,15 @@ fn sftp_command_of(session: &SessionConfig) -> Option<String> {
 }
 
 pub type SshLink = Arc<SshShared>;
+
+/// What a connection runs through and must outlive it: the login to its jump host, or the
+/// connection of the saved SSH session it goes through (`SessionConfig::via`, file sessions).
+enum FirstHop {
+    /// Only held.
+    #[allow(dead_code)]
+    Jump(client::Handle<SshHandler>),
+    Via(Arc<crate::via::ViaLink>),
+}
 
 impl SshShared {
     /// Batch tasks hold the channel before sending exec so cancellation can always close it.
@@ -357,6 +367,14 @@ impl SshShared {
     /// The server closed the connection (or it broke).
     pub fn is_closed(&self) -> bool {
         self.handle.is_closed()
+    }
+
+    /// The saved SSH session this connection goes through (`via.rs`), to show in the pane.
+    pub fn via_route(&self) -> Option<String> {
+        match &self._jump {
+            Some(FirstHop::Via(via)) => Some(via.route().to_string()),
+            _ => None,
+        }
     }
 
     /// Run `command` as is (not through `posix_wrap`: scp needs the channel's stdin).
@@ -866,7 +884,7 @@ type Established = (
     client::Handle<SshHandler>,
     RemoteForwards,
     russh::Channel<client::Msg>,
-    Option<client::Handle<SshHandler>>,
+    Option<FirstHop>,
 );
 
 fn map_connect_error(err: russh::Error, host: &str, port: u16) -> anyhow::Error {
@@ -952,7 +970,7 @@ async fn establish_handle(
     session: &SessionConfig,
     sink: &Arc<dyn TerminalSink>,
     x11: Option<Arc<X11Target>>,
-) -> Result<(client::Handle<SshHandler>, RemoteForwards, Option<client::Handle<SshHandler>>)> {
+) -> Result<(client::Handle<SshHandler>, RemoteForwards, Option<FirstHop>)> {
     // The receive window bounds downloads (SFTP, SCP) to about half of it per round trip:
     // 2 MiB (the default) is ~4.5 MB/s at 200 ms.
     let mut cfg = client::Config { preferred: compat_preferred(), window_size: 8 * 1024 * 1024, ..Default::default() };
@@ -972,12 +990,23 @@ async fn establish_handle(
     handler.x11 = x11;
     let forwards = Arc::clone(&handler.remote_forwards);
 
-    let (mut target_handle, jump_guard) = match session
-        .jump_host
-        .as_ref()
-        .filter(|j| j.enabled && !j.host.trim().is_empty())
-    {
-        Some(jump) => {
+    // A file session through a saved SSH session (never an SSH session, see `via_session`):
+    // that connection is the first hop, the session's jump host / proxy / node are not used.
+    let via = session.via_session();
+    let jump = session.jump_host.as_ref().filter(|j| via.is_none() && j.enabled && !j.host.trim().is_empty());
+    let (mut target_handle, jump_guard) = match (via, jump) {
+        (Some(via), _) => {
+            let via = crate::via::connect(instance_id, via, sink).await?;
+            let stream = via
+                .open(session.host.trim(), session.port)
+                .await
+                .with_context(|| format!("无法建立到 {}:{} 的隧道", session.host.trim(), session.port))?;
+            let handle = client::connect_stream(Arc::clone(&cfg), stream, handler)
+                .await
+                .map_err(|e| map_connect_error(e, &session.host, session.port))?;
+            (handle, Some(FirstHop::Via(via)))
+        }
+        (None, Some(jump)) => {
             let jump_handle = connect_and_authenticate_jump(&cfg, instance_id, session, jump, sink).await?;
             let direct_channel = jump_handle
                 .channel_open_direct_tcpip(session.host.trim(), session.port as u32, "127.0.0.1", 0)
@@ -993,9 +1022,9 @@ async fn establish_handle(
             let handle = client::connect_stream(Arc::clone(&cfg), stream, handler)
                 .await
                 .map_err(|e| map_connect_error(e, &session.host, session.port))?;
-            (handle, Some(jump_handle))
+            (handle, Some(FirstHop::Jump(jump_handle)))
         }
-        None => {
+        (None, None) => {
             let stream =
                 crate::node_manager::dial_first_hop(crate::node_manager::global().as_ref(), session, session.host.trim(), session.port, &username, Duration::from_secs(20)).await?;
             let handle = client::connect_stream(Arc::clone(&cfg), stream, handler)
@@ -1018,9 +1047,16 @@ async fn establish_handle(
     Ok((target_handle, forwards, jump_guard))
 }
 
-/// Keeps the jump host's SSH connection alive for a tunnel opened by [`jump_tunnel`].
-pub(crate) struct JumpTunnel {
-    _handle: client::Handle<SshHandler>,
+/// Keeps the SSH connection a tunnel runs through alive (RDP / VNC panes): the jump host's
+/// login made by [`jump_tunnel`], or the connection of the saved session gone through.
+pub(crate) struct TunnelGuard {
+    _hop: FirstHop,
+}
+
+impl TunnelGuard {
+    pub(crate) fn via(link: Arc<crate::via::ViaLink>) -> Self {
+        Self { _hop: FirstHop::Via(link) }
+    }
 }
 
 /// Log in to the session's jump host and open a direct-tcpip channel to `session.host:port`
@@ -1030,10 +1066,10 @@ pub(crate) async fn jump_tunnel(
     session: &SessionConfig,
     jump: &JumpHostConfig,
     sink: &Arc<dyn TerminalSink>,
-) -> Result<(BoxedStream, JumpTunnel)> {
+) -> Result<(BoxedStream, TunnelGuard)> {
     let jump_session = JumpSession::connect(instance_id, session, jump, sink).await?;
     let stream = jump_session.open(session.host.trim(), session.port).await?;
-    Ok((stream, JumpTunnel { _handle: jump_session.handle }))
+    Ok((stream, TunnelGuard { _hop: FirstHop::Jump(jump_session.handle) }))
 }
 
 /// A login to a session's jump host that opens any number of direct-tcpip channels

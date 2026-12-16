@@ -65,6 +65,7 @@ pub mod telnet_conn;
 pub mod term_capture;
 pub mod transfer;
 pub mod update;
+pub mod via;
 pub mod node_upgrade;
 pub mod window_at;
 pub mod window_opacity;
@@ -142,6 +143,8 @@ impl AppContext {
         session: &mut SessionConfig,
         sink: &dyn crate::manager::TerminalSink,
     ) -> Result<(), String> {
+        // A session through a saved SSH session uses only that route.
+        via::normalize(session);
         if let Err(e) = crate::node_manager::check_supported(session) {
             sink.emit_state(instance_id, "error", Some(e.clone()));
             return Err(e);
@@ -158,6 +161,27 @@ impl AppContext {
             sink.emit_state(instance_id, "error", Some(e.clone()));
         }
         result
+    }
+}
+
+/// Saved sessions and SSH panes for sessions that go through a saved SSH session (`via.rs`).
+struct ViaSessions(AppHandle);
+
+impl via::Env for ViaSessions {
+    fn saved(&self, id: &str) -> Result<SessionConfig, String> {
+        let ctx = self.0.state::<AppContext>();
+        let storage = ctx.storage.lock().map_err(|e| e.to_string())?;
+        let sessions = storage.load_sessions().map_err(|e| format!("{e:#}"))?;
+        let mut session = via::pick(&sessions, id)?;
+        if credentials::needed(&session) {
+            let list = storage.load_credentials().map_err(|e| format!("{e:#}"))?;
+            credentials::apply(&mut session, &list)?;
+        }
+        Ok(session)
+    }
+
+    fn pane(&self, id: &str) -> Option<(String, crate::ssh_conn::SshLink)> {
+        self.0.state::<AppContext>().connections.ssh_of_session(id)
     }
 }
 
@@ -2237,6 +2261,7 @@ pub fn run() {
                 ask_before_quit: AtomicBool::new(extra_bool(&settings, "askBeforeCloseWindow", true)),
                 quit_confirmed: AtomicBool::new(false),
             });
+            via::init(Box::new(ViaSessions(app.handle().clone())));
             let lookup_app = app.handle().clone();
             crate::adb::route::set_lookup(Box::new(move |pane| lookup_app.state::<AppContext>().connections.ssh_link(pane)));
             let xs_app = app.handle().clone();

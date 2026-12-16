@@ -161,6 +161,9 @@ pub struct DbInfo {
     pub schemas: bool,
     /// Grid edits can be saved.
     pub editable: bool,
+    /// The saved SSH session gone through (`SessionConfig::via`): "prod-bastion（后台登录）".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route: Option<String>,
 }
 
 /// Rows of a table page.
