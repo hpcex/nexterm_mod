@@ -13,6 +13,7 @@ pub mod oauth;
 pub mod route;
 pub mod store;
 pub mod streams;
+pub mod sync;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};

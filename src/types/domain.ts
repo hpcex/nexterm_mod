@@ -731,7 +731,7 @@ export interface SessionFolderMeta {
 }
 
 /** What export / import / sync carry. Mirrors Rust `sync::CATEGORIES`. */
-export type SyncCategory = "sessions" | "quickCommands" | "themes" | "settings" | "senders" | "history" | "plugins" | "credentials";
+export type SyncCategory = "sessions" | "quickCommands" | "themes" | "settings" | "senders" | "history" | "plugins" | "api" | "credentials";
 
 export type SyncProvider = "none" | "s3" | "webdav" | "gist" | "folder";
 
