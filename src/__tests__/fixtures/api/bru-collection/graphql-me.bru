@@ -1,0 +1,25 @@
+meta {
+  name: Me
+  type: graphql
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/graphql
+  body: graphql
+  auth: inherit
+}
+
+body:graphql {
+  query {
+    me {
+      id
+    }
+  }
+}
+
+body:graphql:vars {
+  {
+    "x": 1
+  }
+}
