@@ -19,8 +19,10 @@ export type ImportFormat =
   | "graphql"
   | "opencollection";
 
-const looksLikeGrpcurl = (t: string) => /^\s*(?:\$\s+)?(?:[^|\n]+\|\s*)?grpcurl(?:\.exe)?\s/i.test(t);
-const looksLikeWebsocat = (t: string) => /^\s*(?:\$\s+)?(?:[^|\n]+\|\s*)?websocat(?:\.exe)?\s/i.test(t);
+/** A grpcurl command, possibly fed by `echo ... |` (for "open in API" from the terminal). */
+export const looksLikeGrpcurl = (t: string): boolean => /^\s*(?:\$\s+)?(?:[^|\n]+\|\s*)?grpcurl(?:\.exe)?\s/i.test(t);
+/** A websocat command, possibly fed by `echo ... |`. */
+export const looksLikeWebsocat = (t: string): boolean => /^\s*(?:\$\s+)?(?:[^|\n]+\|\s*)?websocat(?:\.exe)?\s/i.test(t);
 
 const jsonFormat = (doc: unknown): ImportFormat | null => {
   if (!isObj(doc)) return null;

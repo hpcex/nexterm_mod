@@ -7,7 +7,7 @@ import { detectImportFormat, detectTextFormat, type ImportFormat } from "./detec
 
 export type { ImportedCollection, ImportedFolder, ImportedGlobal, ImportedItem, ImportedRequest, ImportedSecret, ImportFile } from "./types";
 export type { ImportFormat } from "./detect";
-export { detectImportFormat, detectTextFormat } from "./detect";
+export { detectImportFormat, detectTextFormat, looksLikeGrpcurl, looksLikeWebsocat } from "./detect";
 export { looksLikeCurl } from "./curlDetect";
 
 export type ImportResult =

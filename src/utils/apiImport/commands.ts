@@ -175,6 +175,3 @@ export const grpcurlToRequest = (text: string, warnings: string[] = []): Importe
 
 export const websocatToRequest = (text: string, warnings: string[] = []): ImportedRequest =>
   brunoItemToImported({ ...websocatToBrunoItem(text, warnings), seq: 1 }) as ImportedRequest;
-
-export const looksLikeGrpcurl = (text: string): boolean => /^\s*(?:\$\s+)?(?:\S+\|\s*)?grpcurl(?:\.exe)?\s/i.test(text) || /\|\s*grpcurl\s/.test(text);
-export const looksLikeWebsocat = (text: string): boolean => /^\s*(?:\$\s+)?websocat(?:\.exe)?\s/i.test(text) || /\|\s*websocat\s/.test(text);
