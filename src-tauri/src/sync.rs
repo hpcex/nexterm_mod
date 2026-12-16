@@ -571,7 +571,7 @@ pub fn apply(base: &Path, data: &Map<String, Value>, categories: &[String], mode
                 Err(e) if local_secrets::recoverable(&e) => {
                     unreadable.push(path.clone());
                     match kind {
-                        Kind::Sessions | Kind::Credentials | Kind::Nodes => None,
+                        Kind::Sessions | Kind::Credentials | Kind::Nodes | Kind::ApiSecrets => None,
                         Kind::Settings => kind.read_salvaged(&path).map_err(|e| e.to_string())?,
                     }
                 }

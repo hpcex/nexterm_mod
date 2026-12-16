@@ -27,6 +27,8 @@ pub enum ProtocolType {
     /// File manager pane (`files/`): SFTP / SCP / FTP / FTPS / WebDAV / S3, the protocol is
     /// `SessionConfig::files`.
     Files,
+    /// API workbench pane (`api/`): one OpenCollection collection, `SessionConfig::api`.
+    Api,
 }
 
 impl ProtocolType {
@@ -37,7 +39,7 @@ impl ProtocolType {
 
     /// Panes that are not terminals and never go through `ConnectionManager`.
     pub fn is_terminal(&self) -> bool {
-        !self.is_desktop() && !matches!(self, ProtocolType::Database | ProtocolType::Files)
+        !self.is_desktop() && !matches!(self, ProtocolType::Database | ProtocolType::Files | ProtocolType::Api)
     }
 }
 
@@ -147,6 +149,9 @@ pub struct SessionConfig {
     /// File manager protocol and options (`files/`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files: Option<FilesConfig>,
+    /// The collection of an API workbench session (`api/`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api: Option<ApiConfig>,
     /// Remote node (10-digit ID) the first hop goes through (`node_manager.rs`). Synced with the session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node: Option<String>,
@@ -186,6 +191,20 @@ impl AdbConfig {
 
 /// File manager session options (`SessionConfig::files`). The server is `host` / `port`, the
 /// login `username` / `password` (S3: access key ID / secret access key) or `credential_id`;
+/// The collection of an API session: one kept in Nexterm's data folder (`collection_id`, synced
+/// with the `api` category) or a folder on disk (`folder`, usually a git repository).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collection_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// Environment selected when the session opens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
+}
+
 /// SFTP / SCP also use `auth_type` and the key. `backend` stays a string like `DbConfig::engine`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]

@@ -4586,6 +4586,7 @@ dependencies = [
  "mongodb",
  "mysql_async",
  "native-tls",
+ "nexterm-api",
  "nexterm-core",
  "pbkdf2",
  "png",

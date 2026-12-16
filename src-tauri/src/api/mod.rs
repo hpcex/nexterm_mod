@@ -1,0 +1,369 @@
+//! API workbench panes (protocol `api`, Issue #34). A session is one collection: an
+//! OpenCollection directory in Nexterm's data folder (`<data>/api/<id>`, synced) or anywhere on
+//! disk (usually a git repository). The engine is the `nexterm-api` crate; this module holds what
+//! is open (collections, panes, responses), the route of each pane and the local stores.
+//!
+//! Panes do not go through `ConnectionManager`: [`ApiManager`] keeps them by `instance_id`, like
+//! `db::DbManager` and `files::FileManager`; `terminal-state` reports them as connected once the
+//! collection is open.
+
+pub mod commands;
+pub mod route;
+pub mod store;
+
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime};
+
+use anyhow::{anyhow, bail, Result};
+use nexterm_api::collection::Collection;
+use nexterm_api::http::{CookieJar, ResponseBody};
+use nexterm_api::net::Connector;
+use serde::Serialize;
+use serde_json::{Map, Value};
+use tokio_util::sync::CancellationToken;
+
+use crate::app_paths::data_dir;
+use crate::manager::TerminalSink;
+use crate::models::SessionConfig;
+
+pub use route::Route;
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Where managed collections live.
+pub fn managed_root() -> PathBuf {
+    data_dir().join("api")
+}
+
+pub const DRAFTS_ID: &str = "_drafts";
+
+/// An open collection, shared by every pane showing it.
+pub struct CollectionState {
+    /// `id:<collection id>` or `path:<folder>` (`store.rs`).
+    pub key: String,
+    pub collection: Collection,
+    /// Bruno's runtime variables: set by scripts and actions, kept while Nexterm runs.
+    pub runtime_vars: Mutex<Map<String, Value>>,
+    pub cookies: Arc<Mutex<CookieJar>>,
+    /// Signature of the files, to notice changes made elsewhere.
+    signature: Mutex<u64>,
+}
+
+impl CollectionState {
+    pub fn save_cookies(&self) {
+        let jar = lock(&self.cookies).clone();
+        if let Err(e) = store::save_cookies(&self.key, &jar) {
+            eprintln!("api cookies: {e:#}");
+        }
+    }
+}
+
+struct Pane {
+    root: PathBuf,
+    session: SessionConfig,
+    route: Route,
+    connector: Option<Arc<dyn Connector>>,
+    running: HashMap<String, CancellationToken>,
+}
+
+/// A response kept for the viewer (bodies are fetched separately, possibly in pieces).
+pub struct StoredResponse {
+    pub instance_id: String,
+    pub body: ResponseBody,
+}
+
+#[derive(Default)]
+pub struct ApiManager {
+    collections: Mutex<HashMap<PathBuf, Arc<CollectionState>>>,
+    panes: Mutex<HashMap<String, Pane>>,
+    responses: Mutex<VecDeque<(String, Arc<StoredResponse>)>>,
+}
+
+/// What `api_open` tells the pane.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenInfo {
+    pub root: String,
+    /// `id:...` / `path:...`: the key of local stores (secrets) and of the frontend's state.
+    pub key: String,
+    /// In Nexterm's data folder (synced) rather than a folder of the user's.
+    pub managed: bool,
+    pub drafts: bool,
+    pub snapshot: nexterm_api::collection::Snapshot,
+}
+
+const MAX_RESPONSES: usize = 60;
+
+fn canonical(p: &Path) -> PathBuf {
+    let c = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    // `\\?\C:\...` is awkward to show and to compare with user input.
+    let s = c.to_string_lossy();
+    PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s).to_string())
+}
+
+/// Where a session's collection is, its store key, and whether it is managed.
+pub fn locate(session: &SessionConfig) -> Result<(PathBuf, String, bool)> {
+    let cfg = session.api.clone().unwrap_or_default();
+    if let Some(folder) = cfg.folder.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
+        let path = PathBuf::from(folder);
+        if !path.is_dir() {
+            bail!("folder_missing: 集合目录不存在：{folder}，请在会话设置里重新选择");
+        }
+        let c = canonical(&path);
+        let key = format!("path:{}", c.to_string_lossy().to_lowercase());
+        return Ok((c, key, false));
+    }
+    let id = cfg.collection_id.as_deref().map(str::trim).filter(|i| !i.is_empty()).unwrap_or(DRAFTS_ID).to_string();
+    if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        bail!("无效的集合 ID：{id}");
+    }
+    Ok((managed_root().join(&id), format!("id:{id}"), true))
+}
+
+/// A cheap signature of a collection directory (names, sizes and modification times).
+fn signature(root: &Path) -> u64 {
+    fn walk(dir: &Path, h: &mut u64, depth: usize) {
+        if depth > 12 {
+            return;
+        }
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        let mut entries: Vec<_> = rd.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let name = e.file_name();
+            let n = name.to_string_lossy();
+            if n.starts_with('.') && n != ".env" || n == "node_modules" {
+                continue;
+            }
+            let mix = |h: &mut u64, v: u64| {
+                *h ^= v;
+                *h = h.wrapping_mul(0x100000001b3);
+            };
+            for b in n.as_bytes() {
+                mix(h, *b as u64);
+            }
+            if let Ok(md) = e.metadata() {
+                mix(h, md.len());
+                if let Ok(t) = md.modified() {
+                    mix(h, t.duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0));
+                }
+                if md.is_dir() {
+                    walk(&e.path(), h, depth + 1);
+                }
+            }
+        }
+    }
+    let mut h = 0xcbf29ce484222325u64;
+    walk(root, &mut h, 0);
+    h
+}
+
+impl ApiManager {
+    /// Opens (creating a managed collection when it does not exist yet) the session's collection
+    /// for a pane.
+    pub fn open(&self, instance_id: &str, session: SessionConfig) -> Result<OpenInfo> {
+        let (root, key, managed) = locate(&session)?;
+        let drafts = key == format!("id:{DRAFTS_ID}");
+        if managed && !root.join(nexterm_api::collection::ROOT_FILE).exists() {
+            let name = if drafts { "草稿".to_string() } else if session.label.trim().is_empty() { "API".into() } else { session.label.trim().to_string() };
+            Collection::create(&root, &name)?;
+        }
+        let state = self.collection(&root, &key)?;
+        let snapshot = state.collection.snapshot()?;
+        *lock(&state.signature) = signature(&root);
+        lock(&self.panes).insert(
+            instance_id.to_string(),
+            Pane { root: root.clone(), session, route: Route::Session, connector: None, running: HashMap::new() },
+        );
+        Ok(OpenInfo { root: root.to_string_lossy().into_owned(), key, managed, drafts, snapshot })
+    }
+
+    pub fn close(&self, instance_id: &str) {
+        let Some(pane) = lock(&self.panes).remove(instance_id) else { return };
+        for token in pane.running.values() {
+            token.cancel();
+        }
+        lock(&self.responses).retain(|(_, r)| r.instance_id != instance_id);
+        // Drop the collection when no pane shows it any more.
+        let still_open = lock(&self.panes).values().any(|p| p.root == pane.root);
+        if !still_open {
+            if let Some(state) = lock(&self.collections).remove(&pane.root) {
+                state.save_cookies();
+            }
+        }
+    }
+
+    pub fn is_pane(&self, instance_id: &str) -> bool {
+        lock(&self.panes).contains_key(instance_id)
+    }
+
+    /// The open collection at `root` (opened now when needed).
+    pub fn collection(&self, root: &Path, key: &str) -> Result<Arc<CollectionState>> {
+        let mut map = lock(&self.collections);
+        if let Some(s) = map.get(root) {
+            return Ok(Arc::clone(s));
+        }
+        let collection = Collection::open(root)?;
+        let state = Arc::new(CollectionState {
+            key: key.to_string(),
+            collection,
+            runtime_vars: Mutex::new(Map::new()),
+            cookies: Arc::new(Mutex::new(store::load_cookies(key))),
+            signature: Mutex::new(0),
+        });
+        map.insert(root.to_path_buf(), Arc::clone(&state));
+        Ok(state)
+    }
+
+    /// The collection behind a root path the frontend passes back.
+    pub fn by_root(&self, root: &str) -> Result<Arc<CollectionState>> {
+        let path = PathBuf::from(root);
+        lock(&self.collections).get(&path).cloned().ok_or_else(|| anyhow!("集合未打开：{root}"))
+    }
+
+    pub fn pane_root(&self, instance_id: &str) -> Option<PathBuf> {
+        lock(&self.panes).get(instance_id).map(|p| p.root.clone())
+    }
+
+    pub fn pane_session(&self, instance_id: &str) -> Option<SessionConfig> {
+        lock(&self.panes).get(instance_id).map(|p| p.session.clone())
+    }
+
+    /// Collections whose files changed since the last check (and their new snapshot).
+    pub fn changed(&self) -> Vec<(String, Arc<CollectionState>)> {
+        let open: Vec<(PathBuf, Arc<CollectionState>)> = lock(&self.collections).iter().map(|(k, v)| (k.clone(), Arc::clone(v))).collect();
+        let mut out = Vec::new();
+        for (root, state) in open {
+            let sig = signature(&root);
+            let changed = {
+                let mut last = lock(&state.signature);
+                let changed = *last != sig;
+                *last = sig;
+                changed
+            };
+            if changed {
+                out.push((root.to_string_lossy().into_owned(), state));
+            }
+        }
+        out
+    }
+
+    /// Notes the current state of a collection after Nexterm itself wrote to it.
+    pub fn touch(&self, state: &CollectionState) {
+        *lock(&state.signature) = signature(state.collection.root());
+    }
+
+    pub fn set_route(&self, instance_id: &str, route: Route) -> Result<String> {
+        let mut panes = lock(&self.panes);
+        let pane = panes.get_mut(instance_id).ok_or_else(|| anyhow!("窗格未打开"))?;
+        pane.route = route;
+        pane.connector = None;
+        Ok(route::describe(&route::routed_session(&pane.session, &pane.route)))
+    }
+
+    /// Replaces the session (edited in the session editor while the pane is open).
+    pub fn update_session(&self, instance_id: &str, session: SessionConfig) {
+        if let Some(p) = lock(&self.panes).get_mut(instance_id) {
+            p.session = session;
+            p.connector = None;
+        }
+    }
+
+    /// The pane's connector, set up on first use.
+    pub async fn connector(&self, instance_id: &str, sink: Arc<dyn TerminalSink>) -> Result<Arc<dyn Connector>> {
+        let session = {
+            let panes = lock(&self.panes);
+            let pane = panes.get(instance_id).ok_or_else(|| anyhow!("窗格未打开"))?;
+            if let Some(c) = &pane.connector {
+                return Ok(Arc::clone(c));
+            }
+            route::routed_session(&pane.session, &pane.route)
+        };
+        let c = route::connector_for(instance_id, &session, sink).await?;
+        if let Some(p) = lock(&self.panes).get_mut(instance_id) {
+            p.connector = Some(Arc::clone(&c));
+        }
+        Ok(c)
+    }
+
+    /// Forget a connector that failed (the next request sets up a new one).
+    pub fn reset_connector(&self, instance_id: &str) {
+        if let Some(p) = lock(&self.panes).get_mut(instance_id) {
+            p.connector = None;
+        }
+    }
+
+    pub fn start(&self, instance_id: &str, request_id: &str) -> CancellationToken {
+        let token = CancellationToken::new();
+        if let Some(p) = lock(&self.panes).get_mut(instance_id) {
+            p.running.insert(request_id.to_string(), token.clone());
+        }
+        token
+    }
+
+    pub fn finish(&self, instance_id: &str, request_id: &str) {
+        if let Some(p) = lock(&self.panes).get_mut(instance_id) {
+            p.running.remove(request_id);
+        }
+    }
+
+    pub fn cancel(&self, instance_id: &str, request_id: Option<&str>) {
+        if let Some(p) = lock(&self.panes).get_mut(instance_id) {
+            match request_id {
+                Some(id) => {
+                    if let Some(t) = p.running.get(id) {
+                        t.cancel();
+                    }
+                }
+                None => p.running.values().for_each(|t| t.cancel()),
+            }
+        }
+    }
+
+    pub fn keep_response(&self, response: StoredResponse) -> String {
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let mut list = lock(&self.responses);
+        list.push_back((id.clone(), Arc::new(response)));
+        while list.len() > MAX_RESPONSES {
+            if let Some((_, old)) = list.pop_front() {
+                if let ResponseBody::File { path, .. } = &old.body {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+        }
+        id
+    }
+
+    pub fn response(&self, id: &str) -> Option<Arc<StoredResponse>> {
+        lock(&self.responses).iter().find(|(k, _)| k == id).map(|(_, r)| Arc::clone(r))
+    }
+}
+
+/// Temporary files of large responses.
+pub fn spill_dir() -> PathBuf {
+    std::env::temp_dir().join("nexterm-api")
+}
+
+/// Removes temporary response files of earlier runs.
+pub fn clean_spill_dir() {
+    let _ = std::fs::remove_dir_all(spill_dir());
+}
+
+/// Polls the open collections for changes made elsewhere (git pull, an editor, Bruno) and tells
+/// the windows (`api-collection-changed` with the root).
+pub fn watch(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            use tauri::{Emitter, Manager};
+            let Some(ctx) = app.try_state::<crate::AppContext>() else { continue };
+            for (root, _) in ctx.apis.changed() {
+                let _ = app.emit("api-collection-changed", root);
+            }
+        }
+    });
+}

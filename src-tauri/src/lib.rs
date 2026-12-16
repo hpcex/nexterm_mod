@@ -1,6 +1,7 @@
 pub mod adb;
 pub mod adb_conn;
 pub mod agent;
+pub mod api;
 mod agent_reader;
 pub mod anti_idle;
 pub mod app_paths;
@@ -102,6 +103,8 @@ pub struct AppContext {
     pub databases: db::DbManager,
     /// File manager panes (SFTP / SCP / FTP / WebDAV / S3).
     pub files: files::FileManager,
+    /// API workbench panes (`api/`).
+    pub apis: api::ApiManager,
     /// Remote nodes: saved entries and one live link per node (`node_manager.rs`).
     pub nodes: Arc<node_manager::NodeManager>,
     /// Mirrors AppSettings.askBeforeCloseWindow: confirm quitting while sessions are open.
@@ -1915,6 +1918,7 @@ fn disconnect_terminal(
     ctx.desktops.disconnect(&instance_id);
     ctx.databases.disconnect(&instance_id);
     ctx.files.disconnect(&instance_id);
+    ctx.apis.close(&instance_id);
     crate::adb::logcat::stop(&instance_id);
     mcp::forget(&instance_id);
     crate::sftp::forget_instance(&app, &instance_id);
@@ -2229,6 +2233,7 @@ pub fn run() {
                 desktops: desktop::DesktopManager::default(),
                 databases: db::DbManager::default(),
                 files: files::FileManager::default(),
+                apis: api::ApiManager::default(),
                 ask_before_quit: AtomicBool::new(extra_bool(&settings, "askBeforeCloseWindow", true)),
                 quit_confirmed: AtomicBool::new(false),
             });
@@ -2244,6 +2249,8 @@ pub fn run() {
             );
             agent::start(app.handle().clone());
             mcp::start(app.handle().clone());
+            api::clean_spill_dir();
+            api::watch(app.handle().clone());
             crate::remote::init(app.handle().clone(), remote_config(&settings));
             crate::share::init(app.handle().clone());
             crate::transfer::init(app.handle().clone());
@@ -2604,6 +2611,40 @@ pub fn run() {
             sftp_edit_retry,
             sftp_edit_list,
             files_connect,
+            api::commands::api_open,
+            api::commands::api_close,
+            api::commands::api_update_session,
+            api::commands::api_snapshot,
+            api::commands::api_read,
+            api::commands::api_write,
+            api::commands::api_create,
+            api::commands::api_rename,
+            api::commands::api_move,
+            api::commands::api_delete,
+            api::commands::api_duplicate,
+            api::commands::api_env_create,
+            api::commands::api_env_rename,
+            api::commands::api_env_delete,
+            api::commands::api_settings_save,
+            api::commands::api_secrets_get,
+            api::commands::api_secret_set,
+            api::commands::api_globals_get,
+            api::commands::api_globals_set,
+            api::commands::api_runtime_vars,
+            api::commands::api_runtime_vars_set,
+            api::commands::api_cookies,
+            api::commands::api_cookies_clear,
+            api::commands::api_cookie_delete,
+            api::commands::api_route_set,
+            api::commands::api_collections,
+            api::commands::api_collection_create,
+            api::commands::api_folder_kind,
+            api::commands::api_send,
+            api::commands::api_cancel,
+            api::commands::api_response_body,
+            api::commands::api_response_save,
+            api::commands::api_prepare,
+            api::commands::api_variables,
             files_disconnect,
             transfer_enqueue,
             transfer_list,
