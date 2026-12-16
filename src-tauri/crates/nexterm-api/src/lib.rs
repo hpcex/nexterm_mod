@@ -3,6 +3,7 @@
 //! locations from the caller.
 
 pub mod collection;
+pub mod grpc;
 pub mod http;
 pub mod model;
 pub mod net;
