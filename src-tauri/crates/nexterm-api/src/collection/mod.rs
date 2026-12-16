@@ -491,6 +491,11 @@ impl Collection {
         info.insert("seq", Node::Int(seq));
         let mut m = Map::new();
         m.insert("info", Node::Map(info));
+        // Bruno reads a folder without auth as auth "none", which stops the collection's auth
+        // from reaching its requests: new folders inherit explicitly.
+        let mut request = Map::new();
+        request.insert("auth", Node::str("inherit"));
+        m.insert("request", Node::Map(request));
         self.write_node(&join_rel(&rel, FOLDER_FILE), &Node::Map(m))?;
         Ok(rel)
     }

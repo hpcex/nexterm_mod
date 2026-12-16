@@ -3,5 +3,7 @@
 //! locations from the caller.
 
 pub mod collection;
+pub mod model;
 pub mod net;
+pub mod vars;
 pub mod yaml;

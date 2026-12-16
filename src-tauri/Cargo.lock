@@ -4621,8 +4621,10 @@ name = "nexterm-api"
 version = "0.5.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "futures-util",
  "native-tls",
+ "rand 0.9.5",
  "ring",
  "saphyr",
  "serde",
@@ -4630,6 +4632,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-native-tls",
+ "uuid",
  "x509-cert",
 ]
 
