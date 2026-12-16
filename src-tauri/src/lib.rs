@@ -34,6 +34,7 @@ pub mod manager;
 pub mod mcp;
 pub mod mcp_files;
 pub mod mcp_db;
+pub mod mcp_api;
 pub mod mcp_desktop;
 pub mod models;
 pub mod node_manager;

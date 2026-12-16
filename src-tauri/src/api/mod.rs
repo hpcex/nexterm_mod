@@ -206,6 +206,18 @@ impl ApiManager {
         lock(&self.panes).contains_key(instance_id)
     }
 
+    /// Open panes for `list_panes`: (pane, session label, collection root).
+    pub fn statuses(&self) -> Vec<(String, String, String)> {
+        lock(&self.panes).iter().map(|(id, p)| (id.clone(), p.session.label.clone(), p.root.to_string_lossy().into_owned())).collect()
+    }
+
+    /// Cancels the pane's requests whose id starts with `prefix` (the agent's: "mcp-").
+    pub fn cancel_prefix(&self, instance_id: &str, prefix: &str) {
+        if let Some(p) = lock(&self.panes).get(instance_id) {
+            p.running.iter().filter(|(k, _)| k.starts_with(prefix)).for_each(|(_, t)| t.cancel());
+        }
+    }
+
     /// The open collection at `root` (opened now when needed).
     pub fn collection(&self, root: &Path, key: &str) -> Result<Arc<CollectionState>> {
         let mut map = lock(&self.collections);
