@@ -1,0 +1,19 @@
+meta {
+  name: Login form
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/login
+  body: formUrlEncoded
+  auth: none
+}
+
+body:form-urlencoded {
+  user: ada
+  pass: '''
+    multi
+    line
+  '''
+}

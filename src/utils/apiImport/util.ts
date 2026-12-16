@@ -181,6 +181,12 @@ export const base64ToUtf8 = (b64: string): string | undefined => {
   }
 };
 
+/** Base64 data as text when it is UTF-8 without control characters (other than tab / newlines). */
+export const base64ToText = (b64: string): string | undefined => {
+  const text = base64ToUtf8(b64);
+  return text !== undefined && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text) ? text : undefined;
+};
+
 /** The last path segment of a file path, without its extension. */
 export const baseName = (path: string): string => {
   const file = path.split(/[\\/]/).pop() || path;

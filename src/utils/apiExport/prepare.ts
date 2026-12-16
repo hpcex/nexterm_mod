@@ -33,14 +33,16 @@ const mergedHeaders = (own: unknown, ctx: PrepareContext, key = "headers"): { na
   return out;
 };
 
-/** The auth that applies: the request's, or the nearest enclosing one for `inherit`. */
+/**
+ * The auth that applies: the request's own, or for `inherit` the nearest folder / collection that
+ * sets one. Like Bruno, a folder without auth (or inheriting) is skipped.
+ */
 export const effectiveAuth = (auth: unknown, ctx: PrepareContext): Obj | undefined => {
   if (auth !== "inherit") return isObj(auth) ? auth : undefined;
   const layers = (ctx.defaults || []).filter(isObj);
   for (let i = layers.length - 1; i >= 0; i--) {
     const a = layers[i].auth;
-    if (a === "inherit") continue;
-    return isObj(a) ? a : undefined;
+    if (isObj(a) && a.type !== "none") return a;
   }
   return undefined;
 };

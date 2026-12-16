@@ -120,7 +120,8 @@ export const toHttpFile = (col: CollectionData): HttpExport => {
     const kind = requestKind(json);
     const block = (isObj(json[kind]) ? json[kind] : {}) as Obj;
     const runtime = isObj(json.runtime) ? json.runtime : {};
-    if (arr(runtime.scripts).length || req.defaults.some((d) => arr(d.scripts).length)) warnings.push(`${where}：脚本无法写入 .http 文件，已省略。`);
+    if (arr(runtime.scripts).length) warnings.push(`${where}：脚本无法写入 .http 文件，已省略。`);
+    if (req.defaults.some((d) => arr(d.scripts).length || arr(d.actions).length)) warnings.push("集合或文件夹的脚本无法写入 .http 文件，已省略。");
     if (arr(runtime.assertions).length) warnings.push(`${where}：断言无法写入 .http 文件，已省略。`);
     if (arr(runtime.actions).length) warnings.push(`${where}：变量提取无法写入 .http 文件，已省略。`);
     if (arr(runtime.variables).length) warnings.push(`${where}：请求变量无法写入 .http 文件，已省略。`);
@@ -143,7 +144,9 @@ export const toHttpFile = (col: CollectionData): HttpExport => {
       ...auth.headers.filter((a) => !headers.some((h) => !h.disabled && h.name.toLowerCase() === a.split(":")[0].toLowerCase())),
       ...headers.map((h) => `${h.disabled ? "# " : ""}${h.name}: ${h.value}`),
     ];
-    let url = s(block.url);
+    // `.http` has no path parameters: write their values into the URL.
+    const pathValues = new Map(arr(block.params).filter((p) => p.type === "path" && !p.disabled && s(p.value)).map((p) => [s(p.name), s(p.value)]));
+    let url = s(block.url).replace(/\/:([A-Za-z0-9_.-]+)(?=[/?#]|$)/g, (all, n: string) => (pathValues.has(n) ? `/${pathValues.get(n)}` : all));
     if (auth.query) url += `${url.includes("?") ? "&" : "?"}${auth.query}`;
 
     if (kind === "grpc") {

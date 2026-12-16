@@ -50,7 +50,11 @@ const pipedInput = (commands: string[][], program: string): string | undefined =
   if (!prev) return undefined;
   const p = programName(prev[0]);
   if (p === "echo") return prev.slice(1).filter((w) => !/^-[neE]+$/.test(w)).join(" ");
-  if (p === "printf") return prev.slice(prev.length > 2 ? 2 : 1).join(" ");
+  if (p === "printf") {
+    // printf '%s\n' a b -> one line per argument; printf 'text' -> the text.
+    if (prev.length > 2) return prev.slice(2).join(/\\n|\n/.test(prev[1]) ? "\n" : "");
+    return (prev[1] ?? "").replace(/\\n/g, "\n");
+  }
   return undefined;
 };
 
@@ -160,7 +164,7 @@ export const websocatToBrunoItem = (text: string, warnings: string[] = []): BIte
       body: {
         ...emptyBody(),
         mode: "ws",
-        ws: messages.map((m, i) => ({ name: `message ${i + 1}`, type: binary ? "binary" : parseJson(m) !== undefined ? "json" : "text", content: m, selected: i === 0 })),
+        ws: messages.map((m, i) => ({ name: "", type: binary ? "binary" : parseJson(m) !== undefined ? "json" : "text", content: m, selected: i === 0 })),
       },
     },
   };

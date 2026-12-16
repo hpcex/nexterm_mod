@@ -114,7 +114,7 @@ export const harToCollection = (input: string | unknown, options: HarOptions = {
           method: "",
           auth: emptyAuth("none"),
           headers: headers.filter((h) => !/^(sec-websocket-|upgrade$|connection$)/i.test(h.name)),
-          body: { ...emptyBody(), mode: "ws", ws: sent.slice(0, 50).map((m, i) => ({ name: `message ${i + 1}`, type: parseJson(str(m.data)) !== undefined ? "json" : "text", content: str(m.data), selected: i === 0 })) },
+          body: { ...emptyBody(), mode: "ws", ws: sent.slice(0, 50).map((m, i) => ({ name: "", type: parseJson(str(m.data)) !== undefined ? "json" : "text", content: str(m.data), selected: i === 0 })) },
         },
       });
       continue;

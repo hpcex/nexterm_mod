@@ -184,7 +184,7 @@ const parseBlock = (block: Block, fileName: string, index: number, fileVars: BVa
       type: "ws-request",
       name: name || requestNameFromUrl("WS", url),
       settings: { timeout: 0, keepAliveInterval: 0 },
-      request: { method: "", url, headers, auth: emptyAuth("inherit"), body: { ...emptyBody(), mode: "ws", ws: messages.map((c, n) => ({ name: `message ${n + 1}`, type: parseJson(c) !== undefined ? "json" : "text", content: c, selected: n === 0 })) } },
+      request: { method: "", url, headers, auth: emptyAuth("inherit"), body: { ...emptyBody(), mode: "ws", ws: messages.map((c, n) => ({ name: "", type: parseJson(c) !== undefined ? "json" : "text", content: c, selected: n === 0 })) } },
     };
   }
   if (method === "GRPC") {

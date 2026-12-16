@@ -1,7 +1,7 @@
 // Sent requests (and their responses) -> HAR 1.2.
 
 import type { HarEntryInput, PreparedRequest } from "./types";
-import { base64ToUtf8, decodeComponent } from "../apiImport/util";
+import { base64ToText, decodeComponent } from "../apiImport/util";
 
 type Obj = Record<string, unknown>;
 
@@ -66,7 +66,7 @@ const postData = (req: PreparedRequest): { data?: Obj; size: number } => {
     case "text":
       return { data: { mimeType: ct, text: body.text }, size: byteLength(body.text) };
     case "base64": {
-      const text = base64ToUtf8(body.data);
+      const text = base64ToText(body.data);
       return text !== undefined
         ? { data: { mimeType: ct, text }, size: byteLength(text) }
         : { data: { mimeType: ct, text: body.data, encoding: "base64" }, size: base64Length(body.data) };

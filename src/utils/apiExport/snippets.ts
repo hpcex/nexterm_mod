@@ -2,7 +2,7 @@
 // Invoke-WebRequest, Python requests, JavaScript fetch, Go net/http, grpcurl and websocat.
 
 import type { PreparedGrpc, PreparedRequest, PreparedWebSocket } from "./types";
-import { base64ToUtf8 } from "../apiImport/util";
+import { base64ToText } from "../apiImport/util";
 
 type Header = { name: string; value: string };
 
@@ -70,7 +70,7 @@ const curlArgs = (req: PreparedRequest, quote: (s: string) => string, binary: st
       args.push(["--data-raw", quote(body.text)]);
       break;
     case "base64": {
-      const text = base64ToUtf8(body.data);
+      const text = base64ToText(body.data);
       args.push(text !== undefined ? ["--data-raw", quote(text)] : binary);
       break;
     }
@@ -95,7 +95,7 @@ const curlArgs = (req: PreparedRequest, quote: (s: string) => string, binary: st
 const joinCommand = (head: string, args: string[][], multiline: boolean, continuation: string): string =>
   multiline ? [head, ...args.map((a) => `  ${a.join(" ")}`)].join(` ${continuation}\n`) : [head, ...args.map((a) => a.join(" "))].join(" ");
 
-const binaryBody = (req: PreparedRequest) => req.body.kind === "base64" && base64ToUtf8(req.body.data) === undefined;
+const binaryBody = (req: PreparedRequest) => req.body.kind === "base64" && base64ToText(req.body.data) === undefined;
 
 /** curl for bash / zsh. A binary body is piped through `base64 -d`. */
 export const toCurl = (req: PreparedRequest, options: CurlOptions = {}): string => {
@@ -346,7 +346,6 @@ export const toGoNetHttp = (req: PreparedRequest): string => {
       payload = "payload";
       break;
   }
-  const declaresErr = body.kind === "base64" || body.kind === "file";
   const lines = [
     "package main",
     "",
@@ -357,7 +356,7 @@ export const toGoNetHttp = (req: PreparedRequest): string => {
     "func main() {",
     `\tendpoint := ${lit(req.url)}`,
     ...pre,
-    `\treq, ${declaresErr ? "err =" : "err :="} http.NewRequest(${lit(req.method.toUpperCase())}, endpoint, ${payload})`,
+    `\treq, err := http.NewRequest(${lit(req.method.toUpperCase())}, endpoint, ${payload})`,
     "\tif err != nil {",
     "\t\tpanic(err)",
     "\t}",

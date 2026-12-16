@@ -1,0 +1,300 @@
+{
+  "name": "Legacy API",
+  "root": {
+    "opencollection": "1.0.0",
+    "info": {
+      "name": "Legacy API"
+    },
+    "request": {
+      "auth": {
+        "type": "basic",
+        "username": "{{username}}",
+        "password": "{{password}}"
+      }
+    },
+    "bundled": false,
+    "extensions": {
+      "bruno": {
+        "ignore": [
+          "node_modules",
+          ".git"
+        ]
+      }
+    }
+  },
+  "items": [
+    {
+      "kind": "folder",
+      "name": "items",
+      "folder": {
+        "info": {
+          "name": "items",
+          "type": "folder"
+        },
+        "request": {
+          "auth": "inherit"
+        }
+      },
+      "items": [
+        {
+          "kind": "request",
+          "name": "Get item",
+          "json": {
+            "info": {
+              "name": "Get item",
+              "type": "http",
+              "seq": 1,
+              "tags": [
+                "items"
+              ]
+            },
+            "http": {
+              "method": "GET",
+              "url": "{{baseUrl}}/items/:id",
+              "params": [
+                {
+                  "name": "id",
+                  "value": "",
+                  "type": "path"
+                },
+                {
+                  "name": "verbose",
+                  "value": "false",
+                  "type": "query"
+                }
+              ],
+              "auth": "inherit"
+            },
+            "settings": {
+              "encodeUrl": true,
+              "timeout": 0,
+              "followRedirects": true,
+              "maxRedirects": 5,
+              "forwardAuthorizationHeader": false
+            },
+            "examples": [
+              {
+                "name": "200 Response",
+                "description": "OK",
+                "request": {
+                  "url": "{{baseUrl}}/items/:id",
+                  "method": "GET",
+                  "params": [
+                    {
+                      "name": "id",
+                      "value": "",
+                      "type": "path"
+                    },
+                    {
+                      "name": "verbose",
+                      "value": "false",
+                      "type": "query"
+                    }
+                  ]
+                },
+                "response": {
+                  "status": 200,
+                  "statusText": "OK",
+                  "headers": [
+                    {
+                      "name": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": {
+                    "type": "json",
+                    "data": "{\n  \"id\": \"\",\n  \"price\": 0,\n  \"tags\": [\n    \"new\"\n  ]\n}"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "kind": "request",
+          "name": "Update item",
+          "json": {
+            "info": {
+              "name": "Update item",
+              "type": "http",
+              "seq": 2,
+              "tags": [
+                "items"
+              ]
+            },
+            "http": {
+              "method": "PUT",
+              "url": "{{baseUrl}}/items/:id",
+              "params": [
+                {
+                  "name": "id",
+                  "value": "",
+                  "type": "path"
+                }
+              ],
+              "body": {
+                "type": "json",
+                "data": "{\n  \"id\": \"\",\n  \"price\": 0,\n  \"tags\": [\n    \"new\"\n  ]\n}"
+              },
+              "auth": {
+                "type": "oauth2",
+                "flow": "authorization_code",
+                "authorizationUrl": "https://auth.example.com/authorize",
+                "accessTokenUrl": "https://auth.example.com/token",
+                "refreshTokenUrl": "{{oauth_refresh_url}}",
+                "callbackUrl": "{{oauth_callback_url}}",
+                "credentials": {
+                  "clientId": "{{oauth_client_id}}",
+                  "clientSecret": "{{oauth_client_secret}}",
+                  "placement": "header"
+                },
+                "scope": "write",
+                "state": "{{oauth_state}}",
+                "pkce": {
+                  "disabled": true
+                },
+                "tokenConfig": {
+                  "placement": {
+                    "header": "Bearer"
+                  },
+                  "source": "access_token"
+                },
+                "settings": {
+                  "autoFetchToken": false,
+                  "autoRefreshToken": true
+                }
+              }
+            },
+            "settings": {
+              "encodeUrl": true,
+              "timeout": 0,
+              "followRedirects": true,
+              "maxRedirects": 5,
+              "forwardAuthorizationHeader": false
+            },
+            "examples": [
+              {
+                "name": "200 Response",
+                "description": "OK",
+                "request": {
+                  "url": "{{baseUrl}}/items/:id",
+                  "method": "PUT",
+                  "params": [
+                    {
+                      "name": "id",
+                      "value": "",
+                      "type": "path"
+                    }
+                  ],
+                  "body": {
+                    "type": "json",
+                    "data": "{\n  \"id\": \"\",\n  \"price\": 0,\n  \"tags\": [\n    \"new\"\n  ]\n}"
+                  }
+                },
+                "response": {
+                  "status": 200,
+                  "statusText": "OK",
+                  "headers": [
+                    {
+                      "name": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": {
+                    "type": "json",
+                    "data": "{\n  \"id\": \"abc\",\n  \"price\": 9.5\n}"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "kind": "request",
+      "name": "Upload",
+      "json": {
+        "info": {
+          "name": "Upload",
+          "type": "http",
+          "seq": 1
+        },
+        "http": {
+          "method": "POST",
+          "url": "{{baseUrl}}/upload",
+          "body": {
+            "type": "multipart-form",
+            "data": [
+              {
+                "name": "file",
+                "type": "file",
+                "value": []
+              },
+              {
+                "name": "note",
+                "type": "text",
+                "value": ""
+              }
+            ]
+          },
+          "auth": "inherit"
+        },
+        "settings": {
+          "encodeUrl": true,
+          "timeout": 0,
+          "followRedirects": true,
+          "maxRedirects": 5,
+          "forwardAuthorizationHeader": false
+        },
+        "examples": [
+          {
+            "name": "200 Response",
+            "description": "OK",
+            "request": {
+              "url": "{{baseUrl}}/upload",
+              "method": "POST",
+              "body": {
+                "type": "multipart-form",
+                "data": [
+                  {
+                    "name": "file",
+                    "type": "file",
+                    "value": []
+                  },
+                  {
+                    "name": "note",
+                    "type": "text",
+                    "value": ""
+                  }
+                ]
+              }
+            },
+            "response": {
+              "status": 200,
+              "statusText": "OK",
+              "body": {
+                "type": "text",
+                "data": ""
+              }
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "environments": [
+    {
+      "name": "Environment",
+      "json": {
+        "name": "Environment",
+        "variables": [
+          {
+            "name": "baseUrl",
+            "value": "https://legacy.example.com/api"
+          }
+        ]
+      }
+    }
+  ]
+}

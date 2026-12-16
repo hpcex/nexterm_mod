@@ -1,0 +1,348 @@
+{
+  "name": "Orders API",
+  "root": {
+    "opencollection": "1.0.0",
+    "info": {
+      "name": "Orders API"
+    },
+    "request": {
+      "auth": {
+        "type": "bearer",
+        "token": "{{token}}"
+      },
+      "variables": [
+        {
+          "name": "baseUrl",
+          "value": "https://api.example.com"
+        },
+        {
+          "name": "page_size",
+          "value": "20"
+        }
+      ],
+      "scripts": [
+        {
+          "type": "before-request",
+          "code": "bru.setEnvVar(\"ts\", Date.now());"
+        }
+      ]
+    },
+    "docs": {
+      "content": "Order service endpoints.",
+      "type": "text/markdown"
+    },
+    "bundled": false,
+    "extensions": {
+      "bruno": {
+        "ignore": [
+          "node_modules",
+          ".git"
+        ]
+      }
+    }
+  },
+  "items": [
+    {
+      "kind": "folder",
+      "name": "Users",
+      "folder": {
+        "info": {
+          "name": "Users",
+          "type": "folder",
+          "seq": 1
+        },
+        "request": {
+          "auth": {
+            "type": "basic",
+            "username": "admin",
+            "password": "{{adminPass}}"
+          }
+        },
+        "docs": {
+          "content": "User management",
+          "type": "text/markdown"
+        }
+      },
+      "items": [
+        {
+          "kind": "request",
+          "name": "Get user",
+          "json": {
+            "info": {
+              "name": "Get user",
+              "type": "http",
+              "seq": 1
+            },
+            "http": {
+              "method": "GET",
+              "url": "{{baseUrl}}/users/:id?expand=orders&fields",
+              "headers": [
+                {
+                  "name": "Accept",
+                  "value": "application/json"
+                },
+                {
+                  "name": "X-Debug",
+                  "value": "1",
+                  "description": "debug flag",
+                  "disabled": true
+                }
+              ],
+              "params": [
+                {
+                  "name": "expand",
+                  "value": "orders",
+                  "type": "query"
+                },
+                {
+                  "name": "fields",
+                  "value": "",
+                  "type": "query"
+                },
+                {
+                  "name": "id",
+                  "value": "42",
+                  "type": "path",
+                  "description": "User id"
+                }
+              ],
+              "auth": "inherit"
+            },
+            "runtime": {
+              "scripts": [
+                {
+                  "type": "after-response",
+                  "code": "test(\"Status code is 200\", function () {\r\n    expect(res.getStatus()).to.equal(200);\r\n});\r\nvar jsonData = res.getBody();\r\nbru.setCollectionVar(\"userId\", jsonData.id);"
+                }
+              ]
+            },
+            "settings": {
+              "encodeUrl": true,
+              "timeout": 0,
+              "followRedirects": true,
+              "maxRedirects": 5,
+              "forwardAuthorizationHeader": false
+            },
+            "examples": [
+              {
+                "name": "OK",
+                "request": {
+                  "url": "{{baseUrl}}/users/42",
+                  "method": "GET"
+                },
+                "response": {
+                  "status": 200,
+                  "statusText": "OK",
+                  "headers": [
+                    {
+                      "name": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": {
+                    "type": "json",
+                    "data": "{\"id\": 42, \"name\": \"Ada\"}"
+                  }
+                }
+              }
+            ],
+            "docs": "Fetch one user."
+          }
+        },
+        {
+          "kind": "request",
+          "name": "Create user",
+          "json": {
+            "info": {
+              "name": "Create user",
+              "type": "http",
+              "seq": 2
+            },
+            "http": {
+              "method": "POST",
+              "url": "{{baseUrl}}/users",
+              "headers": [
+                {
+                  "name": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": {
+                "type": "json",
+                "data": "{\n  \"name\": \"{{$randomFirstName}}\"\n}"
+              }
+            },
+            "settings": {
+              "encodeUrl": true,
+              "timeout": 0,
+              "followRedirects": true,
+              "maxRedirects": 5,
+              "forwardAuthorizationHeader": false
+            }
+          }
+        },
+        {
+          "kind": "request",
+          "name": "Create user_1",
+          "json": {
+            "info": {
+              "name": "Create user_1",
+              "type": "http",
+              "seq": 3
+            },
+            "http": {
+              "method": "PUT",
+              "url": "{{baseUrl}}/users/1",
+              "body": {
+                "type": "form-urlencoded",
+                "data": [
+                  {
+                    "name": "name",
+                    "value": "Ada"
+                  },
+                  {
+                    "name": "role",
+                    "value": "admin",
+                    "disabled": true
+                  }
+                ]
+              },
+              "auth": "inherit"
+            },
+            "settings": {
+              "encodeUrl": true,
+              "timeout": 0,
+              "followRedirects": true,
+              "maxRedirects": 5,
+              "forwardAuthorizationHeader": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "kind": "request",
+      "name": "Upload avatar",
+      "json": {
+        "info": {
+          "name": "Upload avatar",
+          "type": "http",
+          "seq": 2
+        },
+        "http": {
+          "method": "POST",
+          "url": "{{baseUrl}}/avatar",
+          "body": {
+            "type": "multipart-form",
+            "data": [
+              {
+                "name": "file",
+                "type": "file",
+                "value": [
+                  "/tmp/avatar.png"
+                ]
+              },
+              {
+                "name": "caption",
+                "type": "text",
+                "value": "me"
+              }
+            ]
+          },
+          "auth": "inherit"
+        },
+        "settings": {
+          "encodeUrl": false,
+          "timeout": 0,
+          "followRedirects": false,
+          "maxRedirects": 2,
+          "forwardAuthorizationHeader": false,
+          "omitHeaders": [
+            "user-agent"
+          ]
+        }
+      }
+    },
+    {
+      "kind": "request",
+      "name": "Search (GraphQL)",
+      "json": {
+        "info": {
+          "name": "Search (GraphQL)",
+          "type": "graphql",
+          "seq": 3
+        },
+        "graphql": {
+          "method": "POST",
+          "url": "{{baseUrl}}/graphql",
+          "body": {
+            "query": "query Search($q: String!) { search(q: $q) { id } }",
+            "variables": "{\"q\": \"ada\"}"
+          },
+          "auth": "inherit"
+        },
+        "settings": {
+          "encodeUrl": true,
+          "timeout": 0,
+          "followRedirects": true,
+          "maxRedirects": 5,
+          "forwardAuthorizationHeader": false
+        }
+      }
+    },
+    {
+      "kind": "request",
+      "name": "Legacy script",
+      "json": {
+        "info": {
+          "name": "Legacy script",
+          "type": "http",
+          "seq": 4
+        },
+        "http": {
+          "method": "DELETE",
+          "url": "{{baseUrl}}/legacy",
+          "auth": "inherit"
+        },
+        "runtime": {
+          "scripts": [
+            {
+              "type": "after-response",
+              "code": "test(\"Status is 200\", function() {\r\n  expect(Boolean(res.getStatus() === 200)).to.be.true;\r\n});\r\nbru.setEnvVar(\"id\", res.getBody().id);\r\nawait bru.sendRequest(\"https://example.com\", async function(err, res) {});"
+            }
+          ]
+        },
+        "settings": {
+          "encodeUrl": true,
+          "timeout": 0,
+          "followRedirects": true,
+          "maxRedirects": 5,
+          "forwardAuthorizationHeader": false
+        }
+      }
+    }
+  ],
+  "environments": [
+    {
+      "name": "Production",
+      "json": {
+        "name": "Production",
+        "variables": [
+          {
+            "name": "baseUrl",
+            "value": "https://api.example.com"
+          },
+          {
+            "secret": true,
+            "name": "token"
+          },
+          {
+            "name": "old_var",
+            "value": "x",
+            "disabled": true
+          }
+        ]
+      }
+    }
+  ]
+}

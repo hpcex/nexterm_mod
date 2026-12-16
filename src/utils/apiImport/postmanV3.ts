@@ -189,7 +189,7 @@ const websocketItem = (node: Extract<V3Node, { kind: "request" }>, where: string
     body: {
       ...emptyBody(),
       mode: "ws",
-      ws: messages.map((m, i) => ({ name: str(m.name) || `message ${i + 1}`, type: WS_TYPES[str(m.contentType)] || "text", content: str(m.content), selected: i === 0 })),
+      ws: messages.map((m, i) => ({ name: str(m.name), type: WS_TYPES[str(m.contentType)] || "text", content: str(m.content), selected: i === 0 })),
     },
     docs: str(e.description),
   };
@@ -202,11 +202,13 @@ const toV2Item = (node: V3Node, parent: string, warnings: string[]): Obj | null 
   const where = parent ? `${parent} / ${node.name}` : node.name;
   if (node.kind === "folder") {
     const def = node.def;
+    const auth = toV2Auth(def.auth, where, warnings);
+    const event = toV2Events(def.scripts, where, warnings);
     return {
       name: node.name,
       ...(def.description ? { description: str(def.description) } : {}),
-      ...(toV2Auth(def.auth, where, warnings) ? { auth: toV2Auth(def.auth, where, warnings) } : {}),
-      ...(toV2Events(def.scripts, where, warnings) ? { event: toV2Events(def.scripts, where, warnings) } : {}),
+      ...(auth ? { auth } : {}),
+      ...(event ? { event } : {}),
       item: node.children.map((c) => toV2Item(c, where, warnings)).filter(Boolean),
     };
   }
@@ -278,9 +280,9 @@ const nodesFromFiles = (docs: { path: string; doc: Obj }[], warnings: string[]):
     else if ((m = /^(?:(.*)\/)?\.resources\/(.+)\.resources\/examples\/[^/]+\.ya?ml$/i.exec(path))) {
       const key = `${m[1] || ""}\n${m[2]}`;
       examples.set(key, [...(examples.get(key) || []), doc]);
-    } else if ((m = /^(?:(.*)\/)?\.resources\/(.+)\.resources\/messages\/[^/]+\.ya?ml$/i.exec(path))) {
+    } else if ((m = /^(?:(.*)\/)?\.resources\/(.+)\.resources\/messages\/([^/]+?)(?:\.message)?\.ya?ml$/i.exec(path))) {
       const key = `${m[1] || ""}\n${m[2]}`;
-      messages.set(key, [...(messages.get(key) || []), doc]);
+      messages.set(key, [...(messages.get(key) || []), { ...doc, name: doc.name ?? m[3] }]);
     } else if ((m = /^(?:(.*)\/)?([^/]+)\.request\.ya?ml$/i.exec(path))) requests.push({ dir: m[1] || "", stem: m[2], doc });
   }
   // The collection root: the shallowest directory with a definition, else the requests' common prefix.
@@ -366,12 +368,14 @@ export const postmanV3ToCollection = (files: ImportFile[], options: Pick<Postman
 
   const variables = keyValues(root.variables);
   if (variables.some((v) => v.secret === true)) warnings.push("集合变量中的秘密变量没有值，导入为普通变量，请补充。");
+  const auth = toV2Auth(root.auth, "集合", warnings);
+  const event = toV2Events(root.scripts, "集合", warnings);
   const v2 = {
     info: { name: rootName, schema: "https://schema.getpostman.com/json/collection/v2.1.0/collection.json", ...(root.description ? { description: str(root.description) } : {}) },
     item: nodes.map((n) => toV2Item(n, "", warnings)).filter(Boolean),
     ...(variables.length ? { variable: variables.map((v) => ({ key: v.key, value: v.secret === true ? "" : v.value, ...(v.disabled ? { disabled: true } : {}) })) } : {}),
-    ...(toV2Auth(root.auth, "集合", warnings) ? { auth: toV2Auth(root.auth, "集合", warnings) } : {}),
-    ...(toV2Events(root.scripts, "集合", warnings) ? { event: toV2Events(root.scripts, "集合", warnings) } : {}),
+    ...(auth ? { auth } : {}),
+    ...(event ? { event } : {}),
   };
   return postmanToCollection(v2, { ...options, brunoEnvironments: environments }, warnings);
 };
