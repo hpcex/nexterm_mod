@@ -124,6 +124,44 @@ export interface ApiRequestView {
     | { kind: "file"; filePath: string };
 }
 
+/** One `console.*` call of a script (rendered when the summary carries script output). */
+export interface ApiConsoleEntry {
+  level: string;
+  text: string;
+  args?: unknown;
+  /** Unix milliseconds. */
+  time?: number;
+}
+
+/** One `test()` of a tests script. */
+export interface ApiTestResult {
+  name: string;
+  passed: boolean;
+  error?: string;
+  actual?: unknown;
+  expected?: unknown;
+}
+
+/** One row of the Assert table, evaluated. */
+export interface ApiAssertionResult {
+  lhsExpr: string;
+  rhsExpr: string;
+  operator?: string;
+  rhsOperand?: string;
+  passed: boolean;
+  error?: string;
+}
+
+/** A script that failed (where, and why). */
+export interface ApiScriptError {
+  kind?: string;
+  message: string;
+  origin?: { level: string; file: string };
+  line?: number;
+  column?: number;
+  stack?: string;
+}
+
 export interface ApiRunSummary {
   request?: ApiRequestView;
   status?: number;
@@ -137,6 +175,11 @@ export interface ApiRunSummary {
   unresolved: string[];
   error?: string;
   url: string;
+  /** Script output, tests and assertions: shown only when the engine reports them. */
+  logs?: ApiConsoleEntry[];
+  tests?: ApiTestResult[];
+  assertions?: ApiAssertionResult[];
+  scriptErrors?: ApiScriptError[];
 }
 
 export interface ApiSendResult {

@@ -8,6 +8,9 @@ import { bodyKind, charsetOf, decodeText, formatBytes, formatMs, hexRows, jsonFi
 import { dropPositionAt, dropTarget, filterTree, findNode, folderChain, parentPath, remapPath } from "../utils/apiTree";
 import { curlBash, shellQuote } from "../components/api/exportAdapter";
 import type { ApiScopeVars, ApiTreeNode } from "../types/api";
+import { actionRows, actionsFromRows, makeExample, typedValue, withScript, withTypedValue } from "../utils/apiDoc";
+import { ASSERT_OPERATORS, kvToText, operatorTakesValue, textToKv } from "../utils/apiKv";
+import { routePatch, sessionRoute } from "../utils/apiSession";
 
 describe("api json edits", () => {
   it("sets and deletes nested values without touching the original", () => {
@@ -351,5 +354,102 @@ describe("api snippets", () => {
     expect(curlBash({ method: "PUT", url: "https://x", headers: [], body: { kind: "multipart", parts: [{ name: "f", filePath: "a b.png" }, { name: "t", value: "v" }] } })).toBe(
       "curl -X PUT https://x \\\n  -F 'f=@a b.png' \\\n  --form-string t=v"
     );
+  });
+});
+
+describe("api documents", () => {
+  it("edits scripts by phase in Bruno's order", () => {
+    let s = withScript([], "tests", "test('a', () => {})");
+    s = withScript(s, "before-request", "bru.setVar('x', 1)");
+    expect(s.map((x) => x.type)).toEqual(["before-request", "tests"]);
+    s = withScript(s, "tests", "  ");
+    expect(s).toEqual([{ type: "before-request", code: "bru.setVar('x', 1)" }]);
+  });
+
+  it("maps post-response variables to set-variable actions", () => {
+    const actions = [
+      { type: "set-variable", phase: "after-response", selector: { expression: "res.body.id", method: "jsonq" }, variable: { name: "id", scope: "runtime" } },
+      { type: "other", keep: true },
+    ];
+    const rows = actionRows(actions);
+    expect(rows).toEqual([{ name: "id", value: "res.body.id", index: 0 }]);
+    const next = actionsFromRows(actions, [{ ...rows[0], value: "res.body.uid", disabled: true }, { name: "token", value: "res.headers.token" }]);
+    expect(next).toEqual([
+      { type: "set-variable", phase: "after-response", selector: { expression: "res.body.uid", method: "jsonq" }, variable: { name: "id", scope: "runtime" }, disabled: true },
+      { type: "set-variable", phase: "after-response", selector: { expression: "res.headers.token", method: "jsonq" }, variable: { name: "token", scope: "runtime" } },
+      { type: "other", keep: true },
+    ]);
+  });
+
+  it("keeps typed variable values typed", () => {
+    expect(typedValue("x")).toEqual({ text: "x", type: "string", variants: false });
+    expect(typedValue({ type: "number", data: "5" })).toEqual({ text: "5", type: "number", variants: false });
+    expect(typedValue([{ title: "a", value: "1" }, { title: "b", selected: true, value: { type: "boolean", data: "true" } }])).toEqual({ text: "true", type: "boolean", variants: true });
+    expect(withTypedValue("a", "b", "string")).toBe("b");
+    expect(withTypedValue("a", "5", "number")).toEqual({ type: "number", data: "5" });
+    expect(withTypedValue({ type: "string", data: "a" }, "b", "string")).toEqual({ type: "string", data: "b" });
+    expect(withTypedValue([{ title: "a", value: "1" }, { title: "b", value: "2" }], "9", "string")).toEqual([{ title: "a", value: "9" }, { title: "b", value: "2" }]);
+  });
+
+  it("makes examples from a response", () => {
+    const ex = makeExample(
+      "ok",
+      { http: { method: "POST", url: "{{base}}/x", headers: [{ name: "a", value: "b" }], body: { type: "json", data: "{}" } } },
+      { method: "POST", url: "https://h/x", headers: [], body: { kind: "none" } },
+      { status: 201, statusText: "Created", httpVersion: "HTTP/1.1", headers: [["content-type", "application/json"]], timeline: [], totalMs: 1, bodySize: 2, wireSize: 2, unresolved: [], url: "https://h/x" },
+      '{"id":1}',
+      "json"
+    );
+    expect(ex).toEqual({
+      name: "ok",
+      request: { url: "https://h/x", method: "POST", headers: [{ name: "a", value: "b" }], body: { type: "json", data: "{}" } },
+      response: { status: 201, statusText: "Created", headers: [{ name: "content-type", value: "application/json" }], body: { type: "json", data: '{"id":1}' } },
+    });
+  });
+});
+
+describe("api key / value text", () => {
+  it("round-trips bulk edit text", () => {
+    const rows = [
+      { name: "Accept", value: "application/json", description: "d" },
+      { name: "X-Off", value: "1", disabled: true },
+    ];
+    const text = kvToText(rows);
+    expect(text).toBe("Accept: application/json\n//X-Off: 1");
+    expect(textToKv(`${text}\nX-New:  two words\n\nNoValue`, rows)).toEqual([
+      { name: "Accept", value: "application/json", description: "d" },
+      { name: "X-Off", value: "1", disabled: true },
+      { name: "X-New", value: " two words" },
+      { name: "NoValue", value: "" },
+    ]);
+    expect(operatorTakesValue("eq")).toBe(true);
+    expect(operatorTakesValue("between")).toBe(true);
+    expect(operatorTakesValue("isEmpty")).toBe(false);
+    expect(operatorTakesValue("isArray")).toBe(false);
+    expect(ASSERT_OPERATORS).toHaveLength(28);
+  });
+});
+
+describe("api routes", () => {
+  const ssh = [{ id: "s1", label: "prod-bastion", host: "10.0.0.1" }];
+  it("describes the session's own route", () => {
+    expect(sessionRoute({ via: "s1" }, ssh)).toEqual({ kind: "via", sessionId: "s1", name: "prod-bastion" });
+    expect(sessionRoute({ via: "gone" }, ssh)).toEqual({ kind: "via", sessionId: "gone", name: undefined });
+    expect(sessionRoute({ jumpHost: { enabled: true, host: " j ", port: 22, username: "u", authType: "password" } })).toEqual({ kind: "jump", host: "j", port: 22 });
+    expect(sessionRoute({ node: "1234567890" })).toEqual({ kind: "node", id: "1234567890" });
+    expect(sessionRoute({ proxy: { kind: "socks5", host: "p", port: 1080 } })).toEqual({ kind: "proxy", type: "socks5", host: "p", port: 1080 });
+    expect(sessionRoute({ proxy: { kind: "none", host: "p", port: 1080 } })).toEqual({ kind: "direct" });
+  });
+
+  it("pins a chosen route on the session without dropping other settings", () => {
+    const s = { proxy: { kind: "http" as const, host: "p", port: 8080 }, jumpHost: { enabled: true, host: "j", port: 22, username: "u", authType: "password" as const } };
+    expect(routePatch({ kind: "via", sessionId: "s1" }, s)).toEqual({
+      via: "s1",
+      node: null,
+      proxy: { kind: "none", host: "p", port: 8080 },
+      jumpHost: { enabled: false, host: "j", port: 22, username: "u", authType: "password" },
+    });
+    expect(routePatch({ kind: "session" }, s)).toBeNull();
+    expect(routePatch({ kind: "node", id: "1" }, {})).toEqual({ via: undefined, node: "1", proxy: undefined, jumpHost: undefined });
   });
 });

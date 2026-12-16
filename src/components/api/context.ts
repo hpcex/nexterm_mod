@@ -1,0 +1,86 @@
+// What every part of an API pane shares: the open collection, the selected environment, the
+// pane's host functions, and the variables the focused request sees (for `{{var}}` highlighting).
+import { createContext, useContext } from "react";
+import type { ApiItemKind, ApiNextermSettings, ApiSnapshot } from "../../types/api";
+import type { ConfirmAnswer, ConfirmRequest } from "../ConfirmDialog";
+import { EMPTY_VAR_INDEX, type VarIndex } from "../../utils/apiVars";
+
+/** A tab the pane can open (requests, and the collection's own pages). */
+export type ApiTabRequest =
+  | { kind: "request"; path: string; itemKind: ApiItemKind }
+  | { kind: "environments"; env?: string }
+  | { kind: "globals" }
+  | { kind: "cookies" }
+  | { kind: "collection" }
+  | { kind: "folder"; path: string };
+
+export interface ApiPaneContextValue {
+  /** The pane (`instance_id` of the `api_*` commands that take one). */
+  paneId: string;
+  /** Root folder of the collection (`root` of the file commands). */
+  root: string;
+  /** `id:...` / `path:...`: key of this computer's state of the collection. */
+  collectionKey: string;
+  /** In Nexterm's data folder (else a folder of the user's, which can be shown in Explorer). */
+  managed: boolean;
+  snapshot: ApiSnapshot;
+  settings: ApiNextermSettings;
+  /** Selected environment name ("" for none). */
+  environment: string;
+  readOnly: boolean;
+  /** Bumped whenever the collection changed on disk (edited elsewhere, git pull). */
+  diskVersion: number;
+  toast: (message: string) => void;
+  ask: (req: ConfirmRequest) => Promise<ConfirmAnswer>;
+  /** Re-read the tree, environments and settings. */
+  refresh: () => Promise<void>;
+  openTab: (tab: ApiTabRequest) => void;
+  /** The pane's route as the timeline shows it ("直连", "经 prod-bastion" ...). */
+  routeLabel: string;
+  /** "Generate code" for a request (`item`: its unsaved edits). */
+  showCode: (path: string, item?: Record<string, unknown>) => void;
+  /** Response layout of request editors: response below or beside the request. */
+  layout: "vertical" | "horizontal";
+}
+
+export const ApiPaneContext = createContext<ApiPaneContextValue | null>(null);
+
+export function useApiPane(): ApiPaneContextValue {
+  const v = useContext(ApiPaneContext);
+  if (!v) throw new Error("useApiPane outside an API pane");
+  return v;
+}
+
+/** Variables of the request being edited (empty outside a request editor). */
+export const VarIndexContext = createContext<VarIndex>(EMPTY_VAR_INDEX);
+
+export const useVarIndex = () => useContext(VarIndexContext);
+
+/**
+ * Props of a request editor tab. The HTTP editor is `HttpEditor`; GraphQL, gRPC and WebSocket
+ * editors implement the same props (see `editors.ts`). Everything else comes from
+ * `useApiPane()`; `useApiDocument(path, onDirty)` loads, tracks and saves the request file.
+ */
+export interface RequestEditorProps {
+  /** Stable id of the tab. */
+  tabId: string;
+  /** The request file, relative to the collection root (changes on rename / move). */
+  path: string;
+  kind: ApiItemKind;
+  /** The tab is the one shown (hidden tabs stay mounted and keep their state). */
+  visible: boolean;
+  /** Unsaved changes: the tab shows a dot and closing it (or the pane) asks first. */
+  onDirty: (dirty: boolean) => void;
+}
+
+/** What the app gives API panes (`PaneExtras.apiHost`). */
+export interface ApiPaneHost {
+  /** Saved sessions (the route picker offers the SSH ones). */
+  sessions: import("../../types/domain").SessionConfig[];
+  /** Saved sessions with a connected SSH pane in this window (the backend reuses that connection). */
+  openSessionIds: string[];
+  /** The app's modal question. */
+  ask: (req: ConfirmRequest) => Promise<ConfirmAnswer>;
+  /** Updates fields of a saved session ("save route to session"); resolves to whether it was saved. */
+  onSaveSession: (sessionId: string, patch: Partial<import("../../types/domain").SessionConfig>) => Promise<boolean>;
+}

@@ -1,7 +1,7 @@
 // Commands of the API workbench (`src-tauri/src/api/commands.rs`), kept apart from backend.ts
 // because there are many of them.
 import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { SessionConfig } from "../types/domain";
 import type {
   ApiCookie,
@@ -74,5 +74,12 @@ export const apiBackend = {
   onCollectionChanged: (cb: (root: string) => void): Promise<UnlistenFn> => {
     if (!tauri()) return Promise.resolve(() => undefined);
     return listen<string>("api-collection-changed", (e) => cb(e.payload));
+  },
+  /**
+   * Tells every pane showing the collection (in any window) that this pane changed it. The
+   * backend's watcher skips Nexterm's own writes, so other panes would not notice otherwise.
+   */
+  notifyChanged: (root: string) => {
+    if (tauri()) void emit("api-collection-changed", root).catch(() => undefined);
   },
 };
