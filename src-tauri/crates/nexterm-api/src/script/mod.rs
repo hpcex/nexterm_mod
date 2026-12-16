@@ -3,7 +3,7 @@
 //! Safe Mode offers to `require()`, the same order of collection / folder / request scripts, and
 //! the same assertion operators and value rules.
 //!
-//! Each run gets a fresh QuickJS context on a thread of its own ([`engine`]), with limits on
+//! Each run gets a fresh QuickJS context on a thread of its own (`engine.rs`), with limits on
 //! memory, stack, JavaScript execution time and total time. Scripts have no file, network or
 //! process access: `require('./x.js')` reads only inside the collection folder, and
 //! `bru.sendRequest` / `axios`, `bru.runRequest` and the cookie jar go through [`ScriptHooks`]
