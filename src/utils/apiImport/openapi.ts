@@ -93,9 +93,9 @@ const flatten = (r: Resolver, raw: unknown): Obj => {
   return schema;
 };
 
+/** Bruno fills generated bodies with type placeholders, not with `default` values. */
 const primitiveDefault = (schema: Obj): unknown => {
   const type = firstType(schema);
-  if (schema.default !== undefined && !isObj(schema.default)) return schema.default;
   if (type === "integer" || type === "number") return 0;
   if (type === "boolean") return false;
   return "";
@@ -151,23 +151,49 @@ const exampleOf = (r: Resolver, raw: unknown, mode: Mode = "body"): unknown => {
   return v === CYCLE ? {} : v;
 };
 
-const xmlEscape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const xmlName = (schema: Obj, fallback: string) => (isObj(schema.xml) && typeof schema.xml.name === "string" && schema.xml.name) || fallback;
 
-const toXml = (value: unknown, name: string, indent = ""): string => {
-  if (Array.isArray(value)) return value.map((v) => toXml(v, name, indent)).join("\n");
-  if (isObj(value)) {
-    const inner = Object.entries(value).map(([k, v]) => toXml(v, k, indent + "  ")).join("\n");
-    return `${indent}<${name}>\n${inner}\n${indent}</${name}>`;
-  }
-  return `${indent}<${name}>${xmlEscape(str(value))}</${name}>`;
-};
-
-const xmlBody = (r: Resolver, schema: unknown, example: unknown): string => {
+/** An XML body from a schema and / or an example (Bruno's buildXmlBody). */
+const xmlBody = (r: Resolver, schema: unknown, explicitExample?: unknown): string => {
+  const body = flatten(r, schema);
+  const example = explicitExample !== undefined ? explicitExample : body.example;
   if (typeof example === "string") return example;
-  const s = flatten(r, schema);
-  const name = (isObj(s.xml) && typeof s.xml.name === "string" && s.xml.name) || "root";
-  const value = example !== undefined ? example : exampleOf(r, schema);
-  return `<?xml version="1.0" encoding="UTF-8"?>\n${toXml(value, name)}`;
+  const exampleValues = isObj(example) ? example : null;
+  const properties = isObj(body.properties) ? body.properties : null;
+  if (!properties && !exampleValues) return "";
+
+  const element = (raw: unknown, name: string, given: unknown, indent: string, seen: Set<string>): string | null => {
+    const prop = flatten(r, raw);
+    const tag = xmlName(prop, name);
+    if (isObj(prop.xml) && prop.xml.attribute) return null;
+    const wrap = (children: (string | null)[]) => {
+      const shown = children.filter((c): c is string => !!c);
+      return `${indent}<${tag}>${shown.length ? `\n${shown.join("\n")}\n${indent}` : ""}</${tag}>`;
+    };
+    if (isObj(given)) {
+      const props = isObj(prop.properties) ? prop.properties : {};
+      return wrap(Object.entries(given).map(([k, v]) => element(props[k] ?? {}, k, v, `${indent}  `, seen)));
+    }
+    if (firstType(prop) === "object" || prop.properties) {
+      const refs = refsOf(raw, r);
+      if (refs.some((ref) => seen.has(ref))) return wrap([]);
+      const next = new Set(seen);
+      refs.forEach((ref) => next.add(ref));
+      return wrap(Object.entries(isObj(prop.properties) ? prop.properties : {}).map(([k, p]) => element(p, k, undefined, `${indent}  `, next)));
+    }
+    return `${indent}<${tag}>${given !== undefined && given !== null ? str(given) : ""}</${tag}>`;
+  };
+
+  const attributes = Object.entries(properties || {})
+    .map(([name, p]) => [name, flatten(r, p)] as const)
+    .filter(([, p]) => isObj(p.xml) && p.xml.attribute)
+    .map(([name, p]) => `${xmlName(p, name)}="${str(exampleValues?.[name] ?? "")}"`);
+  const entries: [string, unknown, unknown][] = properties
+    ? Object.entries(properties).map(([k, p]) => [k, p, exampleValues?.[k]])
+    : Object.entries(exampleValues || {}).map(([k, v]) => [k, {}, v]);
+  const children = entries.map(([name, p, v]) => element(p, name, v, "  ", new Set(refsOf(schema, r)))).filter((c): c is string => !!c);
+  const root = xmlName(body, "root");
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<${root}${attributes.length ? ` ${attributes.join(" ")}` : ""}>${children.length ? `\n${children.join("\n")}\n` : ""}</${root}>`;
 };
 
 const contentExample = (r: Resolver, content: Obj): unknown => {
@@ -218,6 +244,16 @@ const bodyFor = (r: Resolver, mime: string, content: Obj, explicitExample?: unkn
     body.text = typeof example === "string" ? example : typeof s.example === "string" ? s.example : "";
   }
   return body;
+};
+
+/** The content type a request sends for a body mode when no header says otherwise. */
+const MODE_CONTENT_TYPES: Partial<Record<BBody["mode"], string>> = {
+  json: "application/json",
+  xml: "application/xml",
+  text: "text/plain",
+  sparql: "application/sparql-query",
+  formUrlEncoded: "application/x-www-form-urlencoded",
+  multipartForm: "multipart/form-data",
 };
 
 // --- parameters -----------------------------------------------------------------------------------
@@ -585,9 +621,11 @@ export const openApiToCollection = (input: string | unknown, options: OpenApiOpt
       bodyMime = Object.keys(requestBody.content)[0];
       bodyContent = r.deref(requestBody.content[bodyMime!]);
       if (bodyMime && isObj(bodyContent)) req.body = bodyFor(r, bodyMime, bodyContent);
-      if (req.body!.mode !== "none" && !headers.some((h) => h.name.toLowerCase() === "content-type") && !/^(application\/json|application\/x-www-form-urlencoded|multipart\/form-data)$/i.test(bodyMime || "")) {
-        // Bruno sets these content types itself; others are kept as a header.
-        headers.push({ name: "Content-Type", value: bodyMime!, enabled: true });
+      // The body mode implies a content type (json -> application/json, ...); keep any other one
+      // (application/vnd.api+json, text/csv, ...) as a header so the request sends what the API expects.
+      const implied = MODE_CONTENT_TYPES[req.body!.mode];
+      if (implied && bodyMime && bodyMime.toLowerCase() !== implied && !headers.some((h) => h.name.toLowerCase() === "content-type")) {
+        headers.push({ name: "Content-Type", value: bodyMime, enabled: true });
       }
     }
 
@@ -625,7 +663,7 @@ export const openApiToCollection = (input: string | unknown, options: OpenApiOpt
         const media = r.deref(rawMedia);
         if (!isObj(media)) continue;
         const type = exampleBodyType(mime);
-        const render = (v: unknown) => (type === "xml" && typeof v === "object" && v !== null ? xmlBody(r, media.schema, v) : typeof v === "object" ? JSON.stringify(v, null, 2) : str(v));
+        const render = (v: unknown) => (type === "xml" && typeof v === "object" && v !== null ? xmlBody(r, { example: v }) : typeof v === "object" ? JSON.stringify(v, null, 2) : str(v));
         const headersOf = [{ name: "Content-Type", value: mime, enabled: true }];
         if (isObj(media.examples)) {
           for (const [key, exRaw] of Object.entries(media.examples)) {

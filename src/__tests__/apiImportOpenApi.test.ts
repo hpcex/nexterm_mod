@@ -115,6 +115,23 @@ describe("OpenAPI 3", () => {
     expect((noServers.items[0] as Obj).json.info.name).toBe("GET /a");
   });
 
+  it("keeps a content type the body mode does not imply", () => {
+    const spec = {
+      openapi: "3.0.0",
+      info: { title: "T" },
+      servers: [{ url: "https://x" }],
+      paths: {
+        "/a": { post: { requestBody: { content: { "application/vnd.api+json": { example: { data: {} } } } }, responses: {} } },
+        "/b": { post: { requestBody: { content: { "application/xml": { schema: { type: "object", xml: { name: "item" }, properties: { id: { type: "integer" } } } } } }, responses: {} } },
+      },
+    };
+    const [a, b] = openApiToCollection(spec).items as Obj[];
+    expect(a.json.http.headers).toEqual([{ name: "Content-Type", value: "application/vnd.api+json" }]);
+    expect(a.json.http.body).toEqual({ type: "json", data: '{\n  "data": {}\n}' });
+    expect(b.json.http.headers).toBeUndefined();
+    expect(b.json.http.body).toEqual({ type: "xml", data: '<?xml version="1.0" encoding="UTF-8"?>\n<item>\n  <id></id>\n</item>' });
+  });
+
   it("handles OpenAPI 3.1 type arrays and recursive schemas without looping", () => {
     const spec = {
       openapi: "3.1.0",
