@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { FilesPaneHost } from "./FilesPane";
+import type { ApiPaneHost } from "./api/context";
 import { useTranslation } from "react-i18next";
 import { Terminal, type IMarker } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -222,6 +223,8 @@ export interface PaneExtras {
   onQuickConnect: (target: string) => void;
   /** File manager panes (protocol "files"): browser settings, dialogs and previews. */
   filesHost?: FilesPaneHost;
+  /** API panes (protocol "api"): saved sessions for the route picker, dialogs, saving a route. */
+  apiHost?: ApiPaneHost;
 }
 
 export interface TabMark {

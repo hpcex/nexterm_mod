@@ -2637,6 +2637,18 @@ export const App: React.FC = () => {
           label: leaf.session.label || leaf.session.host,
         }),
     },
+    apiHost: {
+      sessions,
+      openSessionIds: allLeaves(ws.root)
+        .filter((l) => l.session.protocol === "ssh" && l.status === "connected")
+        .map((l) => l.session.id),
+      ask,
+      onSaveSession: (sessionId, patch) => {
+        const current = sessionsRef.current;
+        if (!current.some((s) => s.id === sessionId)) return Promise.resolve(false);
+        return persistSessions(current.map((s) => (s.id === sessionId ? { ...s, ...patch } : s)));
+      },
+    },
     commandWatches,
     onToggleCommandWatch: toggleCommandWatch,
     onCommandDone,

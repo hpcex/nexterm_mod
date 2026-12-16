@@ -41,3 +41,54 @@ export function methodClass(method: string | undefined): string {
   if (["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"].includes(m)) return m.toLowerCase();
   return "other";
 }
+
+/** What a session's own network route is (the "经由" picker's "session" entry). */
+export type SessionRoute =
+  | { kind: "direct" }
+  | { kind: "via"; sessionId: string; name?: string }
+  | { kind: "jump"; host: string; port: number }
+  | { kind: "node"; id: string }
+  | { kind: "proxy"; type: string; host: string; port: number };
+
+/** The route a session is configured with, in the backend's order (`api/route.rs` `describe`). */
+export function sessionRoute(s: Pick<SessionConfig, "via" | "jumpHost" | "node" | "proxy">, sessions: Pick<SessionConfig, "id" | "label" | "host">[] = []): SessionRoute {
+  const via = s.via?.trim();
+  if (via) {
+    const target = sessions.find((x) => x.id === via);
+    return { kind: "via", sessionId: via, name: target ? target.label.trim() || target.host : undefined };
+  }
+  const j = s.jumpHost;
+  if (j?.enabled && j.host.trim()) return { kind: "jump", host: j.host.trim(), port: j.port };
+  if (s.node?.trim()) return { kind: "node", id: s.node.trim() };
+  const p = s.proxy;
+  if (p) {
+    const kind = (p.kind ?? "").toLowerCase();
+    const on = kind === "command" ? Boolean(p.command?.trim()) : Boolean(kind && kind !== "none" && p.host.trim() && p.port);
+    if (on) return { kind: "proxy", type: kind, host: p.host.trim(), port: p.port };
+  }
+  return { kind: "direct" };
+}
+
+/**
+ * The session fields that pin a route chosen in the pane ("保存到会话"). The other routes are
+ * turned off (jump host disabled, proxy "none") rather than dropped, so their settings stay.
+ */
+export function routePatch(
+  route: { kind: string; sessionId?: string; id?: string },
+  s: Pick<SessionConfig, "proxy" | "jumpHost">
+): Partial<Pick<SessionConfig, "via" | "node" | "proxy" | "jumpHost">> | null {
+  const off = {
+    proxy: s.proxy ? { ...s.proxy, kind: "none" as const } : s.proxy,
+    jumpHost: s.jumpHost ? { ...s.jumpHost, enabled: false } : s.jumpHost,
+  };
+  switch (route.kind) {
+    case "direct":
+      return { ...off, via: undefined, node: null };
+    case "via":
+      return route.sessionId ? { ...off, via: route.sessionId, node: null } : null;
+    case "node":
+      return route.id ? { ...off, via: undefined, node: route.id } : null;
+    default:
+      return null;
+  }
+}

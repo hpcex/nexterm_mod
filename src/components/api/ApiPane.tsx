@@ -1,14 +1,46 @@
 // API workbench pane (protocol "api", Issue #34): one OpenCollection collection with its
-// requests, environments and responses. The engine is the Rust crate `nexterm-api`; commands are
-// in `services/apiBackend.ts`.
-import React, { useEffect, useState } from "react";
+// requests, environments and responses. Left: the collection tree; right: tabs (request
+// editors, environments, variables, cookies, collection / folder settings); top: environment and
+// route. The engine is the Rust crate `nexterm-api`; commands are in `services/apiBackend.ts`.
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Loader2 } from "lucide-react";
+import {
+  AlertTriangle,
+  Cookie,
+  Columns2,
+  FileQuestion,
+  Layers,
+  Loader2,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  RotateCw,
+  Rows2,
+  Settings2,
+  Variable,
+  X,
+} from "lucide-react";
 import { apiBackend } from "../../services/apiBackend";
+import { backend } from "../../services/backend";
+import { setDbPaneDirty } from "../../services/dbPanes";
 import type { TerminalLeafNode } from "../../types/domain";
-import type { ApiOpenInfo } from "../../types/api";
-import type { PaneExtras } from "../TerminalPane";
+import type { ApiOpenInfo, ApiRoute, ApiSnapshot } from "../../types/api";
+import type { PaneApi, PaneExtras } from "../TerminalPane";
+import type { ConfirmAnswer, ConfirmRequest } from "../ConfirmDialog";
 import { AiControlBanner } from "../AiControlBanner";
+import { confirmAsk } from "../../utils/confirm";
+import { methodClass, routePatch } from "../../utils/apiSession";
+import { findNode, isInside, remapPath } from "../../utils/apiTree";
+import { ApiPaneContext, type ApiPaneContextValue, type ApiPaneHost, type ApiTabRequest } from "./context";
+import { ApiTree } from "./ApiTree";
+import { editorFor } from "./editors";
+import { EnvironmentsTab } from "./EnvironmentsTab";
+import { GlobalsTab } from "./GlobalsTab";
+import { CookiesTab } from "./CookiesTab";
+import { FolderSettingsTab } from "./FolderSettingsTab";
+import { CodeDialog } from "./CodeDialog";
+import { RoutePicker } from "./RoutePicker";
+import { snippet } from "./exportAdapter";
 import "../../styles/db.css";
 import "../../styles/api.css";
 
@@ -21,20 +53,96 @@ export interface ApiPaneProps {
   onReconnectPane: (paneId: string) => void;
 }
 
+type PaneTab = ApiTabRequest & { id: string };
+
+const ENV_KEY = "nexterm.api.env";
+const TABS_KEY = "nexterm.api.tabs";
+const LAYOUT_KEY = "nexterm.api.layout";
+const TREE_KEY = "nexterm.api.tree";
+
+function readJson<T>(key: string, fallback: T): T {
+  try {
+    const v = JSON.parse(localStorage.getItem(key) ?? "null");
+    return v ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+function writeEntry(key: string, entry: string, value: unknown) {
+  try {
+    const all = readJson<Record<string, unknown>>(key, {});
+    if (value === undefined) delete all[entry];
+    else all[entry] = value;
+    localStorage.setItem(key, JSON.stringify(all));
+  } catch {
+    /* local state is a convenience */
+  }
+}
+
+let seq = 0;
+const newId = () => `a${Date.now().toString(36)}${(seq++).toString(36)}`;
+
+/** The same tab (one per request / folder; one environments, variables, cookies and settings tab). */
+function sameTab(a: ApiTabRequest, b: ApiTabRequest): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "request" && b.kind === "request") return a.path === b.path;
+  if (a.kind === "folder" && b.kind === "folder") return a.path === b.path;
+  return true;
+}
+
+/** Strips the backend's machine prefix (`folder_missing: ...`). */
+function openError(e: string): { code: string; text: string } {
+  const m = /^(?:Error: )?(folder_missing|bru_format|not_collection):\s*(.*)$/s.exec(e);
+  return m ? { code: m[1], text: m[2] } : { code: "", text: e };
+}
+
 export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extras, onActivate, onReconnectPane }) => {
   const { t } = useTranslation();
   const paneId = leaf.paneId;
+  const session = leaf.session;
+  const host: ApiPaneHost | undefined = extras.apiHost;
   const [info, setInfo] = useState<ApiOpenInfo | null>(null);
+  const [snapshot, setSnapshot] = useState<ApiSnapshot | null>(null);
   const [error, setError] = useState("");
+  const [diskVersion, setDiskVersion] = useState(0);
+  const [environment, setEnvironmentState] = useState("");
+  const [route, setRouteState] = useState<ApiRoute>({ kind: "session" });
+  const [routeLabel, setRouteLabel] = useState("");
+  const [tabs, setTabs] = useState<PaneTab[]>([]);
+  const [active, setActive] = useState("");
+  const [dirty, setDirty] = useState<Record<string, boolean>>({});
+  const [treeWidth, setTreeWidth] = useState(() => readJson<{ width?: number }>(TREE_KEY, {}).width ?? 260);
+  const [treeHidden, setTreeHidden] = useState(() => readJson<{ hidden?: boolean }>(TREE_KEY, {}).hidden ?? false);
+  const [layout, setLayout] = useState<"vertical" | "horizontal">(() => (localStorage.getItem(LAYOUT_KEY) === "horizontal" ? "horizontal" : "vertical"));
+  const [code, setCode] = useState<{ path: string; item?: Record<string, unknown> } | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
   const aiControl = extras.aiControls[paneId];
+  const routeRef = useRef(route);
+  routeRef.current = route;
 
-  // Open (again on every reconnect).
+  const ask = useCallback(
+    (req: ConfirmRequest): Promise<ConfirmAnswer> =>
+      host ? host.ask(req) : confirmAsk(`${req.title}\n\n${req.message}`).then((ok) => ({ ok, extra: false, checked: false })),
+    [host]
+  );
+
+  // ---- open (again on every reconnect)
   useEffect(() => {
     let alive = true;
     setError("");
     void apiBackend
       .open(paneId, leaf.session)
-      .then((i) => alive && setInfo(i))
+      .then(async (i) => {
+        if (!alive) return;
+        setInfo(i);
+        setSnapshot(i.snapshot);
+        const stored = readJson<Record<string, string>>(ENV_KEY, {})[i.key];
+        const wanted = stored ?? leaf.session.api?.environment ?? "";
+        setEnvironmentState(i.snapshot.environments.some((e) => e.name === wanted) ? wanted : "");
+        // A route chosen before a reconnect stays; the label says what the route is.
+        const label = await apiBackend.setRoute(paneId, routeRef.current).catch(() => "");
+        if (alive) setRouteLabel(label);
+      })
       .catch((e) => alive && setError(String(e)));
     return () => {
       alive = false;
@@ -45,8 +153,282 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
   // Closing the tab closes the pane's side of the collection.
   useEffect(() => () => apiBackend.close(paneId), [paneId]);
 
+  // The session was edited while the pane is open: a new collection needs a reopen.
+  const sessionJson = JSON.stringify(session);
+  const firstSession = useRef(sessionJson);
+  useEffect(() => {
+    if (sessionJson === firstSession.current) return;
+    const before = JSON.parse(firstSession.current) as typeof session;
+    firstSession.current = sessionJson;
+    if ((before.api?.folder ?? "") !== (session.api?.folder ?? "") || (before.api?.collectionId ?? "") !== (session.api?.collectionId ?? "")) onReconnectPane(paneId);
+    else void apiBackend.updateSession(paneId, session).catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionJson]);
+
+  const root = info?.root ?? "";
+  const refresh = useCallback(async () => {
+    if (!root) return;
+    try {
+      setSnapshot(await apiBackend.snapshot(root));
+    } catch (e) {
+      extras.onToast(String(e));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [root]);
+
+  // Changed on disk (git pull, Bruno, an editor) or by another pane.
+  useEffect(() => {
+    if (!root) return;
+    const un = apiBackend.onCollectionChanged((r) => {
+      if (r !== root) return;
+      void refresh();
+      setDiskVersion((v) => v + 1);
+    });
+    return () => void un.then((f) => f());
+  }, [root, refresh]);
+
+  const setEnvironment = (name: string) => {
+    setEnvironmentState(name);
+    if (info) writeEntry(ENV_KEY, info.key, name);
+  };
+
+  const changeRoute = async (r: ApiRoute) => {
+    try {
+      setRouteLabel(await apiBackend.setRoute(paneId, r));
+      setRouteState(r);
+    } catch (e) {
+      extras.onToast(String(e));
+    }
+  };
+
+  const saveRoute = async () => {
+    if (!host) return;
+    const patch = routePatch(route, session);
+    if (!patch) return;
+    if (await host.onSaveSession(session.id, patch)) extras.onToast(t("api.route.saved"));
+  };
+
+  // ---- tabs
+  const openTab = useCallback((req: ApiTabRequest) => {
+    setTabs((list) => {
+      const found = list.find((x) => sameTab(x, req));
+      if (found) {
+        setActive(found.id);
+        // The environments tab follows the environment asked for.
+        return req.kind === "environments" && req.env ? list.map((x) => (x.id === found.id ? { ...x, env: req.env } : x)) : list;
+      }
+      const id = newId();
+      setActive(id);
+      return [...list, { ...req, id }];
+    });
+  }, []);
+
+  const closeTab = async (id: string) => {
+    const tab = tabs.find((x) => x.id === id);
+    if (!tab) return;
+    if (dirty[id]) {
+      const a = await ask({ title: t("confirm.closeTabTitle"), message: t("api.tabs.closeDirty", { name: tabTitle(tab) }), okLabel: t("closeGuard.discard"), danger: true });
+      if (!a.ok) return;
+    }
+    setTabs((list) => {
+      const i = list.findIndex((x) => x.id === id);
+      const next = list.filter((x) => x.id !== id);
+      if (active === id) setActive(next[Math.min(i, next.length - 1)]?.id ?? "");
+      return next;
+    });
+    setDirty((d) => {
+      const { [id]: _, ...rest } = d;
+      void _;
+      return rest;
+    });
+  };
+
+  const dirtySetters = useRef(new Map<string, (v: boolean) => void>());
+  const dirtyFor = (id: string) => {
+    let f = dirtySetters.current.get(id);
+    if (!f) {
+      f = (v: boolean) => setDirty((d) => (Boolean(d[id]) === v ? d : { ...d, [id]: v }));
+      dirtySetters.current.set(id, f);
+    }
+    return f;
+  };
+
+  // Restore the open tabs of this collection (kept on this computer), then keep them saved.
+  const restored = useRef(false);
+  useEffect(() => {
+    if (!info || !snapshot || restored.current) return;
+    restored.current = true;
+    const saved = readJson<Record<string, { tabs: ApiTabRequest[]; active?: number }>>(TABS_KEY, {})[info.key];
+    if (!saved?.tabs?.length) return;
+    const ok = saved.tabs.filter((x) => (x.kind === "request" || x.kind === "folder" ? Boolean(findNode(snapshot.tree, x.path)) : true));
+    const withIds = ok.map((x) => ({ ...x, id: newId() }));
+    setTabs(withIds);
+    setActive(withIds[Math.min(saved.active ?? 0, withIds.length - 1)]?.id ?? "");
+  }, [info, snapshot]);
+  useEffect(() => {
+    if (!info || !restored.current) return;
+    writeEntry(TABS_KEY, info.key, {
+      tabs: tabs.map(({ id: _id, ...rest }) => (void _id, rest)),
+      active: Math.max(0, tabs.findIndex((x) => x.id === active)),
+    });
+  }, [tabs, active, info]);
+
+  const onPathChanged = useCallback((from: string, to: string) => {
+    setTabs((list) => list.map((x) => (x.kind === "request" || x.kind === "folder" ? { ...x, path: remapPath(x.path, from, to) } : x)));
+  }, []);
+  const onDeleted = useCallback((path: string) => {
+    setTabs((list) => {
+      const next = list.filter((x) => !((x.kind === "request" || x.kind === "folder") && isInside(x.path, path)));
+      setActive((a) => (next.some((x) => x.id === a) ? a : next[next.length - 1]?.id ?? ""));
+      return next;
+    });
+  }, []);
+
+  const copyCurl = useCallback(
+    async (path: string) => {
+      try {
+        const p = await apiBackend.prepare({ root, path, environment: environment || undefined });
+        await backend.writeClipboard(await snippet("curl", p.request));
+        extras.onToast(p.unresolved.length ? t("api.code.copiedUnresolved", { names: p.unresolved.join(", ") }) : t("api.code.copied"));
+      } catch (e) {
+        extras.onToast(String(e));
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [root, environment]
+  );
+
+  const newRequest = async () => {
+    try {
+      const path = await apiBackend.create(root, "", t("api.tree.newRequestName"), "http");
+      await refresh();
+      apiBackend.notifyChanged(root);
+      openTab({ kind: "request", path, itemKind: "http" });
+    } catch (e) {
+      extras.onToast(String(e));
+    }
+  };
+
+  // Unsaved edits: closing the pane (or the window) asks first, like database panes.
+  const anyDirty = Object.values(dirty).some(Boolean);
+  useEffect(() => {
+    setDbPaneDirty(paneId, anyDirty ? "edits" : null);
+    return () => setDbPaneDirty(paneId, null);
+  }, [paneId, anyDirty]);
+
+  // App-level pane commands.
+  useEffect(() => {
+    const noop = () => {};
+    const api: PaneApi = {
+      copy: () => document.execCommand("copy"),
+      paste: noop,
+      selectAll: noop,
+      clear: noop,
+      find: noop,
+      focus: () => containerRef.current?.focus(),
+      toggleTimestamps: noop,
+      reset: noop,
+      clearScrollback: noop,
+      saveToFile: noop,
+      pasteText: noop,
+      foldAll: noop,
+      unfoldAll: noop,
+      sendText: noop,
+      onekey: noop,
+    };
+    extras.registerTerminal(paneId, api);
+    return () => extras.registerTerminal(paneId, null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paneId]);
+
+  // Tree / tabs splitter.
+  const startDrag = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const move = (ev: MouseEvent) => {
+      const r = containerRef.current?.getBoundingClientRect();
+      if (r) setTreeWidth(Math.min(600, Math.max(170, ev.clientX - r.left)));
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
+  useEffect(() => writeEntry(TREE_KEY, "width", treeWidth), [treeWidth]);
+  useEffect(() => writeEntry(TREE_KEY, "hidden", treeHidden), [treeHidden]);
+
+  const settings = useMemo(() => snapshot?.settings ?? {}, [snapshot]);
+  const ctx: ApiPaneContextValue | null = useMemo(
+    () =>
+      info && snapshot
+        ? {
+            paneId,
+            root: info.root,
+            collectionKey: info.key,
+            managed: info.managed,
+            snapshot,
+            settings,
+            environment,
+            readOnly: snapshot.readOnly,
+            diskVersion,
+            toast: extras.onToast,
+            ask,
+            refresh,
+            openTab,
+            routeLabel,
+            showCode: (path, item) => setCode({ path, item }),
+            layout,
+          }
+        : null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [info, snapshot, settings, environment, diskVersion, ask, refresh, openTab, routeLabel, layout]
+  );
+
+  const tabTitle = (tab: ApiTabRequest): string => {
+    switch (tab.kind) {
+      case "request":
+        return (snapshot && findNode(snapshot.tree, tab.path)?.name) || tab.path.split("/").pop()?.replace(/\.yml$/, "") || tab.path;
+      case "folder":
+        return (snapshot && findNode(snapshot.tree, tab.path)?.name) || tab.path;
+      case "environments":
+        return t("api.toolbar.environments");
+      case "globals":
+        return t("api.toolbar.variables");
+      case "cookies":
+        return t("api.toolbar.cookies");
+      case "collection":
+        return t("api.toolbar.collectionSettings");
+    }
+  };
+  const tabIcon = (tab: ApiTabRequest) => {
+    switch (tab.kind) {
+      case "request": {
+        const node = snapshot ? findNode(snapshot.tree, tab.path) : null;
+        const label = tab.itemKind === "http" ? (node?.method ?? "GET").toUpperCase() : tab.itemKind === "graphql" ? "GQL" : tab.itemKind === "grpc" ? "gRPC" : tab.itemKind === "websocket" ? "WS" : "?";
+        return <span className={`api-tab-method api-m-${tab.itemKind === "http" ? methodClass(node?.method) : tab.itemKind}`}>{label}</span>;
+      }
+      case "environments":
+        return <Layers size={12} />;
+      case "globals":
+        return <Variable size={12} />;
+      case "cookies":
+        return <Cookie size={12} />;
+      default:
+        return <Settings2 size={12} />;
+    }
+  };
+
+  const activeTab = tabs.find((x) => x.id === active);
+  const activePath = activeTab?.kind === "request" ? activeTab.path : null;
+  const protectedEnvs = new Set(settings.protectedEnvironments ?? []);
+  const envColor = snapshot?.environments.find((e) => e.name === environment)?.color;
+  const failed = leaf.status === "error" || Boolean(error);
+  const err = openError(error || leaf.statusMessage || "");
+
   return (
     <div
+      ref={containerRef}
       className={`db-pane api-pane ${aiControl?.mode === "active" ? "pane-ai-held" : ""}`}
       tabIndex={-1}
       onMouseDown={() => onActivate(paneId)}
@@ -54,23 +436,173 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
       style={{ display: visible ? "flex" : "none" }}
     >
       {aiControl && <AiControlBanner control={aiControl} onControl={(mode) => extras.onAiControl(leaf, mode)} />}
-      <div className="db-pane-body api-pane-body">
-        {error ? (
-          <div className="api-pane-error">
-            <AlertTriangle size={18} />
-            <span>{error}</span>
-            <button type="button" className="btn btn-sm" onClick={() => onReconnectPane(paneId)}>
-              {t("pane.reconnect")}
+      {!ctx ? (
+        <div className="db-pane-body api-pane-body">
+          {failed ? (
+            <div className="api-open-error">
+              <div className="api-error-card">
+                <AlertTriangle size={18} />
+                <div>
+                  <strong>{t(err.code ? `api.open.${err.code}` : "api.open.failed")}</strong>
+                  <pre>{err.text}</pre>
+                </div>
+              </div>
+              <button type="button" className="btn-primary btn-sm" onClick={() => onReconnectPane(paneId)}>
+                <RotateCw size={12} /> {t("pane.reconnect")}
+              </button>
+            </div>
+          ) : (
+            <div className="api-pane-loading">
+              <Loader2 size={16} className="spin" /> {t("api.opening")}
+            </div>
+          )}
+        </div>
+      ) : (
+        <ApiPaneContext.Provider value={ctx}>
+          <div className="api-toolbar">
+            <button type="button" className="btn-ghost btn-xs" title={treeHidden ? t("api.toolbar.showTree") : t("api.toolbar.hideTree")} onClick={() => setTreeHidden((h) => !h)}>
+              {treeHidden ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
+            </button>
+            <span className="api-coll-name" title={info!.root}>
+              {snapshot!.name}
+            </span>
+            {info!.drafts && <span className="api-badge">{t("api.toolbar.drafts")}</span>}
+            {snapshot!.readOnly && <span className="db-ro-badge">{t("api.toolbar.readOnly")}</span>}
+            <span className="api-toolbar-sep" />
+            <select
+              className={`text-input api-env-select ${protectedEnvs.has(environment) ? "protected" : ""}`}
+              value={environment}
+              title={protectedEnvs.has(environment) ? t("api.env.protectedHint") : t("api.toolbar.environment")}
+              style={envColor ? { borderLeft: `3px solid ${envColor}` } : undefined}
+              onChange={(e) => setEnvironment(e.target.value)}
+            >
+              <option value="">{t("api.toolbar.noEnvironment")}</option>
+              {snapshot!.environments.map((e) => (
+                <option key={e.path} value={e.name} className={protectedEnvs.has(e.name) ? "api-danger" : ""}>
+                  {protectedEnvs.has(e.name) ? `⚠ ${e.name}` : e.name}
+                </option>
+              ))}
+            </select>
+            <RoutePicker
+              session={session}
+              sessions={host?.sessions ?? []}
+              openSessionIds={host?.openSessionIds ?? []}
+              route={route}
+              label={routeLabel}
+              onChange={(r) => void changeRoute(r)}
+              onSave={host && extras.isSavedSession(session.id) ? () => void saveRoute() : undefined}
+            />
+            <span className="api-spacer" />
+            <button type="button" className="btn-ghost btn-xs" title={t("api.toolbar.environments")} onClick={() => openTab({ kind: "environments", env: environment || undefined })}>
+              <Layers size={13} /> <span className="api-toolbar-label">{t("api.toolbar.environments")}</span>
+            </button>
+            <button type="button" className="btn-ghost btn-xs" title={t("api.toolbar.variablesHint")} onClick={() => openTab({ kind: "globals" })}>
+              <Variable size={13} /> <span className="api-toolbar-label">{t("api.toolbar.variables")}</span>
+            </button>
+            <button type="button" className="btn-ghost btn-xs" title={t("api.toolbar.cookies")} onClick={() => openTab({ kind: "cookies" })}>
+              <Cookie size={13} /> <span className="api-toolbar-label">{t("api.toolbar.cookies")}</span>
+            </button>
+            <button type="button" className="btn-ghost btn-xs" title={t("api.toolbar.collectionSettings")} onClick={() => openTab({ kind: "collection" })}>
+              <Settings2 size={13} />
+            </button>
+            <button
+              type="button"
+              className="btn-ghost btn-xs"
+              title={layout === "vertical" ? t("api.toolbar.layoutSide") : t("api.toolbar.layoutStack")}
+              onClick={() =>
+                setLayout((l) => {
+                  const next = l === "vertical" ? "horizontal" : "vertical";
+                  localStorage.setItem(LAYOUT_KEY, next);
+                  return next;
+                })
+              }
+            >
+              {layout === "vertical" ? <Columns2 size={13} /> : <Rows2 size={13} />}
             </button>
           </div>
-        ) : !info ? (
-          <div className="api-pane-loading">
-            <Loader2 size={16} className="spin" /> {t("api.opening")}
+          {snapshot!.error && (
+            <div className="api-warn-strip">
+              <AlertTriangle size={13} />
+              <span>{snapshot!.error}</span>
+            </div>
+          )}
+          <div className="db-pane-body api-pane-body">
+            {!treeHidden && (
+              <>
+                <div className="db-side api-side" style={{ width: treeWidth }}>
+                  <ApiTree activePath={activePath} onPathChanged={onPathChanged} onDeleted={onDeleted} onCopyCurl={(p) => void copyCurl(p)} />
+                </div>
+                <div className="db-vsplit" onMouseDown={startDrag} />
+              </>
+            )}
+            <div className="db-main">
+              <div className="db-tabs">
+                {tabs.map((tab) => (
+                  <div
+                    key={tab.id}
+                    className={`db-tab ${tab.id === active ? "active" : ""}`}
+                    onClick={() => setActive(tab.id)}
+                    onAuxClick={(e) => e.button === 1 && void closeTab(tab.id)}
+                    title={tab.kind === "request" || tab.kind === "folder" ? tab.path : tabTitle(tab)}
+                  >
+                    {tabIcon(tab)}
+                    <span className="db-tab-title">{tabTitle(tab)}</span>
+                    {dirty[tab.id] && <span className="db-tab-dirty">●</span>}
+                    <button type="button" className="db-tab-close" onClick={(e) => (e.stopPropagation(), void closeTab(tab.id))}>
+                      <X size={11} />
+                    </button>
+                  </div>
+                ))}
+                {!snapshot!.readOnly && (
+                  <button type="button" className="btn-ghost btn-xs db-tab-new" title={t("api.tree.newHttp")} onClick={() => void newRequest()}>
+                    <Plus size={13} />
+                  </button>
+                )}
+              </div>
+              <div className="db-tab-body">
+                {tabs.length === 0 && (
+                  <div className="db-placeholder api-placeholder">
+                    <span>{t("api.tabs.empty")}</span>
+                    {!snapshot!.readOnly && (
+                      <button type="button" className="btn-primary btn-sm" onClick={() => void newRequest()}>
+                        <Plus size={12} /> {t("api.tree.newHttp")}
+                      </button>
+                    )}
+                  </div>
+                )}
+                {tabs.map((tab) => {
+                  const shown = tab.id === active;
+                  switch (tab.kind) {
+                    case "request": {
+                      const Editor = editorFor(tab.itemKind);
+                      if (!Editor) {
+                        return shown ? (
+                          <div key={tab.id} className="db-placeholder">
+                            <FileQuestion size={24} />
+                            <span>{t("api.tree.unsupported")}</span>
+                          </div>
+                        ) : null;
+                      }
+                      return <Editor key={tab.id} tabId={tab.id} path={tab.path} kind={tab.itemKind} visible={shown} onDirty={dirtyFor(tab.id)} />;
+                    }
+                    case "environments":
+                      return <EnvironmentsTab key={tab.id} visible={shown} initialEnv={tab.env} onDirty={dirtyFor(tab.id)} />;
+                    case "globals":
+                      return <GlobalsTab key={tab.id} visible={shown} onDirty={dirtyFor(tab.id)} />;
+                    case "cookies":
+                      return <CookiesTab key={tab.id} visible={shown} />;
+                    case "collection":
+                      return <FolderSettingsTab key={tab.id} mode="collection" visible={shown} onDirty={dirtyFor(tab.id)} />;
+                    case "folder":
+                      return <FolderSettingsTab key={tab.id} mode="folder" path={tab.path} visible={shown} onDirty={dirtyFor(tab.id)} />;
+                  }
+                })}
+              </div>
+            </div>
           </div>
-        ) : (
-          <div className="api-pane-placeholder">{info.snapshot.name}</div>
-        )}
-      </div>
+          {code && <CodeDialog path={code.path} item={code.item} onClose={() => setCode(null)} />}
+        </ApiPaneContext.Provider>
+      )}
     </div>
   );
 };
