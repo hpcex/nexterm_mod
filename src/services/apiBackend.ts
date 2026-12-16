@@ -1,12 +1,17 @@
 // Commands of the API workbench (`src-tauri/src/api/commands.rs`), kept apart from backend.ts
 // because there are many of them.
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { SessionConfig } from "../types/domain";
 import type {
   ApiCookie,
   ApiFileContent,
   ApiFolderKind,
+  ApiGrpcDescription,
+  ApiGrpcEvent,
+  ApiSendEvent,
+  ApiWsConnectInfo,
+  ApiWsEvent,
   ApiJson,
   ApiManagedCollection,
   ApiNextermSettings,
@@ -63,7 +68,9 @@ export const apiBackend = {
   collections: () => call<ApiManagedCollection[]>("api_collections"),
   createCollection: (name: string, folder?: string) => call<ApiManagedCollection>("api_collection_create", { name, folder: folder ?? null }),
   folderKind: (folder: string) => call<ApiFolderKind>("api_folder_kind", { folder }),
-  send: (instanceId: string, args: ApiSendArgs) => call<ApiSendResult>("api_send", { instanceId, args: { requestId: "", ...args } }),
+  /** Runs a request; `onEvent` gets the status and headers when they arrive, server-sent events and progress. */
+  send: (instanceId: string, args: ApiSendArgs, onEvent?: (e: ApiSendEvent) => void) =>
+    call<ApiSendResult>("api_send", { instanceId, args: { requestId: "", ...args }, events: new Channel<ApiSendEvent>(onEvent ?? (() => undefined)) }),
   cancel: (instanceId: string, requestId?: string) => call<void>("api_cancel", { instanceId, requestId: requestId ?? null }),
   /** Part of a response body. */
   responseBody: (responseId: string, offset: number, length: number) => call<ArrayBuffer>("api_response_body", { responseId, offset, length }),
@@ -74,6 +81,26 @@ export const apiBackend = {
   oauth2: (instanceId: string, args: { root: string; path: string; environment?: string; auth: ApiJson; action: "fetch" | "refresh" | "clear" }) =>
     call<Record<string, unknown> | null>("api_oauth2", { instanceId, args }),
   oauth2List: (root: string) => call<{ url: string; credentialsId: string; credentials: Record<string, unknown> }[]>("api_oauth2_list", { root }),
+  // ---- gRPC (args: the request, with unsaved edits as `item`)
+  /** Services from server reflection or the `.proto` files (`source` forces one). */
+  grpcDescribe: (instanceId: string, args: ApiSendArgs, source?: "reflection" | "proto") =>
+    call<ApiGrpcDescription>("api_grpc_describe", { instanceId, args, source: source ?? null }),
+  /** Example input message and JSON schema of a method's input type (after `grpcDescribe`). */
+  grpcTemplate: (instanceId: string, path: string, method: string) =>
+    call<{ inputType: string; outputType: string; example: unknown; schema: unknown }>("api_grpc_template", { instanceId, path, method }),
+  grpcStart: (instanceId: string, args: ApiSendArgs, onEvent: (e: ApiGrpcEvent) => void) =>
+    call<{ id: string }>("api_grpc_start", { instanceId, args, events: new Channel<ApiGrpcEvent>(onEvent) }),
+  /** Sends one message (JSON text, `{{vars}}` filled in); unary / server-streaming calls take exactly one. */
+  grpcSend: (id: string, message: string) => call<number>("api_grpc_send", { id, message }),
+  grpcEnd: (id: string) => call<void>("api_grpc_end", { id }),
+  grpcCancel: (id: string) => call<void>("api_grpc_cancel", { id }),
+  // ---- WebSocket
+  wsConnect: (instanceId: string, args: ApiSendArgs, onEvent: (e: ApiWsEvent) => void) =>
+    call<{ id: string; info: ApiWsConnectInfo }>("api_ws_connect", { instanceId, args, events: new Channel<ApiWsEvent>(onEvent) }),
+  /** `kind`: text / json / xml, or binary with base64 `data`. */
+  wsSend: (id: string, kind: "text" | "json" | "xml" | "binary", data: string) => call<void>("api_ws_send", { id, kind, data }),
+  wsPing: (id: string) => call<void>("api_ws_ping", { id }),
+  wsClose: (id: string, code?: number, reason?: string) => call<void>("api_ws_close", { id, code: code ?? null, reason: reason ?? null }),
   /** A collection changed on disk (edited elsewhere, git pull): its root. */
   onCollectionChanged: (cb: (root: string) => void): Promise<UnlistenFn> => {
     if (!tauri()) return Promise.resolve(() => undefined);

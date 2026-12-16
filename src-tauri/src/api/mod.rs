@@ -11,6 +11,7 @@ pub mod commands;
 pub mod oauth;
 pub mod route;
 pub mod store;
+pub mod streams;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -184,6 +185,7 @@ impl ApiManager {
     }
 
     pub fn close(&self, instance_id: &str) {
+        streams::close_pane(instance_id);
         let Some(pane) = lock(&self.panes).remove(instance_id) else { return };
         for token in pane.running.values() {
             token.cancel();

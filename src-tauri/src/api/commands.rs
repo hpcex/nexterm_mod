@@ -338,7 +338,7 @@ fn environment_chain(s: &CollectionState, environment: Option<&str>) -> Vec<Envi
 }
 
 /// Global, environment (with secrets), runtime and process.env variables.
-fn base_scopes(s: &CollectionState, environment: Option<&str>) -> (Scopes, Vec<Environment>) {
+pub(crate) fn base_scopes(s: &CollectionState, environment: Option<&str>) -> (Scopes, Vec<Environment>) {
     let chain = environment_chain(s, environment);
     let secrets = environment.map(|e| store::secrets(&s.key, e)).unwrap_or_default();
     let scopes = Scopes {
@@ -353,7 +353,7 @@ fn base_scopes(s: &CollectionState, environment: Option<&str>) -> (Scopes, Vec<E
 }
 
 /// Client certificates from the collection and the environment, and Nexterm's TLS settings.
-fn tls_setup(s: &CollectionState, chain: &[Environment], scopes: &Scopes, cfg: &mut ClientConfig) -> anyhow::Result<()> {
+pub(crate) fn tls_setup(s: &CollectionState, chain: &[Environment], scopes: &Scopes, cfg: &mut ClientConfig) -> anyhow::Result<()> {
     let settings = s.collection.settings();
     cfg.insecure = settings.extra.get("insecureTls").and_then(Value::as_bool).unwrap_or(false);
     let root_dir = s.collection.root();
@@ -391,7 +391,7 @@ fn tls_setup(s: &CollectionState, chain: &[Environment], scopes: &Scopes, cfg: &
 }
 
 #[tauri::command]
-pub async fn api_send(app: AppHandle, ctx: State<'_, AppContext>, instance_id: String, args: SendArgs) -> Result<SendResult, String> {
+pub async fn api_send(app: AppHandle, ctx: State<'_, AppContext>, instance_id: String, args: SendArgs, events: tauri::ipc::Channel<Value>) -> Result<SendResult, String> {
     let s = ctx.apis.by_root(&args.root).map_err(err)?;
     let item_ctx = run::item_context(&s.collection, &args.path, args.item.clone()).map_err(err)?;
     let (scopes, chain) = base_scopes(&s, args.environment.as_deref());
@@ -422,6 +422,7 @@ pub async fn api_send(app: AppHandle, ctx: State<'_, AppContext>, instance_id: S
     client.cookies = Some(Arc::clone(&s.cookies));
     client.spill_dir = Some(super::spill_dir());
     client.cancel = ctx.apis.start(&instance_id, &args.request_id);
+    stream_events(&mut client, events);
     if let Err(e) = tls_setup(&s, &chain, &scopes, &mut client) {
         ctx.apis.finish(&instance_id, &args.request_id);
         return Err(err(e));
@@ -549,7 +550,7 @@ pub fn api_variables(ctx: State<'_, AppContext>, args: SendArgs) -> Result<Vec<S
     ])
 }
 
-fn auth_hooks(app: &AppHandle, s: &CollectionState) -> AuthHooks {
+pub(crate) fn auth_hooks(app: &AppHandle, s: &CollectionState) -> AuthHooks {
     AuthHooks {
         oauth2: Arc::new(super::oauth::CollectionTokens { key: s.key.clone() }),
         interactive: Some(Arc::new(super::oauth::WindowAuthorizer { app: app.clone() })),
@@ -615,4 +616,34 @@ pub fn api_oauth2_list(ctx: State<'_, AppContext>, root: String) -> Result<Vec<V
     let s = ctx.apis.by_root(&root).map_err(err)?;
     let store = super::oauth::CollectionTokens { key: s.key.clone() };
     Ok(store.list().into_iter().map(|c| serde_json::json!({ "url": c.url, "credentialsId": c.credentials_id, "credentials": c.credentials })).collect())
+}
+
+/// Live events of a request while its response arrives: `start` (status, headers), `sse` (each
+/// server-sent event) and `progress` (bytes received).
+fn stream_events(client: &mut ClientConfig, events: tauri::ipc::Channel<Value>) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Mutex;
+    let parser: Arc<Mutex<Option<nexterm_api::sse::SseParser>>> = Arc::new(Mutex::new(None));
+    let start_parser = Arc::clone(&parser);
+    let start_events = events.clone();
+    client.on_response_start = Some(Arc::new(move |status, headers| {
+        let ct = headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-type")).map(|(_, v)| v.as_str()).unwrap_or("");
+        let sse = nexterm_api::sse::is_event_stream(ct);
+        *start_parser.lock().unwrap_or_else(|e| e.into_inner()) = sse.then(nexterm_api::sse::SseParser::new);
+        let _ = start_events.send(serde_json::json!({ "type": "start", "status": status, "headers": headers, "sse": sse }));
+    }));
+    let received = Arc::new(AtomicU64::new(0));
+    let reported = Arc::new(AtomicU64::new(0));
+    client.on_chunk = Some(Arc::new(move |chunk: &[u8]| {
+        if let Some(p) = parser.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            for ev in p.push(chunk) {
+                let _ = events.send(serde_json::json!({ "type": "sse", "event": ev }));
+            }
+        }
+        let total = received.fetch_add(chunk.len() as u64, Ordering::Relaxed) + chunk.len() as u64;
+        if total - reported.load(Ordering::Relaxed) >= 256 * 1024 {
+            reported.store(total, Ordering::Relaxed);
+            let _ = events.send(serde_json::json!({ "type": "progress", "received": total }));
+        }
+    }));
 }
