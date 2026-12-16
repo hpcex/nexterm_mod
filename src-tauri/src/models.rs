@@ -39,6 +39,13 @@ impl ProtocolType {
     pub fn is_terminal(&self) -> bool {
         !self.is_desktop() && !matches!(self, ProtocolType::Database | ProtocolType::Files)
     }
+
+    /// Sessions that can go through a saved SSH session (`SessionConfig::via`): the panes that
+    /// are not terminals (databases, file managers, remote desktops). SSH sessions never do, so
+    /// a chain of them cannot loop.
+    pub fn takes_via(&self) -> bool {
+        !self.is_terminal()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -150,6 +157,10 @@ pub struct SessionConfig {
     /// Remote node (10-digit ID) the first hop goes through (`node_manager.rs`). Synced with the session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node: Option<String>,
+    /// A saved SSH session (its ID) this session goes through (`via.rs`): database, file and
+    /// remote desktop sessions. Replaces the jump host, proxy and node. Synced with the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
     /// Frontend-only options (terminal keys, bell, tab color, ...) kept verbatim.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -387,6 +398,17 @@ impl SessionConfig {
     pub fn binary_data(&self) -> bool {
         matches!(self.protocol, ProtocolType::Serial | ProtocolType::Tcp)
             && self.extra.get("dataType").and_then(|v| v.as_str()) == Some("binary")
+    }
+
+    /// The saved SSH session (its ID) this session goes through, when it takes one: not SSH
+    /// or other terminals, not SQLite (a local file).
+    pub fn via_session(&self) -> Option<&str> {
+        let sqlite = self.protocol == ProtocolType::Database
+            && self.db.as_ref().is_some_and(|d| d.engine.trim().eq_ignore_ascii_case("sqlite"));
+        if !self.protocol.takes_via() || sqlite {
+            return None;
+        }
+        self.via.as_deref().map(str::trim).filter(|v| !v.is_empty())
     }
 }
 
