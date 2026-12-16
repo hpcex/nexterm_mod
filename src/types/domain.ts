@@ -256,6 +256,8 @@ export interface SessionConfig {
   group: string;
   /** Icon in the session sidebar instead of the protocol mark, "<shape>-<color>" as quick commands. */
   icon?: string;
+  /** Free-form notes (what runs on the server, environment, ...). Frontend only: kept by the backend's `extra`. */
+  notes?: string;
   protocol: ProtocolType;
   host: string;
   port: number;

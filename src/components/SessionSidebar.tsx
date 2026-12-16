@@ -559,6 +559,13 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
     else onOpenSession(s);
   };
 
+  /** The session's notes under the row's tooltip, shortened. */
+  const notesHint = (s: SessionConfig) => {
+    const notes = s.notes?.trim();
+    if (!notes) return "";
+    return `\n\n${t("sessionForm.notes")}\n${notes.length > 500 ? `${notes.slice(0, 500)}…` : notes}`;
+  };
+
   /** `inTree`: a row of the folder tree, where things can be dropped (not "Recent"). */
   const renderSession = (s: SessionConfig, depth: number, key: string, inTree: boolean, showUses = false): React.ReactNode => {
     const isSelected = s.id === selectedSessionId;
@@ -617,7 +624,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
             { label: t("sidebar.manager"), onClick: onOpenManager },
           ]));
         }}
-        title={`${open ? t("sidebar.openHint", { count: open.count }) : t("sidebar.doubleClickHint")} (${subtext})\n${usedText}${isPinned ? "\n" + t("sidebar.pinnedFrequent") : ""}`}
+        title={`${open ? t("sidebar.openHint", { count: open.count }) : t("sidebar.doubleClickHint")} (${subtext})\n${usedText}${isPinned ? "\n" + t("sidebar.pinnedFrequent") : ""}${notesHint(s)}`}
       >
         <span className="session-icon">
           {s.icon ? <QuickIcon icon={s.icon} size={13} /> : <ProtocolBadge protocol={s.protocol} db={s.db} files={s.files} size={13} />}

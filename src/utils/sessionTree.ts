@@ -159,7 +159,7 @@ export function buildSessionTree(
   const q = filterQuery.trim().toLowerCase();
   const filtered = q
     ? sessions.filter((s) => {
-        const hay = `${s.label} ${s.group} ${s.host} ${s.username} ${s.protocol}`.toLowerCase();
+        const hay = `${s.label} ${s.group} ${s.host} ${s.username} ${s.protocol} ${s.notes ?? ""}`.toLowerCase();
         return hay.includes(q);
       })
     : sessions;
