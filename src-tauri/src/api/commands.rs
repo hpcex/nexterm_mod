@@ -733,3 +733,245 @@ pub fn api_history_delete(id: String) {
 pub fn api_history_clear(collection: Option<String>) {
     super::history::clear(collection.as_deref());
 }
+
+// ---- import ----
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedItem {
+    pub kind: String,
+    pub name: String,
+    #[serde(default)]
+    pub folder: Option<Value>,
+    #[serde(default)]
+    pub json: Option<Value>,
+    #[serde(default)]
+    pub items: Vec<ImportedItem>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedEnv {
+    pub name: String,
+    pub json: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedSecret {
+    pub environment: String,
+    pub name: String,
+    pub value: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedCollection {
+    pub name: String,
+    #[serde(default)]
+    pub root: Value,
+    #[serde(default)]
+    pub items: Vec<ImportedItem>,
+    #[serde(default)]
+    pub environments: Vec<ImportedEnv>,
+    #[serde(default)]
+    pub secrets: Vec<ImportedSecret>,
+    #[serde(default)]
+    pub globals: Vec<Variable>,
+}
+
+/// Where an import goes: a new collection in the data folder, a new collection in a folder, or
+/// a new folder inside an open collection.
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ImportTarget {
+    Managed,
+    Folder { folder: String },
+    Into { root: String, parent: String },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportDone {
+    pub root: String,
+    /// New collection in the data folder: its id (for the session).
+    pub collection_id: Option<String>,
+    /// Imported into an open collection: the new folder's path.
+    pub folder: Option<String>,
+    pub requests: usize,
+}
+
+fn write_items(c: &nexterm_api::collection::Collection, parent: &str, items: &[ImportedItem], count: &mut usize) -> anyhow::Result<()> {
+    use nexterm_api::collection::{join_rel, sanitize_name, FOLDER_FILE};
+    let dir = c.resolve(parent)?;
+    std::fs::create_dir_all(&dir)?;
+    for (i, item) in items.iter().enumerate() {
+        let seq = i as i64 + 1;
+        if item.kind == "folder" {
+            let name = unique_name(&dir, &sanitize_name(&item.name), "");
+            let rel = join_rel(parent, &name);
+            std::fs::create_dir_all(c.resolve(&rel)?)?;
+            let mut f = item.folder.clone().filter(Value::is_object).unwrap_or_else(|| serde_json::json!({}));
+            if !f.get("info").is_some_and(Value::is_object) {
+                f["info"] = serde_json::json!({});
+            }
+            f["info"]["name"] = Value::String(item.name.clone());
+            f["info"]["type"] = Value::String("folder".into());
+            if f["info"].get("seq").is_none() {
+                f["info"]["seq"] = Value::from(seq);
+            }
+            if f.get("request").is_none() {
+                f["request"] = serde_json::json!({ "auth": "inherit" });
+            }
+            c.write(&join_rel(&rel, FOLDER_FILE), &f, None)?;
+            write_items(c, &rel, &item.items, count)?;
+        } else {
+            let mut json = item.json.clone().filter(Value::is_object).unwrap_or_else(|| serde_json::json!({}));
+            if !json.get("info").is_some_and(Value::is_object) {
+                json["info"] = serde_json::json!({});
+            }
+            if json["info"].get("name").is_none() {
+                json["info"]["name"] = Value::String(item.name.clone());
+            }
+            if json["info"].get("seq").is_none() {
+                json["info"]["seq"] = Value::from(seq);
+            }
+            let name = unique_name(&dir, &sanitize_name(&item.name), ".yml");
+            c.write(&join_rel(parent, &name), &json, None)?;
+            *count += 1;
+        }
+    }
+    Ok(())
+}
+
+fn unique_name(dir: &Path, stem: &str, ext: &str) -> String {
+    let taken = |n: &str| dir.join(n).exists() || std::fs::read_dir(dir).map(|it| it.flatten().any(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(n))).unwrap_or(false);
+    let first = format!("{stem}{ext}");
+    if !taken(&first) {
+        return first;
+    }
+    (2..1000).map(|n| format!("{stem} ({n}){ext}")).find(|c| !taken(c)).unwrap_or(first)
+}
+
+/// Writes an imported collection (from the frontend importers) as OpenCollection files.
+#[tauri::command]
+pub fn api_import(ctx: State<'_, AppContext>, target: ImportTarget, collection: ImportedCollection) -> Result<ImportDone, String> {
+    use nexterm_api::collection::{Collection, ROOT_FILE};
+    let mut count = 0usize;
+    let name = if collection.name.trim().is_empty() { "Imported".to_string() } else { collection.name.trim().to_string() };
+    let (c, collection_id, folder, key) = match target {
+        ImportTarget::Into { root, parent } => {
+            let s = ctx.apis.by_root(&root).map_err(err)?;
+            let dir = s.collection.resolve(&parent).map_err(err)?;
+            let folder_name = unique_name(&dir, &nexterm_api::collection::sanitize_name(&name), "");
+            let rel = nexterm_api::collection::join_rel(&parent, &folder_name);
+            let c = Collection::open(s.collection.root()).map_err(err)?;
+            // The collection's own defaults become the new folder's.
+            let mut f = serde_json::json!({ "info": { "name": name, "type": "folder" } });
+            if let Some(req) = collection.root.get("request").filter(|r| r.is_object()) {
+                f["request"] = req.clone();
+            } else {
+                f["request"] = serde_json::json!({ "auth": "inherit" });
+            }
+            if let Some(docs) = collection.root.get("docs") {
+                f["docs"] = docs.clone();
+            }
+            std::fs::create_dir_all(c.resolve(&rel).map_err(err)?).map_err(|e| e.to_string())?;
+            c.write(&format!("{rel}/{}", nexterm_api::collection::FOLDER_FILE), &f, None).map_err(err)?;
+            write_items(&c, &rel, &collection.items, &mut count).map_err(err)?;
+            let key = s.key.clone();
+            ctx.apis.touch(&s);
+            (c, None, Some(rel), key)
+        }
+        ImportTarget::Managed => {
+            let id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
+            let c = Collection::create(super::managed_root().join(&id), &name).map_err(err)?;
+            (c, Some(id.clone()), None, format!("id:{id}"))
+        }
+        ImportTarget::Folder { folder } => {
+            let path = std::path::PathBuf::from(folder.trim());
+            if path.join(ROOT_FILE).exists() {
+                return Err("目标目录里已经有集合".into());
+            }
+            let c = Collection::create(&path, &name).map_err(err)?;
+            let canon = std::fs::canonicalize(&path).unwrap_or(path.clone());
+            let s = canon.to_string_lossy();
+            let key = format!("path:{}", s.strip_prefix(r"\\?\").unwrap_or(&s).to_lowercase());
+            (c, None, None, key)
+        }
+    };
+    if folder.is_none() {
+        // opencollection.yml: what the importer made, with our version and the name.
+        let mut root = collection.root.clone();
+        if !root.is_object() {
+            root = serde_json::json!({});
+        }
+        root["opencollection"] = Value::String("1.0.0".into());
+        if !root.get("info").is_some_and(Value::is_object) {
+            root["info"] = serde_json::json!({});
+        }
+        root["info"]["name"] = Value::String(name.clone());
+        let mut existing = c.read(ROOT_FILE).map(|f| f.node.to_json()).unwrap_or(Value::Null);
+        if let (Some(e), Some(r)) = (existing.as_object_mut(), root.as_object()) {
+            for (k, v) in r {
+                e.insert(k.clone(), v.clone());
+            }
+        }
+        c.write(ROOT_FILE, &existing, None).map_err(err)?;
+        write_items(&c, "", &collection.items, &mut count).map_err(err)?;
+        for env in &collection.environments {
+            let rel = c.create_environment(&env.name).map_err(err)?;
+            let mut json = env.json.clone();
+            if json.is_object() {
+                json["name"] = Value::String(env.name.clone());
+                c.write(&rel, &json, None).map_err(err)?;
+            }
+        }
+    }
+    for s in &collection.secrets {
+        store::set_secret(&key, &s.environment, &s.name, Some(&s.value)).map_err(err)?;
+    }
+    if !collection.globals.is_empty() {
+        let mut globals = store::globals();
+        for g in collection.globals {
+            if !globals.iter().any(|x| x.name == g.name) {
+                globals.push(g);
+            }
+        }
+        store::set_globals(&globals).map_err(err)?;
+    }
+    Ok(ImportDone { root: c.root().to_string_lossy().into_owned(), collection_id, folder, requests: count })
+}
+
+/// Reads a folder for the multi-file importers (`.bru` collections, Postman v3, `.http` files):
+/// text files up to 4 MB, at most 5000, paths relative to `folder` with `/`.
+#[tauri::command]
+pub fn api_read_folder(folder: String) -> Result<Vec<Value>, String> {
+    let root = std::path::PathBuf::from(&folder);
+    if !root.is_dir() {
+        return Err("目录不存在".into());
+    }
+    let mut out = Vec::new();
+    let mut stack = vec![root.clone()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).map_err(|e| e.to_string())?.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name == "node_modules" || name == ".git" {
+                continue;
+            }
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+                continue;
+            }
+            if e.metadata().map(|m| m.len()).unwrap_or(0) > 4 * 1024 * 1024 || out.len() >= 5000 {
+                continue;
+            }
+            if let Ok(text) = std::fs::read_to_string(&p) {
+                let rel = p.strip_prefix(&root).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+                out.push(serde_json::json!({ "path": rel, "text": text }));
+            }
+        }
+    }
+    Ok(out)
+}

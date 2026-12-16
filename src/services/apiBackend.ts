@@ -26,6 +26,7 @@ import type {
   ApiSnapshot,
   ApiVariable,
 } from "../types/api";
+import type { ImportedCollection, ImportFile } from "../utils/apiImport/types";
 
 const tauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -110,6 +111,17 @@ export const apiBackend = {
   historyGet: (id: string) => call<ApiHistoryDetail | null>("api_history_get", { id }),
   historyDelete: (id: string) => call<void>("api_history_delete", { id }),
   historyClear: (collection?: string) => call<void>("api_history_clear", { collection: collection ?? null }),
+  // ---- import
+  /**
+   * Writes an imported collection (`utils/apiImport`): a new collection in the data folder or a
+   * folder, or a new folder inside an open collection.
+   */
+  importCollection: (
+    target: { kind: "managed" } | { kind: "folder"; folder: string } | { kind: "into"; root: string; parent: string },
+    collection: ImportedCollection
+  ) => call<{ root: string; collectionId?: string; folder?: string; requests: number }>("api_import", { target, collection }),
+  /** Text files of a folder (`.bru` collections, Postman v3, `.http`), for the importers. */
+  readFolder: (folder: string) => call<ImportFile[]>("api_read_folder", { folder }),
   /** A collection changed on disk (edited elsewhere, git pull): its root. */
   onCollectionChanged: (cb: (root: string) => void): Promise<UnlistenFn> => {
     if (!tauri()) return Promise.resolve(() => undefined);

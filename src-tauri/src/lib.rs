@@ -2679,6 +2679,8 @@ pub fn run() {
             api::commands::api_oauth2,
             api::commands::api_oauth2_list,
             api::commands::api_graphql_schema,
+            api::commands::api_import,
+            api::commands::api_read_folder,
             api::commands::api_history_list,
             api::commands::api_history_get,
             api::commands::api_history_delete,
