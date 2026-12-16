@@ -276,6 +276,11 @@ export interface SessionConfig {
   files?: FilesConfig | null;
   /** Remote node (10-digit ID) the first hop goes through (SSH / Telnet / TCP). */
   node?: string | null;
+  /**
+   * A saved SSH session (its id) this session goes through (database, file and remote desktop
+   * sessions; Rust `via.rs`). Replaces the jump host, proxy and node. See `utils/viaSession.ts`.
+   */
+  via?: string;
   term: string;
   keepAliveSecs: number;
   startupCommand?: string;

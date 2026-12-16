@@ -7462,6 +7462,35 @@ html.ctxmenu-host #root {
   flex: 1;
   min-width: 0;
 }
+.via-picker .via-search {
+  flex: 0 1 40%;
+}
+/* The saved SSH session a database / file pane goes through (`utils/viaSession.ts`). */
+.via-route-mark {
+  display: inline-flex;
+  align-items: center;
+  color: var(--accent);
+  flex: none;
+}
+.via-route-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 260px;
+  min-width: 0;
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+.via-route-chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.via-route-chip > svg {
+  flex: none;
+  color: var(--accent);
+}
 .node-toolbar {
   display: flex;
   gap: 8px;

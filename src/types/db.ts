@@ -85,6 +85,8 @@ export interface DbInfo {
   readOnly: boolean;
   schemas: boolean;
   editable: boolean;
+  /** The saved SSH session gone through (`SessionConfig.via`), e.g. "prod-bastion（后台登录）". */
+  route?: string;
 }
 
 export interface BrowseRequest {

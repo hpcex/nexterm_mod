@@ -139,6 +139,8 @@ export interface FilesInfo {
   backend: string;
   /** Folder to open first ("" = the home folder). */
   start: string;
+  /** The saved SSH session gone through (`SessionConfig.via`), e.g. "prod-bastion（后台登录）". */
+  route?: string;
 }
 
 /** Mirrors transfer.rs ConflictInfo. */

@@ -27,6 +27,7 @@ import { onekeyChoiceLabel, SessionOnekeyDialog } from "./OnekeyPickers";
 import { useCredentials } from "../services/credentials";
 import { takesCredential } from "../utils/credentials";
 import { BatchLoginDialog } from "./BatchLoginDialog";
+import { removeSessions, viaName, viaReferrers } from "../utils/viaSession";
 
 type SortKey = "label" | "group" | "protocol" | "target";
 
@@ -176,13 +177,14 @@ export const SessionManager: React.FC<SessionManagerProps> = ({ sessions, onChan
 
   const deleteSelected = () => {
     const count = selected.size;
-    persist(
-      sessions.filter((s) => !selected.has(s.id)),
-      t("manager.deleted", { count })
-    );
+    // Sessions going through a deleted SSH session lose that route (listed in the banner).
+    persist(removeSessions(sessions, selected), t("manager.deleted", { count }));
     setSelected(new Set());
     setConfirmDelete(false);
   };
+
+  /** Sessions that go through one of the selected sessions (deleting clears their route). */
+  const viaUsers = useMemo(() => (confirmDelete ? viaReferrers(sessions, selected) : []), [confirmDelete, sessions, selected]);
 
   const moveSelected = (group: string) => {
     const count = selected.size;
@@ -377,7 +379,15 @@ export const SessionManager: React.FC<SessionManagerProps> = ({ sessions, onChan
 
       {confirmDelete && (
         <div className="manager-banner banner-danger">
-          <span>{t("manager.confirmDelete", { count: selected.size })}</span>
+          <span>
+            {t("manager.confirmDelete", { count: selected.size })}
+            {viaUsers.length > 0 && (
+              <>
+                <br />
+                {t("via.managerNote", { count: viaUsers.length, names: viaUsers.map(viaName).join(t("via.sep")) })}
+              </>
+            )}
+          </span>
           <button type="button" className="btn-danger btn-sm" onClick={deleteSelected}>
             {t("manager.confirmDeleteBtn")}
           </button>

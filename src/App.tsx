@@ -139,6 +139,7 @@ import {
   type SessionTreeNode,
 } from "./utils/sessionTree";
 import { updateOnekeyTargets } from "./services/sessionGroups";
+import { clearViaReferences, referrerList, removeSessions, viaName, viaReferrers } from "./utils/viaSession";
 import {
   addFolder,
   allGroupPaths,
@@ -2913,8 +2914,20 @@ export const App: React.FC = () => {
     persistSessions([...sessions, copy]);
   };
 
-  const handleDeleteSession = (session: SessionConfig) => {
-    persistSessions(sessions.filter((s) => s.id !== session.id));
+  const handleDeleteSession = async (session: SessionConfig) => {
+    // Sessions going through this one lose their route: say which, before deleting.
+    const users = viaReferrers(sessionsRef.current, [session.id]);
+    if (users.length) {
+      const answer = await ask({
+        title: t("via.deleteTitle"),
+        message: t("via.deleteMessage", { name: viaName(session), count: users.length }),
+        detail: referrerList(users),
+        okLabel: t("via.deleteOk"),
+        danger: true,
+      });
+      if (!answer.ok) return;
+    }
+    void persistSessions(removeSessions(sessionsRef.current, [session.id]));
   };
 
   // ---------------------------------------------------------------- session groups
@@ -2992,14 +3005,22 @@ export const App: React.FC = () => {
   const deleteGroup = async (path: string) => {
     const before = sessionsRef.current;
     const removed = new Set(before.filter((s) => isInGroupPath(s.group, path)).map((s) => s.id));
+    // Sessions outside the group going through an SSH session in it lose their route.
+    const users = viaReferrers(before, removed);
     const answer = await ask({
       title: t("sidebar.group.deleteTitle"),
       message: t("sidebar.group.deleteMessage", { name: groupLabel(path), count: removed.size }),
+      body: users.length ? (
+        <>
+          <p className="confirm-message">{t("via.groupNote", { count: users.length })}</p>
+          <pre className="confirm-detail mono">{referrerList(users)}</pre>
+        </>
+      ) : undefined,
       okLabel: t("sidebar.group.deleteOk"),
       danger: true,
     });
     if (!answer.ok) return;
-    if (await applyGroupEdit(removeGroupSessions(before, path), (targets) => removeTargets(targets, removed, path))) {
+    if (await applyGroupEdit(clearViaReferences(removeGroupSessions(before, path), removed), (targets) => removeTargets(targets, removed, path))) {
       updateFolders((folders) => removeFolders(folders, path));
       setCollapsedSessionPaths((paths) => paths.filter((p) => !isInGroupPath(p, path)));
     }
@@ -3249,7 +3270,7 @@ export const App: React.FC = () => {
         onNewSessionFrom={(s) => setSessionModalState({ open: true, editing: s, isNew: true })}
         onAdbMirror={openSerialMirror}
         onDuplicateSession={handleDuplicateSession}
-        onDeleteSession={handleDeleteSession}
+        onDeleteSession={(s) => void handleDeleteSession(s)}
         onOpenManager={openSessionManager}
         onOpenCredentials={() => setCredentialsOpen(true)}
         onNewSessionInGroup={(group) => setSessionModalState({ open: true, editing: null, group })}

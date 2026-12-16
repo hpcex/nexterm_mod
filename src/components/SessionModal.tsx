@@ -18,6 +18,8 @@ import { useCloseGuard } from "./useCloseGuard";
 import { CredentialManager } from "./CredentialManager";
 import { CredentialPicker } from "./CredentialPicker";
 import { NodePicker } from "./NodePicker";
+import { ViaSessionPicker } from "./ViaSessionPicker";
+import { takesVia } from "../utils/viaSession";
 import { nodeAdbVia, protocolUsesNode } from "../utils/nodes";
 import { useCredentials } from "../services/credentials";
 import { resolveLogin } from "../utils/credentials";
@@ -166,6 +168,9 @@ export const SessionModal: React.FC<SessionModalProps> = ({
   );
   const [serialPorts, setSerialPorts] = useState<string[]>([]);
   const [node, setNode] = useState<string | null>(initial?.node ?? null);
+  // A saved SSH session to go through: replaces the node, jump host and proxy.
+  const [via, setVia] = useState(initial?.via ?? "");
+  const viaOn = takesVia(protocol, protocol === "database" ? dbCfg.engine : undefined) && via ? via : "";
 
   useEffect(() => {
     if (protocol !== "serial") return;
@@ -279,6 +284,15 @@ export const SessionModal: React.FC<SessionModalProps> = ({
     }
   };
 
+  /** Going through a saved SSH session clears the other routes (they are exclusive). */
+  const pickVia = (id: string) => {
+    setVia(id);
+    if (!id) return;
+    setNode(null);
+    setJumpEnabled(false);
+    setDbProxy((p) => ({ ...p, kind: "none" }));
+  };
+
   const fallbackLabel = (): string =>
     protocol === "ssh"
       ? login.username
@@ -302,7 +316,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
 
   const buildResult = (): SessionConfig => {
     const jumpCfg: JumpHostConfig | null =
-      (protocol === "ssh" || isDesktop || isFiles || (isDb && dbCfg.engine !== "sqlite")) && jumpEnabled && jumpHost.trim()
+      (protocol === "ssh" || isDesktop || isFiles || (isDb && dbCfg.engine !== "sqlite")) && !viaOn && jumpEnabled && jumpHost.trim()
         ? {
             enabled: true,
             host: jumpHost.trim(),
@@ -348,14 +362,15 @@ export const SessionModal: React.FC<SessionModalProps> = ({
       desktop: isDesktop ? { ...desktop, domain: protocol === "rdp" ? desktop.domain.trim() : "" } : null,
       adb: protocol === "adb" ? { ...adbCfg, serial: adbCfg.connect === "wlan" ? "" : adbCfg.serial } : null,
       // Only SSH / Telnet / TCP go through a node; other sessions keep no `node` field.
-      node: protocolUsesNode(protocol, protocol === "database" ? dbCfg.engine : undefined) && node ? node : undefined,
+      node: protocolUsesNode(protocol, protocol === "database" ? dbCfg.engine : undefined) && node && !viaOn ? node : undefined,
+      via: viaOn || undefined,
       db: isDb ? dbCfg : null,
       files: isFiles ? { ...filesCfg, path: filesCfg.path.trim(), basePath: filesCfg.basePath.trim(), region: filesCfg.region.trim(), bucket: filesCfg.bucket.trim() } : null,
       ...(isFiles
         ? {
             privateKeyPath: sshLike && !login.credentialId && login.authType === "privatekey" ? privateKeyPath.trim() || undefined : undefined,
             passphrase: sshLike && !login.credentialId && login.authType === "privatekey" ? passphrase || undefined : undefined,
-            proxy: dbProxy.kind !== "none" && dbProxy.kind !== "command" && dbProxy.host.trim() ? { ...dbProxy, command: null } : null,
+            proxy: !viaOn && dbProxy.kind !== "none" && dbProxy.kind !== "command" && dbProxy.host.trim() ? { ...dbProxy, command: null } : null,
             tunnels: [],
             x11: null,
             skipHostKeyCheck: false,
@@ -368,7 +383,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
       ...(isDb
         ? {
             host: dbCfg.engine === "sqlite" ? "" : host.trim(),
-            proxy: dbCfg.engine !== "sqlite" && dbProxy.kind !== "none" && dbProxy.kind !== "command" && dbProxy.host.trim() ? { ...dbProxy, command: null } : null,
+            proxy: !viaOn && dbCfg.engine !== "sqlite" && dbProxy.kind !== "none" && dbProxy.kind !== "command" && dbProxy.host.trim() ? { ...dbProxy, command: null } : null,
             tunnels: [],
             x11: null,
           }
@@ -527,7 +542,14 @@ export const SessionModal: React.FC<SessionModalProps> = ({
 
           <section className="form-section">
             <h4>{t("sessionForm.connection")}</h4>
-            <NodePicker protocol={protocol} dbEngine={isDb ? dbCfg.engine : undefined} value={node} onChange={setNode} />
+            {takesVia(protocol, isDb ? dbCfg.engine : undefined) ? (
+              <div className="form-grid-2">
+                <NodePicker protocol={protocol} dbEngine={isDb ? dbCfg.engine : undefined} value={node} onChange={setNode} disabledReason={viaOn ? t("via.nodeOff") : undefined} />
+                <ViaSessionPicker sessions={sessions} value={via} onChange={pickVia} />
+              </div>
+            ) : (
+              <NodePicker protocol={protocol} dbEngine={isDb ? dbCfg.engine : undefined} value={node} onChange={setNode} />
+            )}
             {isFiles && (
               <FilesSessionFields
                 cfg={filesCfg}
@@ -1018,7 +1040,8 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                   </div>
                 )}
 
-                {((isDb && dbCfg.engine !== "sqlite") || isFiles) && <DbProxyFields proxy={dbProxy} onChange={setDbProxy} />}
+                {viaOn && <p className="adv-hint">{t("via.othersOff")}</p>}
+                {((isDb && dbCfg.engine !== "sqlite") || isFiles) && !viaOn && <DbProxyFields proxy={dbProxy} onChange={setDbProxy} />}
                 {isFiles && (filesCfg.backend === "ftp" || filesCfg.backend === "ftps") && (
                   <div className="form-grid-2">
                     <FilesCharsetField value={advanced.charset} onChange={(charset) => setAdvanced({ ...advanced, charset })} />
@@ -1039,7 +1062,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                   </label>
                 )}
 
-                {(protocol === "ssh" || isDesktop || isFiles || (isDb && dbCfg.engine !== "sqlite")) && (
+                {(protocol === "ssh" || isDesktop || isFiles || (isDb && dbCfg.engine !== "sqlite")) && !viaOn && (
                   <div className="JumpBox">
                     <label className="checkbox-row">
                       <input type="checkbox" checked={jumpEnabled} onChange={(e) => setJumpEnabled(e.target.checked)} />
