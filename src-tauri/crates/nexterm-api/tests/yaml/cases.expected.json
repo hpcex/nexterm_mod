@@ -1,0 +1,2539 @@
+[
+ {
+  "name": "str0",
+  "value": {
+   "a": "plain"
+  },
+  "plain": "a: plain\n",
+  "bruno": "a: plain\n"
+ },
+ {
+  "name": "str1",
+  "value": {
+   "a": "yes"
+  },
+  "plain": "a: yes\n",
+  "bruno": "a: yes\n"
+ },
+ {
+  "name": "str2",
+  "value": {
+   "a": "on"
+  },
+  "plain": "a: on\n",
+  "bruno": "a: on\n"
+ },
+ {
+  "name": "str3",
+  "value": {
+   "a": "No"
+  },
+  "plain": "a: No\n",
+  "bruno": "a: No\n"
+ },
+ {
+  "name": "str4",
+  "value": {
+   "a": "1_000"
+  },
+  "plain": "a: 1_000\n",
+  "bruno": "a: 1_000\n"
+ },
+ {
+  "name": "str5",
+  "value": {
+   "a": "0b11"
+  },
+  "plain": "a: 0b11\n",
+  "bruno": "a: 0b11\n"
+ },
+ {
+  "name": "str6",
+  "value": {
+   "a": "1e3"
+  },
+  "plain": "a: \"1e3\"\n",
+  "bruno": "a: \"1e3\"\n"
+ },
+ {
+  "name": "str7",
+  "value": {
+   "a": "1E3"
+  },
+  "plain": "a: \"1E3\"\n",
+  "bruno": "a: \"1E3\"\n"
+ },
+ {
+  "name": "str8",
+  "value": {
+   "a": ".5"
+  },
+  "plain": "a: \".5\"\n",
+  "bruno": "a: \".5\"\n"
+ },
+ {
+  "name": "str9",
+  "value": {
+   "a": "5."
+  },
+  "plain": "a: \"5.\"\n",
+  "bruno": "a: \"5.\"\n"
+ },
+ {
+  "name": "str10",
+  "value": {
+   "a": "+1"
+  },
+  "plain": "a: \"+1\"\n",
+  "bruno": "a: \"+1\"\n"
+ },
+ {
+  "name": "str11",
+  "value": {
+   "a": "-1"
+  },
+  "plain": "a: \"-1\"\n",
+  "bruno": "a: \"-1\"\n"
+ },
+ {
+  "name": "str12",
+  "value": {
+   "a": "007"
+  },
+  "plain": "a: \"007\"\n",
+  "bruno": "a: \"007\"\n"
+ },
+ {
+  "name": "str13",
+  "value": {
+   "a": "0o17"
+  },
+  "plain": "a: \"0o17\"\n",
+  "bruno": "a: \"0o17\"\n"
+ },
+ {
+  "name": "str14",
+  "value": {
+   "a": "0x1F"
+  },
+  "plain": "a: \"0x1F\"\n",
+  "bruno": "a: \"0x1F\"\n"
+ },
+ {
+  "name": "str15",
+  "value": {
+   "a": "0xZZ"
+  },
+  "plain": "a: 0xZZ\n",
+  "bruno": "a: 0xZZ\n"
+ },
+ {
+  "name": "str16",
+  "value": {
+   "a": ".inf"
+  },
+  "plain": "a: \".inf\"\n",
+  "bruno": "a: \".inf\"\n"
+ },
+ {
+  "name": "str17",
+  "value": {
+   "a": "-.Inf"
+  },
+  "plain": "a: \"-.Inf\"\n",
+  "bruno": "a: \"-.Inf\"\n"
+ },
+ {
+  "name": "str18",
+  "value": {
+   "a": ".NaN"
+  },
+  "plain": "a: \".NaN\"\n",
+  "bruno": "a: \".NaN\"\n"
+ },
+ {
+  "name": "str19",
+  "value": {
+   "a": "null"
+  },
+  "plain": "a: \"null\"\n",
+  "bruno": "a: \"null\"\n"
+ },
+ {
+  "name": "str20",
+  "value": {
+   "a": "Null"
+  },
+  "plain": "a: \"Null\"\n",
+  "bruno": "a: \"Null\"\n"
+ },
+ {
+  "name": "str21",
+  "value": {
+   "a": "~"
+  },
+  "plain": "a: \"~\"\n",
+  "bruno": "a: \"~\"\n"
+ },
+ {
+  "name": "str22",
+  "value": {
+   "a": ""
+  },
+  "plain": "a: \"\"\n",
+  "bruno": "a: \"\"\n"
+ },
+ {
+  "name": "str23",
+  "value": {
+   "a": "true"
+  },
+  "plain": "a: \"true\"\n",
+  "bruno": "a: \"true\"\n"
+ },
+ {
+  "name": "str24",
+  "value": {
+   "a": "False"
+  },
+  "plain": "a: \"False\"\n",
+  "bruno": "a: \"False\"\n"
+ },
+ {
+  "name": "str25",
+  "value": {
+   "a": "2024-01-01"
+  },
+  "plain": "a: 2024-01-01\n",
+  "bruno": "a: 2024-01-01\n"
+ },
+ {
+  "name": "str26",
+  "value": {
+   "a": "x: y"
+  },
+  "plain": "a: \"x: y\"\n",
+  "bruno": "a: \"x: y\"\n"
+ },
+ {
+  "name": "str27",
+  "value": {
+   "a": "x:y"
+  },
+  "plain": "a: x:y\n",
+  "bruno": "a: x:y\n"
+ },
+ {
+  "name": "str28",
+  "value": {
+   "a": "x:"
+  },
+  "plain": "a: \"x:\"\n",
+  "bruno": "a: \"x:\"\n"
+ },
+ {
+  "name": "str29",
+  "value": {
+   "a": "a #b"
+  },
+  "plain": "a: \"a #b\"\n",
+  "bruno": "a: \"a #b\"\n"
+ },
+ {
+  "name": "str30",
+  "value": {
+   "a": "a#b"
+  },
+  "plain": "a: a#b\n",
+  "bruno": "a: a#b\n"
+ },
+ {
+  "name": "str31",
+  "value": {
+   "a": "#a"
+  },
+  "plain": "a: \"#a\"\n",
+  "bruno": "a: \"#a\"\n"
+ },
+ {
+  "name": "str32",
+  "value": {
+   "a": "- x"
+  },
+  "plain": "a: \"- x\"\n",
+  "bruno": "a: \"- x\"\n"
+ },
+ {
+  "name": "str33",
+  "value": {
+   "a": "-x"
+  },
+  "plain": "a: -x\n",
+  "bruno": "a: -x\n"
+ },
+ {
+  "name": "str34",
+  "value": {
+   "a": "-"
+  },
+  "plain": "a: \"-\"\n",
+  "bruno": "a: \"-\"\n"
+ },
+ {
+  "name": "str35",
+  "value": {
+   "a": "?"
+  },
+  "plain": "a: \"?\"\n",
+  "bruno": "a: \"?\"\n"
+ },
+ {
+  "name": "str36",
+  "value": {
+   "a": "? x"
+  },
+  "plain": "a: \"? x\"\n",
+  "bruno": "a: \"? x\"\n"
+ },
+ {
+  "name": "str37",
+  "value": {
+   "a": "?x"
+  },
+  "plain": "a: ?x\n",
+  "bruno": "a: ?x\n"
+ },
+ {
+  "name": "str38",
+  "value": {
+   "a": ":x"
+  },
+  "plain": "a: :x\n",
+  "bruno": "a: :x\n"
+ },
+ {
+  "name": "str39",
+  "value": {
+   "a": " lead"
+  },
+  "plain": "a: \" lead\"\n",
+  "bruno": "a: \" lead\"\n"
+ },
+ {
+  "name": "str40",
+  "value": {
+   "a": "trail "
+  },
+  "plain": "a: \"trail \"\n",
+  "bruno": "a: \"trail \"\n"
+ },
+ {
+  "name": "str41",
+  "value": {
+   "a": "tab\there"
+  },
+  "plain": "a: tab\there\n",
+  "bruno": "a: tab\there\n"
+ },
+ {
+  "name": "str42",
+  "value": {
+   "a": "{{baseUrl}}/users"
+  },
+  "plain": "a: \"{{baseUrl}}/users\"\n",
+  "bruno": "a: \"{{baseUrl}}/users\"\n"
+ },
+ {
+  "name": "str43",
+  "value": {
+   "a": "[a]"
+  },
+  "plain": "a: \"[a]\"\n",
+  "bruno": "a: \"[a]\"\n"
+ },
+ {
+  "name": "str44",
+  "value": {
+   "a": "a,b"
+  },
+  "plain": "a: a,b\n",
+  "bruno": "a: a,b\n"
+ },
+ {
+  "name": "str45",
+  "value": {
+   "a": "a, b"
+  },
+  "plain": "a: a, b\n",
+  "bruno": "a: a, b\n"
+ },
+ {
+  "name": "str46",
+  "value": {
+   "a": "*ref"
+  },
+  "plain": "a: \"*ref\"\n",
+  "bruno": "a: \"*ref\"\n"
+ },
+ {
+  "name": "str47",
+  "value": {
+   "a": "&anchor"
+  },
+  "plain": "a: \"&anchor\"\n",
+  "bruno": "a: \"&anchor\"\n"
+ },
+ {
+  "name": "str48",
+  "value": {
+   "a": "!tag"
+  },
+  "plain": "a: \"!tag\"\n",
+  "bruno": "a: \"!tag\"\n"
+ },
+ {
+  "name": "str49",
+  "value": {
+   "a": "|pipe"
+  },
+  "plain": "a: \"|pipe\"\n",
+  "bruno": "a: \"|pipe\"\n"
+ },
+ {
+  "name": "str50",
+  "value": {
+   "a": ">gt"
+  },
+  "plain": "a: \">gt\"\n",
+  "bruno": "a: \">gt\"\n"
+ },
+ {
+  "name": "str51",
+  "value": {
+   "a": "'q"
+  },
+  "plain": "a: \"'q\"\n",
+  "bruno": "a: \"'q\"\n"
+ },
+ {
+  "name": "str52",
+  "value": {
+   "a": "\"q"
+  },
+  "plain": "a: '\"q'\n",
+  "bruno": "a: '\"q'\n"
+ },
+ {
+  "name": "str53",
+  "value": {
+   "a": "%p"
+  },
+  "plain": "a: \"%p\"\n",
+  "bruno": "a: \"%p\"\n"
+ },
+ {
+  "name": "str54",
+  "value": {
+   "a": "@at"
+  },
+  "plain": "a: \"@at\"\n",
+  "bruno": "a: \"@at\"\n"
+ },
+ {
+  "name": "str55",
+  "value": {
+   "a": "`bt"
+  },
+  "plain": "a: \"`bt\"\n",
+  "bruno": "a: \"`bt\"\n"
+ },
+ {
+  "name": "str56",
+  "value": {
+   "a": "say \"hi\""
+  },
+  "plain": "a: say \"hi\"\n",
+  "bruno": "a: say \"hi\"\n"
+ },
+ {
+  "name": "str57",
+  "value": {
+   "a": "it's"
+  },
+  "plain": "a: it's\n",
+  "bruno": "a: it's\n"
+ },
+ {
+  "name": "str58",
+  "value": {
+   "a": "both ' and \""
+  },
+  "plain": "a: both ' and \"\n",
+  "bruno": "a: both ' and \"\n"
+ },
+ {
+  "name": "str59",
+  "value": {
+   "a": "\u0007bell"
+  },
+  "plain": "a: \"\\abell\"\n",
+  "bruno": "a: \"\\abell\"\n"
+ },
+ {
+  "name": "str60",
+  "value": {
+   "a": "\u0000nul"
+  },
+  "plain": "a: \"\\0nul\"\n",
+  "bruno": "a: \"\\0nul\"\n"
+ },
+ {
+  "name": "str61",
+  "value": {
+   "a": "\u001besc"
+  },
+  "plain": "a: \"\\eesc\"\n",
+  "bruno": "a: \"\\eesc\"\n"
+ },
+ {
+  "name": "str62",
+  "value": {
+   "a": "nel"
+  },
+  "plain": "a: \"nel\"\n",
+  "bruno": "a: \"nel\"\n"
+ },
+ {
+  "name": "str63",
+  "value": {
+   "a": " nbsp"
+  },
+  "plain": "a:  nbsp\n",
+  "bruno": "a:  nbsp\n"
+ },
+ {
+  "name": "str64",
+  "value": {
+   "a": "del"
+  },
+  "plain": "a: \"del\"\n",
+  "bruno": "a: \"del\"\n"
+ },
+ {
+  "name": "str65",
+  "value": {
+   "a": "中文"
+  },
+  "plain": "a: 中文\n",
+  "bruno": "a: 中文\n"
+ },
+ {
+  "name": "str66",
+  "value": {
+   "a": "emoji 😀"
+  },
+  "plain": "a: emoji 😀\n",
+  "bruno": "a: emoji 😀\n"
+ },
+ {
+  "name": "str67",
+  "value": {
+   "a": "a\\b"
+  },
+  "plain": "a: a\\b\n",
+  "bruno": "a: a\\b\n"
+ },
+ {
+  "name": "str68",
+  "value": {
+   "a": "line\nbreak"
+  },
+  "plain": "a: |-\n  line\n  break\n",
+  "bruno": "a: |-\n  line\n  break\n"
+ },
+ {
+  "name": "str69",
+  "value": {
+   "a": "line\nbreak\n"
+  },
+  "plain": "a: |\n  line\n  break\n",
+  "bruno": "a: |\n  line\n  break\n"
+ },
+ {
+  "name": "str70",
+  "value": {
+   "a": "a\n\nb\n\n"
+  },
+  "plain": "a: |+\n  a\n\n  b\n\n",
+  "bruno": "a: |+\n  a\n\n  b\n\n"
+ },
+ {
+  "name": "str71",
+  "value": {
+   "a": "\nlead nl"
+  },
+  "plain": "a: |-\n  \n  lead nl\n",
+  "bruno": "a: |-\n  \n  lead nl\n"
+ },
+ {
+  "name": "str72",
+  "value": {
+   "a": "  indented\nx"
+  },
+  "plain": "a: |2-\n    indented\n  x\n",
+  "bruno": "a: |2-\n    indented\n  x\n"
+ },
+ {
+  "name": "str73",
+  "value": {
+   "a": " \nx"
+  },
+  "plain": "a: |2-\n   \n  x\n",
+  "bruno": "a: |2-\n   \n  x\n"
+ },
+ {
+  "name": "str74",
+  "value": {
+   "a": "x\n "
+  },
+  "plain": "a: \"x\\n \"\n",
+  "bruno": "a: \"x\\n \"\n"
+ },
+ {
+  "name": "str75",
+  "value": {
+   "a": "a \nb"
+  },
+  "plain": "a: |-\n  a \n  b\n",
+  "bruno": "a: |-\n  a \n  b\n"
+ },
+ {
+  "name": "str76",
+  "value": {
+   "a": "a\n b"
+  },
+  "plain": "a: |-\n  a\n   b\n",
+  "bruno": "a: |-\n  a\n   b\n"
+ },
+ {
+  "name": "str77",
+  "value": {
+   "a": "---"
+  },
+  "plain": "a: ---\n",
+  "bruno": "a: ---\n"
+ },
+ {
+  "name": "str78",
+  "value": {
+   "a": "--- x"
+  },
+  "plain": "a: --- x\n",
+  "bruno": "a: --- x\n"
+ },
+ {
+  "name": "str79",
+  "value": {
+   "a": "x\n---\ny"
+  },
+  "plain": "a: |-\n  x\n  ---\n  y\n",
+  "bruno": "a: |-\n  x\n  ---\n  y\n"
+ },
+ {
+  "name": "str80",
+  "value": {
+   "a": "..."
+  },
+  "plain": "a: ...\n",
+  "bruno": "a: ...\n"
+ },
+ {
+  "name": "str81",
+  "value": {
+   "a": "%YAML"
+  },
+  "plain": "a: \"%YAML\"\n",
+  "bruno": "a: \"%YAML\"\n"
+ },
+ {
+  "name": "str82",
+  "value": {
+   "a": "a: b\nc"
+  },
+  "plain": "a: |-\n  a: b\n  c\n",
+  "bruno": "a: |-\n  a: b\n  c\n"
+ },
+ {
+  "name": "str83",
+  "value": {
+   "a": "trailing nl only\n"
+  },
+  "plain": "a: |\n  trailing nl only\n",
+  "bruno": "a: |\n  trailing nl only\n"
+ },
+ {
+  "name": "str84",
+  "value": {
+   "a": "\n"
+  },
+  "plain": "a: |+\n  \n",
+  "bruno": "a: |+\n  \n"
+ },
+ {
+  "name": "str85",
+  "value": {
+   "a": "\n\n"
+  },
+  "plain": "a: |+\n  \n\n",
+  "bruno": "a: |+\n  \n\n"
+ },
+ {
+  "name": "str86",
+  "value": {
+   "a": "short\u0001\nq"
+  },
+  "plain": "a: \"short\\x01\\nq\"\n",
+  "bruno": "a: \"short\\x01\\nq\"\n"
+ },
+ {
+  "name": "str87",
+  "value": {
+   "a": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0001\nyyyyyyyyyy"
+  },
+  "plain": "a: \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\x01\n\n  yyyyyyyyyy\"\n",
+  "bruno": "a: \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\x01\n\n  yyyyyyyyyy\"\n"
+ },
+ {
+  "name": "str88",
+  "value": {
+   "a": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0001\n\n\nyyy"
+  },
+  "plain": "a: \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\x01\n\n\n\n  yyy\"\n",
+  "bruno": "a: \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\x01\n\n\n\n  yyy\"\n"
+ },
+ {
+  "name": "str89",
+  "value": {
+   "a": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0001\n \u0002"
+  },
+  "plain": "a: \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\x01\n\n  \\ \\x02\"\n",
+  "bruno": "a: \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\x01\n\n  \\ \\x02\"\n"
+ },
+ {
+  "name": "str90",
+  "value": {
+   "a": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx \n\u0001y"
+  },
+  "plain": "a: \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\ \n\n  \\x01y\"\n",
+  "bruno": "a: \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\ \n\n  \\x01y\"\n"
+ },
+ {
+  "name": "str91",
+  "value": {
+   "a": " ls"
+  },
+  "plain": "a:  ls\n",
+  "bruno": "a:  ls\n"
+ },
+ {
+  "name": "key0",
+  "value": {
+   "plain": 1
+  },
+  "plain": "plain: 1\n",
+  "bruno": "plain: 1\n"
+ },
+ {
+  "name": "key1",
+  "value": {
+   "yes": 1
+  },
+  "plain": "yes: 1\n",
+  "bruno": "yes: 1\n"
+ },
+ {
+  "name": "key2",
+  "value": {
+   "on": 1
+  },
+  "plain": "on: 1\n",
+  "bruno": "on: 1\n"
+ },
+ {
+  "name": "key3",
+  "value": {
+   "No": 1
+  },
+  "plain": "No: 1\n",
+  "bruno": "No: 1\n"
+ },
+ {
+  "name": "key4",
+  "value": {
+   "1_000": 1
+  },
+  "plain": "1_000: 1\n",
+  "bruno": "1_000: 1\n"
+ },
+ {
+  "name": "key5",
+  "value": {
+   "0b11": 1
+  },
+  "plain": "0b11: 1\n",
+  "bruno": "0b11: 1\n"
+ },
+ {
+  "name": "key6",
+  "value": {
+   "1e3": 1
+  },
+  "plain": "\"1e3\": 1\n",
+  "bruno": "\"1e3\": 1\n"
+ },
+ {
+  "name": "key7",
+  "value": {
+   "1E3": 1
+  },
+  "plain": "\"1E3\": 1\n",
+  "bruno": "\"1E3\": 1\n"
+ },
+ {
+  "name": "key8",
+  "value": {
+   ".5": 1
+  },
+  "plain": "\".5\": 1\n",
+  "bruno": "\".5\": 1\n"
+ },
+ {
+  "name": "key9",
+  "value": {
+   "5.": 1
+  },
+  "plain": "\"5.\": 1\n",
+  "bruno": "\"5.\": 1\n"
+ },
+ {
+  "name": "key10",
+  "value": {
+   "+1": 1
+  },
+  "plain": "\"+1\": 1\n",
+  "bruno": "\"+1\": 1\n"
+ },
+ {
+  "name": "key11",
+  "value": {
+   "-1": 1
+  },
+  "plain": "\"-1\": 1\n",
+  "bruno": "\"-1\": 1\n"
+ },
+ {
+  "name": "key12",
+  "value": {
+   "007": 1
+  },
+  "plain": "\"007\": 1\n",
+  "bruno": "\"007\": 1\n"
+ },
+ {
+  "name": "key13",
+  "value": {
+   "0o17": 1
+  },
+  "plain": "\"0o17\": 1\n",
+  "bruno": "\"0o17\": 1\n"
+ },
+ {
+  "name": "key14",
+  "value": {
+   "0x1F": 1
+  },
+  "plain": "\"0x1F\": 1\n",
+  "bruno": "\"0x1F\": 1\n"
+ },
+ {
+  "name": "key15",
+  "value": {
+   "0xZZ": 1
+  },
+  "plain": "0xZZ: 1\n",
+  "bruno": "0xZZ: 1\n"
+ },
+ {
+  "name": "key16",
+  "value": {
+   ".inf": 1
+  },
+  "plain": "\".inf\": 1\n",
+  "bruno": "\".inf\": 1\n"
+ },
+ {
+  "name": "key17",
+  "value": {
+   "-.Inf": 1
+  },
+  "plain": "\"-.Inf\": 1\n",
+  "bruno": "\"-.Inf\": 1\n"
+ },
+ {
+  "name": "key18",
+  "value": {
+   ".NaN": 1
+  },
+  "plain": "\".NaN\": 1\n",
+  "bruno": "\".NaN\": 1\n"
+ },
+ {
+  "name": "key19",
+  "value": {
+   "null": 1
+  },
+  "plain": "\"null\": 1\n",
+  "bruno": "\"null\": 1\n"
+ },
+ {
+  "name": "key20",
+  "value": {
+   "Null": 1
+  },
+  "plain": "\"Null\": 1\n",
+  "bruno": "\"Null\": 1\n"
+ },
+ {
+  "name": "key21",
+  "value": {
+   "~": 1
+  },
+  "plain": "\"~\": 1\n",
+  "bruno": "\"~\": 1\n"
+ },
+ {
+  "name": "key22",
+  "value": {
+   "": 1
+  },
+  "plain": "\"\": 1\n",
+  "bruno": "\"\": 1\n"
+ },
+ {
+  "name": "key23",
+  "value": {
+   "true": 1
+  },
+  "plain": "\"true\": 1\n",
+  "bruno": "\"true\": 1\n"
+ },
+ {
+  "name": "key24",
+  "value": {
+   "False": 1
+  },
+  "plain": "\"False\": 1\n",
+  "bruno": "\"False\": 1\n"
+ },
+ {
+  "name": "key25",
+  "value": {
+   "2024-01-01": 1
+  },
+  "plain": "2024-01-01: 1\n",
+  "bruno": "2024-01-01: 1\n"
+ },
+ {
+  "name": "key26",
+  "value": {
+   "x: y": 1
+  },
+  "plain": "\"x: y\": 1\n",
+  "bruno": "\"x: y\": 1\n"
+ },
+ {
+  "name": "key27",
+  "value": {
+   "x:y": 1
+  },
+  "plain": "x:y: 1\n",
+  "bruno": "x:y: 1\n"
+ },
+ {
+  "name": "key28",
+  "value": {
+   "x:": 1
+  },
+  "plain": "\"x:\": 1\n",
+  "bruno": "\"x:\": 1\n"
+ },
+ {
+  "name": "key29",
+  "value": {
+   "a #b": 1
+  },
+  "plain": "\"a #b\": 1\n",
+  "bruno": "\"a #b\": 1\n"
+ },
+ {
+  "name": "key30",
+  "value": {
+   "a#b": 1
+  },
+  "plain": "a#b: 1\n",
+  "bruno": "a#b: 1\n"
+ },
+ {
+  "name": "key31",
+  "value": {
+   "#a": 1
+  },
+  "plain": "\"#a\": 1\n",
+  "bruno": "\"#a\": 1\n"
+ },
+ {
+  "name": "key32",
+  "value": {
+   "- x": 1
+  },
+  "plain": "\"- x\": 1\n",
+  "bruno": "\"- x\": 1\n"
+ },
+ {
+  "name": "key33",
+  "value": {
+   "-x": 1
+  },
+  "plain": "-x: 1\n",
+  "bruno": "-x: 1\n"
+ },
+ {
+  "name": "key34",
+  "value": {
+   "-": 1
+  },
+  "plain": "\"-\": 1\n",
+  "bruno": "\"-\": 1\n"
+ },
+ {
+  "name": "key35",
+  "value": {
+   "?": 1
+  },
+  "plain": "\"?\": 1\n",
+  "bruno": "\"?\": 1\n"
+ },
+ {
+  "name": "key36",
+  "value": {
+   "? x": 1
+  },
+  "plain": "\"? x\": 1\n",
+  "bruno": "\"? x\": 1\n"
+ },
+ {
+  "name": "key37",
+  "value": {
+   "?x": 1
+  },
+  "plain": "?x: 1\n",
+  "bruno": "?x: 1\n"
+ },
+ {
+  "name": "key38",
+  "value": {
+   ":x": 1
+  },
+  "plain": ":x: 1\n",
+  "bruno": ":x: 1\n"
+ },
+ {
+  "name": "key39",
+  "value": {
+   " lead": 1
+  },
+  "plain": "\" lead\": 1\n",
+  "bruno": "\" lead\": 1\n"
+ },
+ {
+  "name": "key40",
+  "value": {
+   "trail ": 1
+  },
+  "plain": "\"trail \": 1\n",
+  "bruno": "\"trail \": 1\n"
+ },
+ {
+  "name": "key41",
+  "value": {
+   "tab\there": 1
+  },
+  "plain": "tab\there: 1\n",
+  "bruno": "tab\there: 1\n"
+ },
+ {
+  "name": "key42",
+  "value": {
+   "{{baseUrl}}/users": 1
+  },
+  "plain": "\"{{baseUrl}}/users\": 1\n",
+  "bruno": "\"{{baseUrl}}/users\": 1\n"
+ },
+ {
+  "name": "key43",
+  "value": {
+   "[a]": 1
+  },
+  "plain": "\"[a]\": 1\n",
+  "bruno": "\"[a]\": 1\n"
+ },
+ {
+  "name": "key44",
+  "value": {
+   "a,b": 1
+  },
+  "plain": "a,b: 1\n",
+  "bruno": "a,b: 1\n"
+ },
+ {
+  "name": "key45",
+  "value": {
+   "a, b": 1
+  },
+  "plain": "a, b: 1\n",
+  "bruno": "a, b: 1\n"
+ },
+ {
+  "name": "key46",
+  "value": {
+   "*ref": 1
+  },
+  "plain": "\"*ref\": 1\n",
+  "bruno": "\"*ref\": 1\n"
+ },
+ {
+  "name": "key47",
+  "value": {
+   "&anchor": 1
+  },
+  "plain": "\"&anchor\": 1\n",
+  "bruno": "\"&anchor\": 1\n"
+ },
+ {
+  "name": "key48",
+  "value": {
+   "!tag": 1
+  },
+  "plain": "\"!tag\": 1\n",
+  "bruno": "\"!tag\": 1\n"
+ },
+ {
+  "name": "key49",
+  "value": {
+   "|pipe": 1
+  },
+  "plain": "\"|pipe\": 1\n",
+  "bruno": "\"|pipe\": 1\n"
+ },
+ {
+  "name": "key50",
+  "value": {
+   ">gt": 1
+  },
+  "plain": "\">gt\": 1\n",
+  "bruno": "\">gt\": 1\n"
+ },
+ {
+  "name": "key51",
+  "value": {
+   "'q": 1
+  },
+  "plain": "\"'q\": 1\n",
+  "bruno": "\"'q\": 1\n"
+ },
+ {
+  "name": "key52",
+  "value": {
+   "\"q": 1
+  },
+  "plain": "'\"q': 1\n",
+  "bruno": "'\"q': 1\n"
+ },
+ {
+  "name": "key53",
+  "value": {
+   "%p": 1
+  },
+  "plain": "\"%p\": 1\n",
+  "bruno": "\"%p\": 1\n"
+ },
+ {
+  "name": "key54",
+  "value": {
+   "@at": 1
+  },
+  "plain": "\"@at\": 1\n",
+  "bruno": "\"@at\": 1\n"
+ },
+ {
+  "name": "key55",
+  "value": {
+   "`bt": 1
+  },
+  "plain": "\"`bt\": 1\n",
+  "bruno": "\"`bt\": 1\n"
+ },
+ {
+  "name": "key56",
+  "value": {
+   "say \"hi\"": 1
+  },
+  "plain": "say \"hi\": 1\n",
+  "bruno": "say \"hi\": 1\n"
+ },
+ {
+  "name": "key57",
+  "value": {
+   "it's": 1
+  },
+  "plain": "it's: 1\n",
+  "bruno": "it's: 1\n"
+ },
+ {
+  "name": "key58",
+  "value": {
+   "both ' and \"": 1
+  },
+  "plain": "both ' and \": 1\n",
+  "bruno": "both ' and \": 1\n"
+ },
+ {
+  "name": "key59",
+  "value": {
+   "\u0007bell": 1
+  },
+  "plain": "\"\\abell\": 1\n",
+  "bruno": "\"\\abell\": 1\n"
+ },
+ {
+  "name": "key60",
+  "value": {
+   "\u0000nul": 1
+  },
+  "plain": "\"\\0nul\": 1\n",
+  "bruno": "\"\\0nul\": 1\n"
+ },
+ {
+  "name": "key61",
+  "value": {
+   "\u001besc": 1
+  },
+  "plain": "\"\\eesc\": 1\n",
+  "bruno": "\"\\eesc\": 1\n"
+ },
+ {
+  "name": "key62",
+  "value": {
+   "nel": 1
+  },
+  "plain": "\"nel\": 1\n",
+  "bruno": "\"nel\": 1\n"
+ },
+ {
+  "name": "key63",
+  "value": {
+   " nbsp": 1
+  },
+  "plain": " nbsp: 1\n",
+  "bruno": " nbsp: 1\n"
+ },
+ {
+  "name": "key64",
+  "value": {
+   "del": 1
+  },
+  "plain": "\"del\": 1\n",
+  "bruno": "\"del\": 1\n"
+ },
+ {
+  "name": "key65",
+  "value": {
+   "中文": 1
+  },
+  "plain": "中文: 1\n",
+  "bruno": "中文: 1\n"
+ },
+ {
+  "name": "key66",
+  "value": {
+   "emoji 😀": 1
+  },
+  "plain": "emoji 😀: 1\n",
+  "bruno": "emoji 😀: 1\n"
+ },
+ {
+  "name": "key67",
+  "value": {
+   "a\\b": 1
+  },
+  "plain": "a\\b: 1\n",
+  "bruno": "a\\b: 1\n"
+ },
+ {
+  "name": "key68",
+  "value": {
+   "line\nbreak": 1
+  },
+  "plain": "\"line\\nbreak\": 1\n",
+  "bruno": "\"line\\nbreak\": 1\n"
+ },
+ {
+  "name": "key69",
+  "value": {
+   "line\nbreak\n": 1
+  },
+  "plain": "\"line\\nbreak\\n\": 1\n",
+  "bruno": "\"line\\nbreak\\n\": 1\n"
+ },
+ {
+  "name": "key70",
+  "value": {
+   "a\n\nb\n\n": 1
+  },
+  "plain": "\"a\\n\\nb\\n\\n\": 1\n",
+  "bruno": "\"a\\n\\nb\\n\\n\": 1\n"
+ },
+ {
+  "name": "key71",
+  "value": {
+   "\nlead nl": 1
+  },
+  "plain": "\"\\nlead nl\": 1\n",
+  "bruno": "\"\\nlead nl\": 1\n"
+ },
+ {
+  "name": "key72",
+  "value": {
+   "  indented\nx": 1
+  },
+  "plain": "\"  indented\\nx\": 1\n",
+  "bruno": "\"  indented\\nx\": 1\n"
+ },
+ {
+  "name": "key73",
+  "value": {
+   " \nx": 1
+  },
+  "plain": "\"\\ \\nx\": 1\n",
+  "bruno": "\"\\ \\nx\": 1\n"
+ },
+ {
+  "name": "key74",
+  "value": {
+   "x\n ": 1
+  },
+  "plain": "\"x\\n \": 1\n",
+  "bruno": "\"x\\n \": 1\n"
+ },
+ {
+  "name": "key75",
+  "value": {
+   "a \nb": 1
+  },
+  "plain": "\"a\\ \\nb\": 1\n",
+  "bruno": "\"a\\ \\nb\": 1\n"
+ },
+ {
+  "name": "key76",
+  "value": {
+   "a\n b": 1
+  },
+  "plain": "\"a\\n b\": 1\n",
+  "bruno": "\"a\\n b\": 1\n"
+ },
+ {
+  "name": "key77",
+  "value": {
+   "---": 1
+  },
+  "plain": "\"---\": 1\n",
+  "bruno": "\"---\": 1\n"
+ },
+ {
+  "name": "key78",
+  "value": {
+   "--- x": 1
+  },
+  "plain": "\"--- x\": 1\n",
+  "bruno": "\"--- x\": 1\n"
+ },
+ {
+  "name": "key79",
+  "value": {
+   "x\n---\ny": 1
+  },
+  "plain": "\"x\\n---\\ny\": 1\n",
+  "bruno": "\"x\\n---\\ny\": 1\n"
+ },
+ {
+  "name": "key80",
+  "value": {
+   "...": 1
+  },
+  "plain": "\"...\": 1\n",
+  "bruno": "\"...\": 1\n"
+ },
+ {
+  "name": "key81",
+  "value": {
+   "%YAML": 1
+  },
+  "plain": "\"%YAML\": 1\n",
+  "bruno": "\"%YAML\": 1\n"
+ },
+ {
+  "name": "key82",
+  "value": {
+   "a: b\nc": 1
+  },
+  "plain": "\"a: b\\nc\": 1\n",
+  "bruno": "\"a: b\\nc\": 1\n"
+ },
+ {
+  "name": "key83",
+  "value": {
+   "trailing nl only\n": 1
+  },
+  "plain": "\"trailing nl only\\n\": 1\n",
+  "bruno": "\"trailing nl only\\n\": 1\n"
+ },
+ {
+  "name": "key84",
+  "value": {
+   "\n": 1
+  },
+  "plain": "\"\\n\": 1\n",
+  "bruno": "\"\\n\": 1\n"
+ },
+ {
+  "name": "key85",
+  "value": {
+   "\n\n": 1
+  },
+  "plain": "\"\\n\\n\": 1\n",
+  "bruno": "\"\\n\\n\": 1\n"
+ },
+ {
+  "name": "key86",
+  "value": {
+   "short\u0001\nq": 1
+  },
+  "plain": "\"short\\x01\\nq\": 1\n",
+  "bruno": "\"short\\x01\\nq\": 1\n"
+ },
+ {
+  "name": "key87",
+  "value": {
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0001\nyyyyyyyyyy": 1
+  },
+  "plain": "\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\x01\\nyyyyyyyyyy\": 1\n",
+  "bruno": "\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\x01\\nyyyyyyyyyy\": 1\n"
+ },
+ {
+  "name": "key88",
+  "value": {
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0001\n\n\nyyy": 1
+  },
+  "plain": "\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\x01\\n\\n\\nyyy\": 1\n",
+  "bruno": "\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\x01\\n\\n\\nyyy\": 1\n"
+ },
+ {
+  "name": "key89",
+  "value": {
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0001\n \u0002": 1
+  },
+  "plain": "\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\x01\\n \\x02\": 1\n",
+  "bruno": "\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\x01\\n \\x02\": 1\n"
+ },
+ {
+  "name": "key90",
+  "value": {
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx \n\u0001y": 1
+  },
+  "plain": "\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\ \\n\\x01y\": 1\n",
+  "bruno": "\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\ \\n\\x01y\": 1\n"
+ },
+ {
+  "name": "key91",
+  "value": {
+   " ls": 1
+  },
+  "plain": " ls: 1\n",
+  "bruno": " ls: 1\n"
+ },
+ {
+  "name": "seq0",
+  "value": {
+   "a": [
+    "plain"
+   ]
+  },
+  "plain": "a:\n  - plain\n",
+  "bruno": "a:\n  - plain\n"
+ },
+ {
+  "name": "seq1",
+  "value": {
+   "a": [
+    "yes"
+   ]
+  },
+  "plain": "a:\n  - yes\n",
+  "bruno": "a:\n  - yes\n"
+ },
+ {
+  "name": "seq2",
+  "value": {
+   "a": [
+    "on"
+   ]
+  },
+  "plain": "a:\n  - on\n",
+  "bruno": "a:\n  - on\n"
+ },
+ {
+  "name": "seq3",
+  "value": {
+   "a": [
+    "No"
+   ]
+  },
+  "plain": "a:\n  - No\n",
+  "bruno": "a:\n  - No\n"
+ },
+ {
+  "name": "seq4",
+  "value": {
+   "a": [
+    "1_000"
+   ]
+  },
+  "plain": "a:\n  - 1_000\n",
+  "bruno": "a:\n  - 1_000\n"
+ },
+ {
+  "name": "seq5",
+  "value": {
+   "a": [
+    "0b11"
+   ]
+  },
+  "plain": "a:\n  - 0b11\n",
+  "bruno": "a:\n  - 0b11\n"
+ },
+ {
+  "name": "seq6",
+  "value": {
+   "a": [
+    "1e3"
+   ]
+  },
+  "plain": "a:\n  - \"1e3\"\n",
+  "bruno": "a:\n  - \"1e3\"\n"
+ },
+ {
+  "name": "seq7",
+  "value": {
+   "a": [
+    "1E3"
+   ]
+  },
+  "plain": "a:\n  - \"1E3\"\n",
+  "bruno": "a:\n  - \"1E3\"\n"
+ },
+ {
+  "name": "seq8",
+  "value": {
+   "a": [
+    ".5"
+   ]
+  },
+  "plain": "a:\n  - \".5\"\n",
+  "bruno": "a:\n  - \".5\"\n"
+ },
+ {
+  "name": "seq9",
+  "value": {
+   "a": [
+    "5."
+   ]
+  },
+  "plain": "a:\n  - \"5.\"\n",
+  "bruno": "a:\n  - \"5.\"\n"
+ },
+ {
+  "name": "seq10",
+  "value": {
+   "a": [
+    "+1"
+   ]
+  },
+  "plain": "a:\n  - \"+1\"\n",
+  "bruno": "a:\n  - \"+1\"\n"
+ },
+ {
+  "name": "seq11",
+  "value": {
+   "a": [
+    "-1"
+   ]
+  },
+  "plain": "a:\n  - \"-1\"\n",
+  "bruno": "a:\n  - \"-1\"\n"
+ },
+ {
+  "name": "seq12",
+  "value": {
+   "a": [
+    "007"
+   ]
+  },
+  "plain": "a:\n  - \"007\"\n",
+  "bruno": "a:\n  - \"007\"\n"
+ },
+ {
+  "name": "seq13",
+  "value": {
+   "a": [
+    "0o17"
+   ]
+  },
+  "plain": "a:\n  - \"0o17\"\n",
+  "bruno": "a:\n  - \"0o17\"\n"
+ },
+ {
+  "name": "seq14",
+  "value": {
+   "a": [
+    "0x1F"
+   ]
+  },
+  "plain": "a:\n  - \"0x1F\"\n",
+  "bruno": "a:\n  - \"0x1F\"\n"
+ },
+ {
+  "name": "seq15",
+  "value": {
+   "a": [
+    "0xZZ"
+   ]
+  },
+  "plain": "a:\n  - 0xZZ\n",
+  "bruno": "a:\n  - 0xZZ\n"
+ },
+ {
+  "name": "seq16",
+  "value": {
+   "a": [
+    ".inf"
+   ]
+  },
+  "plain": "a:\n  - \".inf\"\n",
+  "bruno": "a:\n  - \".inf\"\n"
+ },
+ {
+  "name": "seq17",
+  "value": {
+   "a": [
+    "-.Inf"
+   ]
+  },
+  "plain": "a:\n  - \"-.Inf\"\n",
+  "bruno": "a:\n  - \"-.Inf\"\n"
+ },
+ {
+  "name": "seq18",
+  "value": {
+   "a": [
+    ".NaN"
+   ]
+  },
+  "plain": "a:\n  - \".NaN\"\n",
+  "bruno": "a:\n  - \".NaN\"\n"
+ },
+ {
+  "name": "seq19",
+  "value": {
+   "a": [
+    "null"
+   ]
+  },
+  "plain": "a:\n  - \"null\"\n",
+  "bruno": "a:\n  - \"null\"\n"
+ },
+ {
+  "name": "seq20",
+  "value": {
+   "a": [
+    "Null"
+   ]
+  },
+  "plain": "a:\n  - \"Null\"\n",
+  "bruno": "a:\n  - \"Null\"\n"
+ },
+ {
+  "name": "seq21",
+  "value": {
+   "a": [
+    "~"
+   ]
+  },
+  "plain": "a:\n  - \"~\"\n",
+  "bruno": "a:\n  - \"~\"\n"
+ },
+ {
+  "name": "seq22",
+  "value": {
+   "a": [
+    ""
+   ]
+  },
+  "plain": "a:\n  - \"\"\n",
+  "bruno": "a:\n  - \"\"\n"
+ },
+ {
+  "name": "seq23",
+  "value": {
+   "a": [
+    "true"
+   ]
+  },
+  "plain": "a:\n  - \"true\"\n",
+  "bruno": "a:\n  - \"true\"\n"
+ },
+ {
+  "name": "seq24",
+  "value": {
+   "a": [
+    "False"
+   ]
+  },
+  "plain": "a:\n  - \"False\"\n",
+  "bruno": "a:\n  - \"False\"\n"
+ },
+ {
+  "name": "seq25",
+  "value": {
+   "a": [
+    "2024-01-01"
+   ]
+  },
+  "plain": "a:\n  - 2024-01-01\n",
+  "bruno": "a:\n  - 2024-01-01\n"
+ },
+ {
+  "name": "seq26",
+  "value": {
+   "a": [
+    "x: y"
+   ]
+  },
+  "plain": "a:\n  - \"x: y\"\n",
+  "bruno": "a:\n  - \"x: y\"\n"
+ },
+ {
+  "name": "seq27",
+  "value": {
+   "a": [
+    "x:y"
+   ]
+  },
+  "plain": "a:\n  - x:y\n",
+  "bruno": "a:\n  - x:y\n"
+ },
+ {
+  "name": "seq28",
+  "value": {
+   "a": [
+    "x:"
+   ]
+  },
+  "plain": "a:\n  - \"x:\"\n",
+  "bruno": "a:\n  - \"x:\"\n"
+ },
+ {
+  "name": "seq29",
+  "value": {
+   "a": [
+    "a #b"
+   ]
+  },
+  "plain": "a:\n  - \"a #b\"\n",
+  "bruno": "a:\n  - \"a #b\"\n"
+ },
+ {
+  "name": "seq30",
+  "value": {
+   "a": [
+    "a#b"
+   ]
+  },
+  "plain": "a:\n  - a#b\n",
+  "bruno": "a:\n  - a#b\n"
+ },
+ {
+  "name": "seq31",
+  "value": {
+   "a": [
+    "#a"
+   ]
+  },
+  "plain": "a:\n  - \"#a\"\n",
+  "bruno": "a:\n  - \"#a\"\n"
+ },
+ {
+  "name": "seq32",
+  "value": {
+   "a": [
+    "- x"
+   ]
+  },
+  "plain": "a:\n  - \"- x\"\n",
+  "bruno": "a:\n  - \"- x\"\n"
+ },
+ {
+  "name": "seq33",
+  "value": {
+   "a": [
+    "-x"
+   ]
+  },
+  "plain": "a:\n  - -x\n",
+  "bruno": "a:\n  - -x\n"
+ },
+ {
+  "name": "seq34",
+  "value": {
+   "a": [
+    "-"
+   ]
+  },
+  "plain": "a:\n  - \"-\"\n",
+  "bruno": "a:\n  - \"-\"\n"
+ },
+ {
+  "name": "seq35",
+  "value": {
+   "a": [
+    "?"
+   ]
+  },
+  "plain": "a:\n  - \"?\"\n",
+  "bruno": "a:\n  - \"?\"\n"
+ },
+ {
+  "name": "seq36",
+  "value": {
+   "a": [
+    "? x"
+   ]
+  },
+  "plain": "a:\n  - \"? x\"\n",
+  "bruno": "a:\n  - \"? x\"\n"
+ },
+ {
+  "name": "seq37",
+  "value": {
+   "a": [
+    "?x"
+   ]
+  },
+  "plain": "a:\n  - ?x\n",
+  "bruno": "a:\n  - ?x\n"
+ },
+ {
+  "name": "seq38",
+  "value": {
+   "a": [
+    ":x"
+   ]
+  },
+  "plain": "a:\n  - :x\n",
+  "bruno": "a:\n  - :x\n"
+ },
+ {
+  "name": "seq39",
+  "value": {
+   "a": [
+    " lead"
+   ]
+  },
+  "plain": "a:\n  - \" lead\"\n",
+  "bruno": "a:\n  - \" lead\"\n"
+ },
+ {
+  "name": "seq40",
+  "value": {
+   "a": [
+    "trail "
+   ]
+  },
+  "plain": "a:\n  - \"trail \"\n",
+  "bruno": "a:\n  - \"trail \"\n"
+ },
+ {
+  "name": "seq41",
+  "value": {
+   "a": [
+    "tab\there"
+   ]
+  },
+  "plain": "a:\n  - tab\there\n",
+  "bruno": "a:\n  - tab\there\n"
+ },
+ {
+  "name": "seq42",
+  "value": {
+   "a": [
+    "{{baseUrl}}/users"
+   ]
+  },
+  "plain": "a:\n  - \"{{baseUrl}}/users\"\n",
+  "bruno": "a:\n  - \"{{baseUrl}}/users\"\n"
+ },
+ {
+  "name": "seq43",
+  "value": {
+   "a": [
+    "[a]"
+   ]
+  },
+  "plain": "a:\n  - \"[a]\"\n",
+  "bruno": "a:\n  - \"[a]\"\n"
+ },
+ {
+  "name": "seq44",
+  "value": {
+   "a": [
+    "a,b"
+   ]
+  },
+  "plain": "a:\n  - a,b\n",
+  "bruno": "a:\n  - a,b\n"
+ },
+ {
+  "name": "seq45",
+  "value": {
+   "a": [
+    "a, b"
+   ]
+  },
+  "plain": "a:\n  - a, b\n",
+  "bruno": "a:\n  - a, b\n"
+ },
+ {
+  "name": "seq46",
+  "value": {
+   "a": [
+    "*ref"
+   ]
+  },
+  "plain": "a:\n  - \"*ref\"\n",
+  "bruno": "a:\n  - \"*ref\"\n"
+ },
+ {
+  "name": "seq47",
+  "value": {
+   "a": [
+    "&anchor"
+   ]
+  },
+  "plain": "a:\n  - \"&anchor\"\n",
+  "bruno": "a:\n  - \"&anchor\"\n"
+ },
+ {
+  "name": "seq48",
+  "value": {
+   "a": [
+    "!tag"
+   ]
+  },
+  "plain": "a:\n  - \"!tag\"\n",
+  "bruno": "a:\n  - \"!tag\"\n"
+ },
+ {
+  "name": "seq49",
+  "value": {
+   "a": [
+    "|pipe"
+   ]
+  },
+  "plain": "a:\n  - \"|pipe\"\n",
+  "bruno": "a:\n  - \"|pipe\"\n"
+ },
+ {
+  "name": "seq50",
+  "value": {
+   "a": [
+    ">gt"
+   ]
+  },
+  "plain": "a:\n  - \">gt\"\n",
+  "bruno": "a:\n  - \">gt\"\n"
+ },
+ {
+  "name": "seq51",
+  "value": {
+   "a": [
+    "'q"
+   ]
+  },
+  "plain": "a:\n  - \"'q\"\n",
+  "bruno": "a:\n  - \"'q\"\n"
+ },
+ {
+  "name": "seq52",
+  "value": {
+   "a": [
+    "\"q"
+   ]
+  },
+  "plain": "a:\n  - '\"q'\n",
+  "bruno": "a:\n  - '\"q'\n"
+ },
+ {
+  "name": "seq53",
+  "value": {
+   "a": [
+    "%p"
+   ]
+  },
+  "plain": "a:\n  - \"%p\"\n",
+  "bruno": "a:\n  - \"%p\"\n"
+ },
+ {
+  "name": "seq54",
+  "value": {
+   "a": [
+    "@at"
+   ]
+  },
+  "plain": "a:\n  - \"@at\"\n",
+  "bruno": "a:\n  - \"@at\"\n"
+ },
+ {
+  "name": "seq55",
+  "value": {
+   "a": [
+    "`bt"
+   ]
+  },
+  "plain": "a:\n  - \"`bt\"\n",
+  "bruno": "a:\n  - \"`bt\"\n"
+ },
+ {
+  "name": "seq56",
+  "value": {
+   "a": [
+    "say \"hi\""
+   ]
+  },
+  "plain": "a:\n  - say \"hi\"\n",
+  "bruno": "a:\n  - say \"hi\"\n"
+ },
+ {
+  "name": "seq57",
+  "value": {
+   "a": [
+    "it's"
+   ]
+  },
+  "plain": "a:\n  - it's\n",
+  "bruno": "a:\n  - it's\n"
+ },
+ {
+  "name": "seq58",
+  "value": {
+   "a": [
+    "both ' and \""
+   ]
+  },
+  "plain": "a:\n  - both ' and \"\n",
+  "bruno": "a:\n  - both ' and \"\n"
+ },
+ {
+  "name": "seq59",
+  "value": {
+   "a": [
+    "\u0007bell"
+   ]
+  },
+  "plain": "a:\n  - \"\\abell\"\n",
+  "bruno": "a:\n  - \"\\abell\"\n"
+ },
+ {
+  "name": "seq60",
+  "value": {
+   "a": [
+    "\u0000nul"
+   ]
+  },
+  "plain": "a:\n  - \"\\0nul\"\n",
+  "bruno": "a:\n  - \"\\0nul\"\n"
+ },
+ {
+  "name": "seq61",
+  "value": {
+   "a": [
+    "\u001besc"
+   ]
+  },
+  "plain": "a:\n  - \"\\eesc\"\n",
+  "bruno": "a:\n  - \"\\eesc\"\n"
+ },
+ {
+  "name": "seq62",
+  "value": {
+   "a": [
+    "nel"
+   ]
+  },
+  "plain": "a:\n  - \"nel\"\n",
+  "bruno": "a:\n  - \"nel\"\n"
+ },
+ {
+  "name": "seq63",
+  "value": {
+   "a": [
+    " nbsp"
+   ]
+  },
+  "plain": "a:\n  -  nbsp\n",
+  "bruno": "a:\n  -  nbsp\n"
+ },
+ {
+  "name": "seq64",
+  "value": {
+   "a": [
+    "del"
+   ]
+  },
+  "plain": "a:\n  - \"del\"\n",
+  "bruno": "a:\n  - \"del\"\n"
+ },
+ {
+  "name": "seq65",
+  "value": {
+   "a": [
+    "中文"
+   ]
+  },
+  "plain": "a:\n  - 中文\n",
+  "bruno": "a:\n  - 中文\n"
+ },
+ {
+  "name": "seq66",
+  "value": {
+   "a": [
+    "emoji 😀"
+   ]
+  },
+  "plain": "a:\n  - emoji 😀\n",
+  "bruno": "a:\n  - emoji 😀\n"
+ },
+ {
+  "name": "seq67",
+  "value": {
+   "a": [
+    "a\\b"
+   ]
+  },
+  "plain": "a:\n  - a\\b\n",
+  "bruno": "a:\n  - a\\b\n"
+ },
+ {
+  "name": "seq68",
+  "value": {
+   "a": [
+    "line\nbreak"
+   ]
+  },
+  "plain": "a:\n  - |-\n    line\n    break\n",
+  "bruno": "a:\n  - |-\n    line\n    break\n"
+ },
+ {
+  "name": "seq69",
+  "value": {
+   "a": [
+    "line\nbreak\n"
+   ]
+  },
+  "plain": "a:\n  - |\n    line\n    break\n",
+  "bruno": "a:\n  - |\n    line\n    break\n"
+ },
+ {
+  "name": "seq70",
+  "value": {
+   "a": [
+    "a\n\nb\n\n"
+   ]
+  },
+  "plain": "a:\n  - |+\n    a\n\n    b\n\n",
+  "bruno": "a:\n  - |+\n    a\n\n    b\n\n"
+ },
+ {
+  "name": "seq71",
+  "value": {
+   "a": [
+    "\nlead nl"
+   ]
+  },
+  "plain": "a:\n  - |-\n    \n    lead nl\n",
+  "bruno": "a:\n  - |-\n    \n    lead nl\n"
+ },
+ {
+  "name": "seq72",
+  "value": {
+   "a": [
+    "  indented\nx"
+   ]
+  },
+  "plain": "a:\n  - |2-\n      indented\n    x\n",
+  "bruno": "a:\n  - |2-\n      indented\n    x\n"
+ },
+ {
+  "name": "seq73",
+  "value": {
+   "a": [
+    " \nx"
+   ]
+  },
+  "plain": "a:\n  - |2-\n     \n    x\n",
+  "bruno": "a:\n  - |2-\n     \n    x\n"
+ },
+ {
+  "name": "seq74",
+  "value": {
+   "a": [
+    "x\n "
+   ]
+  },
+  "plain": "a:\n  - \"x\\n \"\n",
+  "bruno": "a:\n  - \"x\\n \"\n"
+ },
+ {
+  "name": "seq75",
+  "value": {
+   "a": [
+    "a \nb"
+   ]
+  },
+  "plain": "a:\n  - |-\n    a \n    b\n",
+  "bruno": "a:\n  - |-\n    a \n    b\n"
+ },
+ {
+  "name": "seq76",
+  "value": {
+   "a": [
+    "a\n b"
+   ]
+  },
+  "plain": "a:\n  - |-\n    a\n     b\n",
+  "bruno": "a:\n  - |-\n    a\n     b\n"
+ },
+ {
+  "name": "seq77",
+  "value": {
+   "a": [
+    "---"
+   ]
+  },
+  "plain": "a:\n  - ---\n",
+  "bruno": "a:\n  - ---\n"
+ },
+ {
+  "name": "seq78",
+  "value": {
+   "a": [
+    "--- x"
+   ]
+  },
+  "plain": "a:\n  - --- x\n",
+  "bruno": "a:\n  - --- x\n"
+ },
+ {
+  "name": "seq79",
+  "value": {
+   "a": [
+    "x\n---\ny"
+   ]
+  },
+  "plain": "a:\n  - |-\n    x\n    ---\n    y\n",
+  "bruno": "a:\n  - |-\n    x\n    ---\n    y\n"
+ },
+ {
+  "name": "seq80",
+  "value": {
+   "a": [
+    "..."
+   ]
+  },
+  "plain": "a:\n  - ...\n",
+  "bruno": "a:\n  - ...\n"
+ },
+ {
+  "name": "seq81",
+  "value": {
+   "a": [
+    "%YAML"
+   ]
+  },
+  "plain": "a:\n  - \"%YAML\"\n",
+  "bruno": "a:\n  - \"%YAML\"\n"
+ },
+ {
+  "name": "seq82",
+  "value": {
+   "a": [
+    "a: b\nc"
+   ]
+  },
+  "plain": "a:\n  - |-\n    a: b\n    c\n",
+  "bruno": "a:\n  - |-\n    a: b\n    c\n"
+ },
+ {
+  "name": "seq83",
+  "value": {
+   "a": [
+    "trailing nl only\n"
+   ]
+  },
+  "plain": "a:\n  - |\n    trailing nl only\n",
+  "bruno": "a:\n  - |\n    trailing nl only\n"
+ },
+ {
+  "name": "seq84",
+  "value": {
+   "a": [
+    "\n"
+   ]
+  },
+  "plain": "a:\n  - |+\n    \n",
+  "bruno": "a:\n  - |+\n    \n"
+ },
+ {
+  "name": "seq85",
+  "value": {
+   "a": [
+    "\n\n"
+   ]
+  },
+  "plain": "a:\n  - |+\n    \n\n",
+  "bruno": "a:\n  - |+\n    \n\n"
+ },
+ {
+  "name": "seq86",
+  "value": {
+   "a": [
+    "short\u0001\nq"
+   ]
+  },
+  "plain": "a:\n  - \"short\\x01\\nq\"\n",
+  "bruno": "a:\n  - \"short\\x01\\nq\"\n"
+ },
+ {
+  "name": "seq87",
+  "value": {
+   "a": [
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0001\nyyyyyyyyyy"
+   ]
+  },
+  "plain": "a:\n  - \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\x01\n\n    yyyyyyyyyy\"\n",
+  "bruno": "a:\n  - \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\x01\n\n    yyyyyyyyyy\"\n"
+ },
+ {
+  "name": "seq88",
+  "value": {
+   "a": [
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0001\n\n\nyyy"
+   ]
+  },
+  "plain": "a:\n  - \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\x01\n\n\n\n    yyy\"\n",
+  "bruno": "a:\n  - \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\x01\n\n\n\n    yyy\"\n"
+ },
+ {
+  "name": "seq89",
+  "value": {
+   "a": [
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0001\n \u0002"
+   ]
+  },
+  "plain": "a:\n  - \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\x01\n\n    \\ \\x02\"\n",
+  "bruno": "a:\n  - \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\x01\n\n    \\ \\x02\"\n"
+ },
+ {
+  "name": "seq90",
+  "value": {
+   "a": [
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx \n\u0001y"
+   ]
+  },
+  "plain": "a:\n  - \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\ \n\n    \\x01y\"\n",
+  "bruno": "a:\n  - \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\ \n\n    \\x01y\"\n"
+ },
+ {
+  "name": "seq91",
+  "value": {
+   "a": [
+    " ls"
+   ]
+  },
+  "plain": "a:\n  -  ls\n",
+  "bruno": "a:\n  -  ls\n"
+ },
+ {
+  "name": "nested",
+  "value": {
+   "a": [
+    {
+     "b": 1,
+     "c": [
+      1,
+      2
+     ]
+    },
+    [
+     3,
+     4
+    ]
+   ],
+   "d": {
+    "e": {
+     "f": null
+    }
+   },
+   "g": [],
+   "h": {},
+   "i": [
+    [],
+    {}
+   ],
+   "j": [
+    {
+     "k": "multi\nline"
+    }
+   ]
+  },
+  "plain": "a:\n  - b: 1\n    c:\n      - 1\n      - 2\n  - - 3\n    - 4\nd:\n  e:\n    f: null\ng: []\nh: {}\ni:\n  - []\n  - {}\nj:\n  - k: |-\n      multi\n      line\n",
+  "bruno": "a:\n  - b: 1\n    c:\n      - 1\n      - 2\n  - - 3\n    - 4\nd:\n  e:\n    f: null\ng: []\nh: {}\ni:\n  - []\n  - {}\nj:\n  - k: |-\n      multi\n      line\n"
+ },
+ {
+  "name": "numbers",
+  "value": {
+   "a": 1.5,
+   "b": 1e+21,
+   "c": 100,
+   "d": 0.1,
+   "e": 1.5e-7,
+   "f": 123456789012,
+   "g": -2.5,
+   "h": 0
+  },
+  "plain": "a: 1.5\nb: 1e+21\nc: 100\nd: 0.1\ne: 1.5e-7\nf: 123456789012\ng: -2.5\nh: 0\n",
+  "bruno": "a: 1.5\nb: 1e+21\nc: 100\nd: 0.1\ne: 1.5e-7\nf: 123456789012\ng: -2.5\nh: 0\n"
+ },
+ {
+  "name": "rootseq_in_map",
+  "value": {
+   "list": [
+    1,
+    "two",
+    true,
+    null,
+    3.25
+   ]
+  },
+  "plain": "list:\n  - 1\n  - two\n  - true\n  - null\n  - 3.25\n",
+  "bruno": "list:\n  - 1\n  - two\n  - true\n  - null\n  - 3.25\n"
+ },
+ {
+  "name": "block_in_seq",
+  "value": {
+   "s": [
+    "a\nb",
+    " lead\nx",
+    "x\n\n"
+   ]
+  },
+  "plain": "s:\n  - |-\n    a\n    b\n  - |2-\n     lead\n    x\n  - |+\n    x\n\n",
+  "bruno": "s:\n  - |-\n    a\n    b\n  - |2-\n     lead\n    x\n  - |+\n    x\n\n"
+ },
+ {
+  "name": "deep",
+  "value": {
+   "a": {
+    "b": {
+     "c": {
+      "d": [
+       "x",
+       {
+        "e": "y\nz"
+       }
+      ]
+     }
+    }
+   }
+  },
+  "plain": "a:\n  b:\n    c:\n      d:\n        - x\n        - e: |-\n            y\n            z\n",
+  "bruno": "a:\n  b:\n    c:\n      d:\n        - x\n        - e: |-\n            y\n            z\n"
+ },
+ {
+  "name": "bruno_request",
+  "value": {
+   "info": {
+    "name": "Create User",
+    "type": "http",
+    "seq": 1
+   },
+   "http": {
+    "method": "POST",
+    "url": "{{baseUrl}}/users",
+    "headers": [
+     {
+      "name": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "body": {
+     "type": "json",
+     "data": "{\n  \"name\": \"{{$randomFirstName}}\"\n}"
+    },
+    "auth": "inherit"
+   },
+   "runtime": {
+    "scripts": [
+     {
+      "type": "tests",
+      "code": "test(\"ok\", function() {\n  expect(res.getStatus()).to.equal(200);\n});"
+     }
+    ],
+    "assertions": [
+     {
+      "expression": "res.status",
+      "operator": "eq",
+      "value": "200"
+     }
+    ]
+   },
+   "settings": {
+    "encodeUrl": true,
+    "timeout": 0,
+    "followRedirects": true,
+    "maxRedirects": 5
+   },
+   "docs": "# Title\n\nText"
+  },
+  "plain": "info:\n  name: Create User\n  type: http\n  seq: 1\nhttp:\n  method: POST\n  url: \"{{baseUrl}}/users\"\n  headers:\n    - name: Content-Type\n      value: application/json\n  body:\n    type: json\n    data: |-\n      {\n        \"name\": \"{{$randomFirstName}}\"\n      }\n  auth: inherit\nruntime:\n  scripts:\n    - type: tests\n      code: |-\n        test(\"ok\", function() {\n          expect(res.getStatus()).to.equal(200);\n        });\n  assertions:\n    - expression: res.status\n      operator: eq\n      value: \"200\"\nsettings:\n  encodeUrl: true\n  timeout: 0\n  followRedirects: true\n  maxRedirects: 5\ndocs: |-\n  # Title\n\n  Text\n",
+  "bruno": "info:\n  name: Create User\n  type: http\n  seq: 1\n\nhttp:\n  method: POST\n  url: \"{{baseUrl}}/users\"\n  headers:\n    - name: Content-Type\n      value: application/json\n  body:\n    type: json\n    data: |-\n      {\n        \"name\": \"{{$randomFirstName}}\"\n      }\n  auth: inherit\n\nruntime:\n  scripts:\n    - type: tests\n      code: |-\n        test(\"ok\", function() {\n          expect(res.getStatus()).to.equal(200);\n        });\n  assertions:\n    - expression: res.status\n      operator: eq\n      value: \"200\"\n\nsettings:\n  encodeUrl: true\n  timeout: 0\n  followRedirects: true\n  maxRedirects: 5\n\ndocs: |-\n  # Title\n\n  Text\n"
+ }
+]

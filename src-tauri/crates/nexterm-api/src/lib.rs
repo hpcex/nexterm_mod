@@ -1,0 +1,5 @@
+//! The API workbench engine (Issue #34), shared by the app and the command line runner.
+//! No Tauri here: connections come in through [`net::Connector`], secrets and storage
+//! locations from the caller.
+
+pub mod yaml;
