@@ -8,7 +8,7 @@ use nexterm_api::http::{ClientConfig, DomainIdentity, ResponseBody};
 use nexterm_api::model::{Environment, Variable};
 use nexterm_api::net::TlsOptions;
 use nexterm_api::prepare::{environment_vars, RequestView};
-use nexterm_api::run::{self, RunInput, RunSummary};
+use nexterm_api::run::{self, AuthHooks, RunInput, RunSummary};
 use nexterm_api::vars::{Interpolator, Scopes};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -346,6 +346,7 @@ fn base_scopes(s: &CollectionState, environment: Option<&str>) -> (Scopes, Vec<E
         environment: environment_vars(&chain, &secrets),
         runtime: s.runtime_vars.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         process_env: run::process_env(s.collection.root(), &chain),
+        oauth2: nexterm_api::auth::oauth2_variables(&super::oauth::CollectionTokens { key: s.key.clone() }),
         ..Default::default()
     };
     (scopes, chain)
@@ -394,6 +395,7 @@ pub async fn api_send(app: AppHandle, ctx: State<'_, AppContext>, instance_id: S
     let s = ctx.apis.by_root(&args.root).map_err(err)?;
     let item_ctx = run::item_context(&s.collection, &args.path, args.item.clone()).map_err(err)?;
     let (scopes, chain) = base_scopes(&s, args.environment.as_deref());
+    let hooks = auth_hooks(&app, &s);
     let sink: Arc<dyn TerminalSink> = Arc::new(TauriSink { app });
     let connector = match ctx.apis.connector(&instance_id, sink).await {
         Ok(c) => c,
@@ -424,7 +426,7 @@ pub async fn api_send(app: AppHandle, ctx: State<'_, AppContext>, instance_id: S
         ctx.apis.finish(&instance_id, &args.request_id);
         return Err(err(e));
     }
-    let out = run::run_http(RunInput { ctx: item_ctx, scopes, client }).await;
+    let out = run::run_http(RunInput { ctx: item_ctx, scopes, client, auth: hooks }).await;
     ctx.apis.finish(&instance_id, &args.request_id);
     if out.summary.error.as_deref().is_some_and(|e| e.contains("跳板机") || e.contains("节点")) {
         ctx.apis.reset_connector(&instance_id);
@@ -545,4 +547,72 @@ pub fn api_variables(ctx: State<'_, AppContext>, args: SendArgs) -> Result<Vec<S
         list("runtime", &scopes.runtime, &[]),
         list("processEnv", &process, &[]),
     ])
+}
+
+fn auth_hooks(app: &AppHandle, s: &CollectionState) -> AuthHooks {
+    AuthHooks {
+        oauth2: Arc::new(super::oauth::CollectionTokens { key: s.key.clone() }),
+        interactive: Some(Arc::new(super::oauth::WindowAuthorizer { app: app.clone() })),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OAuth2Args {
+    pub root: String,
+    /// The request (or folder / collection file) the auth belongs to, for its variables.
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub environment: Option<String>,
+    /// The OAuth 2 auth object as in the file (variables not yet replaced).
+    pub auth: Value,
+    /// `fetch`, `refresh` or `clear`.
+    pub action: String,
+}
+
+/// "Get access token" / "Refresh" / "Clear" of an OAuth 2 auth form. Returns the stored
+/// credentials (token response) after fetching or refreshing.
+#[tauri::command]
+pub async fn api_oauth2(app: AppHandle, ctx: State<'_, AppContext>, instance_id: String, args: OAuth2Args) -> Result<Value, String> {
+    let s = ctx.apis.by_root(&args.root).map_err(err)?;
+    let (base, _) = base_scopes(&s, args.environment.as_deref());
+    let scopes = if args.path.ends_with(".yml") && !args.path.ends_with(nexterm_api::collection::FOLDER_FILE) && args.path != nexterm_api::collection::ROOT_FILE {
+        run::item_context(&s.collection, &args.path, None).map(|c| nexterm_api::prepare::scopes(&c, &base)).unwrap_or(base)
+    } else {
+        base
+    };
+    let mut interp = Interpolator::new(&scopes);
+    let auth = nexterm_api::prepare::interpolate_value(&args.auth, &mut interp);
+    let hooks = auth_hooks(&app, &s);
+    if args.action == "clear" {
+        nexterm_api::auth::oauth2_clear(&auth, hooks.oauth2.as_ref()).map_err(err)?;
+        return Ok(Value::Null);
+    }
+    let sink: Arc<dyn TerminalSink> = Arc::new(TauriSink { app });
+    let connector = ctx.apis.connector(&instance_id, sink).await.map_err(err)?;
+    let mut client = ClientConfig::new(connector);
+    client.cookies = Some(Arc::clone(&s.cookies));
+    let cx = nexterm_api::auth::AuthContext {
+        client: &client,
+        oauth2: hooks.oauth2.as_ref(),
+        interactive: hooks.interactive.as_deref(),
+        collection_dir: Some(s.collection.root()),
+    };
+    let result = if args.action == "refresh" {
+        nexterm_api::auth::oauth2_refresh_token(&auth, &cx).await
+    } else {
+        nexterm_api::auth::oauth2_fetch_token(&auth, &cx).await
+    }
+    .map_err(err)?;
+    Ok(result.credentials.map(|c| c.credentials).unwrap_or(Value::Null))
+}
+
+/// Stored OAuth 2 tokens of a collection.
+#[tauri::command]
+pub fn api_oauth2_list(ctx: State<'_, AppContext>, root: String) -> Result<Vec<Value>, String> {
+    use nexterm_api::auth::OAuth2Store;
+    let s = ctx.apis.by_root(&root).map_err(err)?;
+    let store = super::oauth::CollectionTokens { key: s.key.clone() };
+    Ok(store.list().into_iter().map(|c| serde_json::json!({ "url": c.url, "credentialsId": c.credentials_id, "credentials": c.credentials })).collect())
 }

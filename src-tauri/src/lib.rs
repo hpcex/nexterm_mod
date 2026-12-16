@@ -2670,6 +2670,8 @@ pub fn run() {
             api::commands::api_response_save,
             api::commands::api_prepare,
             api::commands::api_variables,
+            api::commands::api_oauth2,
+            api::commands::api_oauth2_list,
             files_disconnect,
             transfer_enqueue,
             transfer_list,

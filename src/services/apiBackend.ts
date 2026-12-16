@@ -70,6 +70,10 @@ export const apiBackend = {
   saveResponse: (responseId: string, path: string) => call<void>("api_response_save", { responseId, path }),
   prepare: (args: ApiSendArgs) => call<{ request: ApiRequestView; unresolved: string[] }>("api_prepare", { args: { requestId: "", ...args } }),
   variables: (args: ApiSendArgs) => call<ApiScopeVars[]>("api_variables", { args: { requestId: "", ...args } }),
+  /** OAuth 2 "Get access token" / "Refresh" / "Clear" for an auth form (`path`: the file it is in). */
+  oauth2: (instanceId: string, args: { root: string; path: string; environment?: string; auth: ApiJson; action: "fetch" | "refresh" | "clear" }) =>
+    call<Record<string, unknown> | null>("api_oauth2", { instanceId, args }),
+  oauth2List: (root: string) => call<{ url: string; credentialsId: string; credentials: Record<string, unknown> }[]>("api_oauth2_list", { root }),
   /** A collection changed on disk (edited elsewhere, git pull): its root. */
   onCollectionChanged: (cb: (root: string) => void): Promise<UnlistenFn> => {
     if (!tauri()) return Promise.resolve(() => undefined);

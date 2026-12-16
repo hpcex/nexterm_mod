@@ -9,6 +9,9 @@ use anyhow::{anyhow, Result};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use std::sync::Arc;
+
+use crate::auth::{self, AuthContext, OAuth2Interactive, OAuth2Store};
 use crate::collection::{Collection, FOLDER_FILE, ROOT_FILE};
 use crate::http::{execute, ClientConfig, Exchange, HttpResponse};
 use crate::model::Environment;
@@ -101,6 +104,21 @@ pub struct RunInput {
     /// and request variables are added from `ctx`.
     pub scopes: Scopes,
     pub client: ClientConfig,
+    pub auth: AuthHooks,
+}
+
+/// What authentication needs from the caller.
+#[derive(Clone)]
+pub struct AuthHooks {
+    pub oauth2: Arc<dyn OAuth2Store>,
+    /// Opens a browser for OAuth 2 authorization code / implicit; `None` where there is none.
+    pub interactive: Option<Arc<dyn OAuth2Interactive>>,
+}
+
+impl Default for AuthHooks {
+    fn default() -> Self {
+        Self { oauth2: Arc::new(auth::MemoryOAuth2Store::default()), interactive: None }
+    }
 }
 
 pub struct RunOutput {
@@ -136,7 +154,7 @@ pub fn prepare_only(ctx: &ItemContext, scopes: &Scopes) -> Result<(RequestView, 
 
 /// Sends an HTTP / GraphQL request.
 pub async fn run_http(input: RunInput) -> RunOutput {
-    let RunInput { ctx, scopes, mut client } = input;
+    let RunInput { ctx, scopes, mut client, auth: hooks } = input;
     let Some(draft) = prepare::draft(&ctx) else {
         return RunOutput { summary: summary_of(None, vec![], None, Some("不是 HTTP / GraphQL 请求".into())), response: None };
     };
@@ -146,13 +164,6 @@ pub async fn run_http(input: RunInput) -> RunOutput {
         Ok(p) => p,
         Err(e) => return RunOutput { summary: summary_of(None, interp.take_unresolved(), None, Some(format!("{e:#}"))), response: None },
     };
-    if !prepared.auth.is_null() {
-        let kind = prepared.auth.get("type").and_then(Value::as_str).unwrap_or("?").to_string();
-        return RunOutput {
-            summary: summary_of(Some(prepared.view), prepared.unresolved, None, Some(format!("暂不支持此认证方式：{kind}"))),
-            response: None,
-        };
-    }
     let s = &prepared.settings;
     if s.timeout_ms > 0 {
         client.timeout = Some(Duration::from_millis(s.timeout_ms));
@@ -162,11 +173,38 @@ pub async fn run_http(input: RunInput) -> RunOutput {
     client.forward_authorization = s.forward_authorization_header;
     client.http_version = s.http_version.clone();
     client.omit_headers.extend(s.omit_headers.iter().cloned());
-    match execute(&client, prepared.request.clone(), None).await {
-        Ok(resp) => {
-            let summary = summary_of(Some(prepared.view), prepared.unresolved, Some(&resp), None);
+    if let Some(v) = auth::required_http_version(&prepared.auth) {
+        client.http_version = v.into();
+    }
+    // Auth that signs the final request or fetches tokens (digest / NTLM answer challenges).
+    let mut request = prepared.request.clone();
+    let mut token_exchanges = Vec::new();
+    let mut challenge = None;
+    if !prepared.auth.is_null() {
+        let cx = AuthContext { client: &client, oauth2: hooks.oauth2.as_ref(), interactive: hooks.interactive.as_deref(), collection_dir: Some(&ctx.collection_dir) };
+        match auth::apply_detailed(&prepared.auth, &mut request, &cx).await {
+            Ok(applied) => {
+                challenge = applied.challenge;
+                token_exchanges = applied.exchanges;
+            }
+            Err(e) => {
+                return RunOutput { summary: summary_of(Some(prepared.view), prepared.unresolved, None, Some(format!("认证失败：{e:#}"))), response: None };
+            }
+        }
+    }
+    // The view shows what was really sent (signature, token).
+    let mut view = prepared.view.clone();
+    view.url = request.url.clone();
+    view.headers = request.headers.iter().map(|(k, v)| prepare::NameValue { name: k.clone(), value: v.clone() }).collect();
+    match execute(&client, request, challenge).await {
+        Ok(mut resp) => {
+            if !token_exchanges.is_empty() {
+                token_exchanges.append(&mut resp.exchanges);
+                resp.exchanges = token_exchanges;
+            }
+            let summary = summary_of(Some(view), prepared.unresolved, Some(&resp), None);
             RunOutput { summary, response: Some(resp) }
         }
-        Err(e) => RunOutput { summary: summary_of(Some(prepared.view), prepared.unresolved, None, Some(format!("{e:#}"))), response: None },
+        Err(e) => RunOutput { summary: summary_of(Some(view), prepared.unresolved, None, Some(format!("{e:#}"))), response: None },
     }
 }
