@@ -2672,6 +2672,7 @@ pub fn run() {
             api::commands::api_variables,
             api::commands::api_oauth2,
             api::commands::api_oauth2_list,
+            api::commands::api_graphql_schema,
             api::streams::api_grpc_describe,
             api::streams::api_grpc_template,
             api::streams::api_grpc_start,

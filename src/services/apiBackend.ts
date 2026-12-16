@@ -81,6 +81,8 @@ export const apiBackend = {
   oauth2: (instanceId: string, args: { root: string; path: string; environment?: string; auth: ApiJson; action: "fetch" | "refresh" | "clear" }) =>
     call<Record<string, unknown> | null>("api_oauth2", { instanceId, args }),
   oauth2List: (root: string) => call<{ url: string; credentialsId: string; credentials: Record<string, unknown> }[]>("api_oauth2_list", { root }),
+  /** A GraphQL schema by introspection (the `data` of the response: `{ __schema }`). */
+  graphqlSchema: (instanceId: string, args: ApiSendArgs) => call<Record<string, unknown>>("api_graphql_schema", { instanceId, args: { requestId: "", ...args } }),
   // ---- gRPC (args: the request, with unsaved edits as `item`)
   /** Services from server reflection or the `.proto` files (`source` forces one). */
   grpcDescribe: (instanceId: string, args: ApiSendArgs, source?: "reflection" | "proto") =>

@@ -647,3 +647,45 @@ fn stream_events(client: &mut ClientConfig, events: tauri::ipc::Channel<Value>) 
         }
     }));
 }
+
+/// The standard introspection query (graphql-js `getIntrospectionQuery()` with descriptions).
+const INTROSPECTION_QUERY: &str = "query IntrospectionQuery { __schema { queryType { name } mutationType { name } subscriptionType { name } types { ...FullType } directives { name description locations args { ...InputValue } } } } fragment FullType on __Type { kind name description fields(includeDeprecated: true) { name description args { ...InputValue } type { ...TypeRef } isDeprecated deprecationReason } inputFields { ...InputValue } interfaces { ...TypeRef } enumValues(includeDeprecated: true) { name description isDeprecated deprecationReason } possibleTypes { ...TypeRef } } fragment InputValue on __InputValue { name description type { ...TypeRef } defaultValue } fragment TypeRef on __Type { kind name ofType { kind name ofType { kind name ofType { kind name ofType { kind name ofType { kind name ofType { kind name ofType { kind name } } } } } } } }";
+
+/// Fetches a GraphQL schema by introspection, through the request's URL, headers, auth and
+/// route. Returns the `data` of the response (`{ __schema }`).
+#[tauri::command]
+pub async fn api_graphql_schema(app: AppHandle, ctx: State<'_, AppContext>, instance_id: String, args: SendArgs) -> Result<Value, String> {
+    let s = ctx.apis.by_root(&args.root).map_err(err)?;
+    let mut item = match args.item.clone() {
+        Some(i) => i,
+        None => s.collection.read(&args.path).map_err(err)?.node.to_json(),
+    };
+    let block = item.get_mut("graphql").and_then(Value::as_object_mut).ok_or("不是 GraphQL 请求")?;
+    block.insert("method".into(), Value::String("POST".into()));
+    block.insert("body".into(), serde_json::json!({ "query": INTROSPECTION_QUERY, "variables": "" }));
+    let mut item_ctx = run::item_context(&s.collection, &args.path, Some(item)).map_err(err)?;
+    // Scripts and assertions of the request are not for this.
+    if let Some(o) = item_ctx.item.as_object_mut() {
+        o.remove("runtime");
+    }
+    let (scopes, chain) = base_scopes(&s, args.environment.as_deref());
+    let hooks = auth_hooks(&app, &s);
+    let sink: Arc<dyn TerminalSink> = Arc::new(TauriSink { app });
+    let connector = ctx.apis.connector(&instance_id, sink).await.map_err(|e| format!("无法建立网络路由：{e:#}"))?;
+    let mut client = ClientConfig::new(connector);
+    client.cookies = Some(Arc::clone(&s.cookies));
+    tls_setup(&s, &chain, &scopes, &mut client).map_err(err)?;
+    let out = run::run_http(RunInput { ctx: item_ctx, scopes, client, auth: hooks }).await;
+    if let Some(e) = out.summary.error {
+        return Err(e);
+    }
+    let resp = out.response.ok_or("没有响应")?;
+    let body = resp.bytes().ok_or("响应太大")?;
+    let json: Value = serde_json::from_slice(body).map_err(|_| format!("服务器没有返回 JSON（HTTP {}）", resp.status))?;
+    if let Some(errors) = json.get("errors").filter(|e| e.as_array().is_some_and(|a| !a.is_empty())) {
+        if json.get("data").is_none_or(Value::is_null) {
+            return Err(format!("内省查询失败：{}", errors));
+        }
+    }
+    json.get("data").cloned().filter(|d| d.get("__schema").is_some()).ok_or_else(|| format!("内省查询没有返回 schema（HTTP {}）", resp.status))
+}
