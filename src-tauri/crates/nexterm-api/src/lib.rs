@@ -11,6 +11,7 @@ pub mod net;
 pub mod prepare;
 pub mod run;
 pub mod runner;
+pub mod script;
 pub mod sse;
 pub mod vars;
 pub mod ws;
