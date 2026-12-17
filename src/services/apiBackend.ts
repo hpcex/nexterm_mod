@@ -110,6 +110,11 @@ export const apiBackend = {
   wsSend: (id: string, kind: "text" | "json" | "xml" | "binary", data: string) => call<void>("api_ws_send", { id, kind, data }),
   wsPing: (id: string) => call<void>("api_ws_ping", { id }),
   wsClose: (id: string, code?: number, reason?: string) => call<void>("api_ws_close", { id, code: code ?? null, reason: reason ?? null }),
+  // ---- temporary forwards: open a remote service in the browser through the pane's route
+  forwardStart: (instanceId: string, url: string) =>
+    call<{ id: string; target: string; localPort: number; localUrl?: string }>("api_forward_start", { instanceId, url }),
+  forwardList: (instanceId: string) => call<{ id: string; target: string; localPort: number }[]>("api_forward_list", { instanceId }),
+  forwardStop: (id: string) => call<void>("api_forward_stop", { id }),
   // ---- collection trust (scripts of collections in folders of the user's)
   trust: (root: string) => call<ApiTrustState>("api_trust_get", { root }),
   setTrust: (root: string, trusted: boolean) => call<void>("api_trust_set", { root, trusted }),
