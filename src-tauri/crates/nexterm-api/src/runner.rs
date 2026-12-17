@@ -68,6 +68,9 @@ pub struct RunnerResult {
     pub items: Vec<ItemResult>,
     /// Stopped early (bail, or cancelled).
     pub stopped: bool,
+    /// Variables the run's scripts and actions changed.
+    #[serde(skip)]
+    pub changes: crate::script::VarChanges,
 }
 
 /// The runnable requests under `folder`, in the tree's order.
@@ -127,11 +130,13 @@ pub fn read_data_file(path: &std::path::Path) -> Result<Vec<Map<String, Value>>>
 /// Runs the requests. `scopes(env)` gives the base variables (global, environment, process.env,
 /// OAuth 2); runtime variables carry over between requests. `client()` builds a fresh client
 /// (route, cookies, TLS) per request; `progress` sees each result as it comes.
+#[allow(clippy::too_many_arguments)]
 pub async fn run_collection(
     collection: &Collection,
     opts: &RunnerOptions,
     environment: Option<&str>,
-    base: Scopes,
+    mut base: Scopes,
+    scripts: bool,
     client: &(dyn Fn() -> ClientConfig + Send + Sync),
     auth: AuthHooks,
     cancelled: &(dyn Fn() -> bool + Send + Sync),
@@ -154,12 +159,15 @@ pub async fn run_collection(
     };
     let mut runtime = base.runtime.clone();
     'outer: for (i, row) in iterations.iter().enumerate() {
-        for (n, (path, name)) in list.iter().enumerate() {
+        let mut n = 0usize;
+        while n < list.len() {
+            let (path, name) = &list[n];
+            n += 1;
             if cancelled() {
                 result.stopped = true;
                 break 'outer;
             }
-            if (i > 0 || n > 0) && !opts.delay.is_zero() {
+            if (i > 0 || n > 1) && !opts.delay.is_zero() {
                 tokio::time::sleep(opts.delay).await;
             }
             let mut scopes = base.clone();
@@ -183,9 +191,23 @@ pub async fn run_collection(
                     continue;
                 }
             };
-            let out = run::run_http(RunInput { ctx: item_ctx, scopes, client: client(), auth: auth.clone() }).await;
+            let setup = run::ScriptSetup {
+                enabled: scripts,
+                path: path.clone(),
+                env_name: environment.map(str::to_string),
+                collection_name: snapshot.name.clone(),
+                mode: crate::script::ExecutionMode::Runner,
+                hooks: Default::default(),
+            };
+            let out = run::run_http(RunInput { ctx: item_ctx, scopes, client: client(), auth: auth.clone(), script: setup }).await;
+            out.changes.environment.apply(&mut base.environment);
+            out.changes.global.apply(&mut base.global);
+            result.changes.merge(&out.changes);
             let s = out.summary;
             runtime = s.runtime_after.clone().unwrap_or(runtime);
+            if s.next.as_deref() == Some("skip") {
+                continue;
+            }
             let tests: Vec<TestOutcome> = s.tests.iter().map(|t| TestOutcome { name: t.name.clone(), passed: t.passed, error: t.error.clone() }).collect();
             let passed = s.error.is_none() && tests.iter().all(|t| t.passed);
             let r = ItemResult {
@@ -211,9 +233,18 @@ pub async fn run_collection(
                 result.stopped = true;
                 break 'outer;
             }
-            if s.next.as_deref() == Some("stop") {
-                result.stopped = true;
-                break 'outer;
+            match s.next.as_deref() {
+                Some("stop") => {
+                    result.stopped = true;
+                    break 'outer;
+                }
+                // bru.runner.setNextRequest(name): jump to it (by name or path) in this iteration.
+                Some(next) if next != "skip" => {
+                    if let Some(j) = list.iter().position(|(p, nm)| nm == next || p == next || p.trim_end_matches(".yml") == next) {
+                        n = j;
+                    }
+                }
+                _ => {}
             }
         }
     }

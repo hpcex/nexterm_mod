@@ -343,7 +343,13 @@ pub(crate) fn base_scopes(s: &CollectionState, environment: Option<&str>) -> (Sc
     let secrets = environment.map(|e| store::secrets(&s.key, e)).unwrap_or_default();
     let scopes = Scopes {
         global: store::global_values(),
-        environment: environment_vars(&chain, &secrets),
+        environment: {
+            let mut e = environment_vars(&chain, &secrets);
+            if let Some(o) = environment.and_then(|n| s.env_overrides.lock().unwrap_or_else(|e| e.into_inner()).get(n).cloned()) {
+                e.extend(o);
+            }
+            e
+        },
         runtime: s.runtime_vars.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         process_env: run::process_env(s.collection.root(), &chain),
         oauth2: nexterm_api::auth::oauth2_variables(&super::oauth::CollectionTokens { key: s.key.clone() }),
@@ -434,7 +440,9 @@ pub async fn api_send(app: AppHandle, ctx: State<'_, AppContext>, instance_id: S
         return Err(err(e));
     }
     let name = item_ctx.item.pointer("/info/name").and_then(Value::as_str).unwrap_or("").to_string();
-    let out = run::run_http(RunInput { ctx: item_ctx, scopes, client, auth: hooks }).await;
+    let setup = script_setup(&s, &args.path, args.environment.as_deref(), nexterm_api::script::ExecutionMode::Standalone);
+    let out = run::run_http(RunInput { ctx: item_ctx, scopes, client, auth: hooks, script: setup }).await;
+    s.apply_changes(args.environment.as_deref(), &out.changes);
     ctx.apis.finish(&instance_id, &args.request_id);
     if out.summary.error.as_deref().is_some_and(|e| e.contains("跳板机") || e.contains("节点")) {
         ctx.apis.reset_connector(&instance_id);
@@ -694,7 +702,7 @@ pub async fn api_graphql_schema(app: AppHandle, ctx: State<'_, AppContext>, inst
     let mut client = ClientConfig::new(connector);
     client.cookies = Some(Arc::clone(&s.cookies));
     tls_setup(&s, &chain, &scopes, &mut client).map_err(err)?;
-    let out = run::run_http(RunInput { ctx: item_ctx, scopes, client, auth: hooks }).await;
+    let out = run::run_http(RunInput { ctx: item_ctx, scopes, client, auth: hooks, script: Default::default() }).await;
     if let Some(e) = out.summary.error {
         return Err(e);
     }
@@ -974,4 +982,132 @@ pub fn api_read_folder(folder: String) -> Result<Vec<Value>, String> {
         }
     }
     Ok(out)
+}
+
+/// Scripts of the request run when the collection is trusted (`trust.rs`).
+pub(crate) fn script_setup(s: &CollectionState, path: &str, environment: Option<&str>, mode: nexterm_api::script::ExecutionMode) -> run::ScriptSetup {
+    run::ScriptSetup {
+        enabled: super::trust::trusted(&s.key),
+        path: path.to_string(),
+        env_name: environment.map(str::to_string),
+        collection_name: s.collection.snapshot().map(|sn| sn.name).unwrap_or_default(),
+        mode,
+        hooks: Default::default(),
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrustState {
+    pub trusted: bool,
+    /// The collection has script code (so trusting it matters).
+    pub has_scripts: bool,
+    pub managed: bool,
+}
+
+#[tauri::command]
+pub fn api_trust_get(ctx: State<'_, AppContext>, root: String) -> Result<TrustState, String> {
+    let s = ctx.apis.by_root(&root).map_err(err)?;
+    Ok(TrustState { trusted: super::trust::trusted(&s.key), has_scripts: super::trust::has_scripts(&s.collection), managed: s.key.starts_with("id:") })
+}
+
+#[tauri::command]
+pub fn api_trust_set(ctx: State<'_, AppContext>, root: String, trusted: bool) -> Result<(), String> {
+    let s = ctx.apis.by_root(&root).map_err(err)?;
+    super::trust::set(&s.key, trusted);
+    Ok(())
+}
+
+// ---- collection runner ----
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerArgs {
+    pub root: String,
+    #[serde(default)]
+    pub folder: String,
+    #[serde(default)]
+    pub environment: Option<String>,
+    #[serde(default)]
+    pub iterations: Option<u32>,
+    /// A CSV or JSON data file: one iteration per row.
+    #[serde(default)]
+    pub data_file: Option<String>,
+    #[serde(default)]
+    pub delay_ms: Option<u64>,
+    #[serde(default)]
+    pub bail: bool,
+    #[serde(default)]
+    pub include_tags: Vec<String>,
+    #[serde(default)]
+    pub exclude_tags: Vec<String>,
+    #[serde(default)]
+    pub run_id: String,
+}
+
+static LAST_RUNS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, nexterm_api::runner::RunnerResult>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Runs a folder (or the collection); each request's result arrives on `events` as it ends.
+#[tauri::command]
+pub async fn api_runner_start(app: AppHandle, ctx: State<'_, AppContext>, instance_id: String, args: RunnerArgs, events: tauri::ipc::Channel<Value>) -> Result<nexterm_api::runner::RunnerResult, String> {
+    use nexterm_api::runner::{read_data_file, run_collection, RunnerOptions};
+    let s = ctx.apis.by_root(&args.root).map_err(err)?;
+    let env = args.environment.clone().filter(|e| !e.is_empty());
+    let (scopes, chain) = base_scopes(&s, env.as_deref());
+    let sink: Arc<dyn TerminalSink> = Arc::new(TauriSink { app: app.clone() });
+    let connector = ctx.apis.connector(&instance_id, sink).await.map_err(|e| format!("无法建立网络路由：{e:#}"))?;
+    let mut template = ClientConfig::new(connector);
+    template.cookies = Some(Arc::clone(&s.cookies));
+    template.spill_dir = Some(super::spill_dir());
+    tls_setup(&s, &chain, &scopes, &mut template).map_err(err)?;
+    template.cancel = ctx.apis.start(&instance_id, &args.run_id);
+    let token = template.cancel.clone();
+    let data = match args.data_file.as_deref().filter(|d| !d.trim().is_empty()) {
+        Some(p) => read_data_file(std::path::Path::new(p)).map_err(err)?,
+        None => Vec::new(),
+    };
+    let opts = RunnerOptions {
+        folder: args.folder.clone(),
+        iterations: args.iterations.unwrap_or(1).max(1),
+        data,
+        delay: std::time::Duration::from_millis(args.delay_ms.unwrap_or(0)),
+        bail: args.bail,
+        include_tags: args.include_tags.clone(),
+        exclude_tags: args.exclude_tags.clone(),
+    };
+    let hooks = auth_hooks(&app, &s);
+    let template = Arc::new(template);
+    let make_client = {
+        let t = Arc::clone(&template);
+        move || {
+            let mut c = run::client_like(&t);
+            c.cancel = t.cancel.child_token();
+            c
+        }
+    };
+    let cancelled = { let t = token.clone(); move || t.is_cancelled() };
+    let progress = move |r: &nexterm_api::runner::ItemResult| {
+        let _ = events.send(serde_json::json!({ "type": "item", "item": r }));
+    };
+    let result = run_collection(&s.collection, &opts, env.as_deref(), scopes, super::trust::trusted(&s.key), &make_client, hooks, &cancelled, &progress).await;
+    ctx.apis.finish(&instance_id, &args.run_id);
+    let result = result.map_err(err)?;
+    s.apply_changes(env.as_deref(), &result.changes);
+    s.save_cookies();
+    LAST_RUNS.lock().unwrap_or_else(|e| e.into_inner()).insert(instance_id, result.clone());
+    Ok(result)
+}
+
+/// Writes the pane's last run as a report (`junit`, `html` or `json`).
+#[tauri::command]
+pub fn api_runner_report(instance_id: String, format: String, path: String) -> Result<(), String> {
+    let runs = LAST_RUNS.lock().unwrap_or_else(|e| e.into_inner());
+    let r = runs.get(&instance_id).ok_or("还没有运行结果")?;
+    let text = match format.as_str() {
+        "junit" => nexterm_api::runner::junit(r),
+        "html" => nexterm_api::runner::html(r),
+        _ => serde_json::to_string_pretty(r).unwrap_or_default(),
+    };
+    std::fs::write(&path, text).map_err(|e| e.to_string())
 }

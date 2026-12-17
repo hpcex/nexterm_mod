@@ -216,7 +216,9 @@ fn send_one(
         crate::api::commands::tls_setup(state, &chain, &scopes, &mut client).map_err(|e| format!("{e:#}"))?;
         // No browser logins from the agent: cached OAuth 2 tokens only.
         let hooks = AuthHooks { oauth2: Arc::new(crate::api::oauth::CollectionTokens { key: state.key.clone() }), interactive: None };
-        let out = run::run_http(RunInput { ctx: item_ctx, scopes, client, auth: hooks }).await;
+        let setup = crate::api::commands::script_setup(state, rel, environment, nexterm_api::script::ExecutionMode::Standalone);
+        let out = run::run_http(RunInput { ctx: item_ctx, scopes, client, auth: hooks, script: setup }).await;
+        state.apply_changes(environment, &out.changes);
         Ok::<_, String>(out)
     });
     ctx.apis.finish(pane, &request_id);

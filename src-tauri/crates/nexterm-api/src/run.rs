@@ -12,6 +12,7 @@ use serde_json::{Map, Value};
 use std::sync::Arc;
 
 use crate::auth::{self, AuthContext, OAuth2Interactive, OAuth2Store};
+use crate::script;
 use crate::collection::{Collection, FOLDER_FILE, ROOT_FILE};
 use crate::http::{execute, ClientConfig, Exchange, HttpResponse};
 use crate::model::Environment;
@@ -141,6 +142,7 @@ pub struct RunInput {
     pub scopes: Scopes,
     pub client: ClientConfig,
     pub auth: AuthHooks,
+    pub script: ScriptSetup,
 }
 
 /// What authentication needs from the caller.
@@ -157,9 +159,28 @@ impl Default for AuthHooks {
     }
 }
 
+/// How scripts run for a request.
+#[derive(Clone, Default)]
+pub struct ScriptSetup {
+    /// Run the collection's scripts (an untrusted collection: no; assertions and variable
+    /// actions still run, sandboxed).
+    pub enabled: bool,
+    /// The request's path in the collection (`users/create.yml`).
+    pub path: String,
+    pub env_name: Option<String>,
+    pub collection_name: String,
+    pub mode: script::ExecutionMode,
+    /// `bru.sendRequest` / `bru.runRequest` / cookies. A missing `send_request` is filled in
+    /// with one that goes through the request's own client settings.
+    pub hooks: script::ScriptHooks,
+}
+
 pub struct RunOutput {
     pub summary: RunSummary,
     pub response: Option<HttpResponse>,
+    /// Variables scripts and actions changed (the caller keeps runtime / environment / global
+    /// changes; environment names in `persist` are written to the environment file).
+    pub changes: script::VarChanges,
 }
 
 fn summary_of(request: Option<RequestView>, unresolved: Vec<String>, response: Option<&HttpResponse>, error: Option<String>) -> RunSummary {
@@ -194,27 +215,122 @@ pub fn prepare_only(ctx: &ItemContext, scopes: &Scopes) -> Result<(RequestView, 
     Ok((p.view, p.unresolved))
 }
 
-/// Sends an HTTP / GraphQL request.
+/// A client with the same route, TLS, cookies and cancellation, for requests scripts send.
+pub fn client_like(c: &ClientConfig) -> ClientConfig {
+    let mut n = ClientConfig::new(Arc::clone(&c.connector));
+    n.insecure = c.insecure;
+    n.roots = c.roots.clone();
+    n.identities = c.identities.clone();
+    n.cookies = c.cookies.clone();
+    n.spill_dir = c.spill_dir.clone();
+    n.cancel = c.cancel.child_token();
+    n
+}
+
+/// `bru.sendRequest` / `axios` through the request's client settings.
+fn send_hook(base: &ClientConfig) -> script::SendRequestHook {
+    let template = Arc::new(client_like(base));
+    Arc::new(move |req: script::ScriptHttpRequest| {
+        let mut c = client_like(&template);
+        if let Some(t) = req.timeout {
+            c.timeout = Some(t);
+        }
+        if let Some(m) = req.max_redirects {
+            c.max_redirects = m;
+        }
+        Box::pin(async move { execute(&c, req.request, None).await })
+    })
+}
+
+fn log_views(logs: &[script::ConsoleEntry], phase: &str) -> Vec<LogView> {
+    logs.iter()
+        .map(|l| LogView { level: serde_json::to_value(l.level).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_else(|| "log".into()), text: l.text.clone(), phase: phase.into() })
+        .collect()
+}
+
+fn test_views(tests: &[script::TestResult]) -> Vec<TestView> {
+    tests.iter().map(|t| TestView { name: t.name.clone(), passed: t.passed, error: t.error.clone() }).collect()
+}
+
+/// Sends an HTTP / GraphQL request: pre-request scripts, interpolation, auth, the exchange,
+/// then (Bruno's order) post-response variables, post-response scripts, assertions, tests.
 pub async fn run_http(input: RunInput) -> RunOutput {
-    let RunInput { ctx, scopes, mut client, auth: hooks } = input;
-    let Some(draft) = prepare::draft(&ctx) else {
-        return RunOutput { summary: summary_of(None, vec![], None, Some("不是 HTTP / GraphQL 请求".into())), response: None };
+    let RunInput { ctx, scopes: base, mut client, auth: hooks, script: setup } = input;
+    let mut changes = script::VarChanges::default();
+    let Some(mut draft) = prepare::draft(&ctx) else {
+        return RunOutput { summary: summary_of(None, vec![], None, Some("不是 HTTP / GraphQL 请求".into())), response: None, changes };
     };
-    let scopes = prepare::scopes(&ctx, &scopes);
+    let mut scopes = prepare::scopes(&ctx, &base);
+    let mut logs: Vec<LogView> = Vec::new();
+    let mut script_errors: Vec<String> = Vec::new();
+    let flow = script::ScriptFlow::of_collection(&ctx.root);
+    let mut script_hooks = setup.hooks.clone();
+    if script_hooks.send_request.is_none() {
+        script_hooks.send_request = Some(send_hook(&client));
+    }
+    if script_hooks.cookies.is_none() {
+        if let Some(jar) = &client.cookies {
+            script_hooks.cookies = Some(Arc::new(script::JarCookies(Arc::clone(jar))));
+        }
+    }
+    let mut env = script::ScriptEnv {
+        scopes: scopes.clone(),
+        env_name: setup.env_name.clone(),
+        collection_name: setup.collection_name.clone(),
+        collection_dir: Some(ctx.collection_dir.clone()),
+        request_name: ctx.item.pointer("/info/name").and_then(Value::as_str).unwrap_or("").to_string(),
+        request_tags: ctx.item.pointer("/info/tags").and_then(Value::as_array).map(|a| a.iter().filter_map(|t| t.as_str().map(str::to_string)).collect()).unwrap_or_default(),
+        execution_mode: setup.mode,
+        cancel: client.cancel.clone(),
+        ..Default::default()
+    };
+    let mut next: Option<String> = None;
+    let mut disable_json = false;
+    // Pre-request scripts.
+    if setup.enabled {
+        let blocks = script::ordered_blocks(&ctx, &setup.path, script::ScriptPhase::BeforeRequest, flow);
+        let pre = script::run_before_request(&blocks, &mut draft, &env, &script_hooks).await;
+        logs.extend(log_views(&pre.logs, "before-request"));
+        pre.changes.apply_to(&mut scopes);
+        changes.merge(&pre.changes);
+        disable_json = pre.disable_response_json;
+        if let Some(n) = flow_next(&pre.flow) {
+            next = Some(n);
+        }
+        if let Some(e) = pre.error {
+            let mut s = summary_of(None, vec![], None, Some(format!("请求前脚本出错：{e}")));
+            s.logs = logs;
+            s.runtime_after = Some(scopes.runtime.clone());
+            s.next = next;
+            return RunOutput { summary: s, response: None, changes };
+        }
+        if pre.flow.skip_request {
+            let mut s = summary_of(None, vec![], None, Some("请求被脚本跳过（bru.runner.skipRequest）".into()));
+            s.logs = logs;
+            s.runtime_after = Some(scopes.runtime.clone());
+            s.next = Some("skip".into());
+            return RunOutput { summary: s, response: None, changes };
+        }
+    }
+    env.scopes = scopes.clone();
     let mut interp = Interpolator::new(&scopes);
     let prepared = match prepare::finalize(&draft, &mut interp, &ctx.collection_dir) {
         Ok(p) => p,
-        Err(e) => return RunOutput { summary: summary_of(None, interp.take_unresolved(), None, Some(format!("{e:#}"))), response: None },
+        Err(e) => {
+            let mut s = summary_of(None, interp.take_unresolved(), None, Some(format!("{e:#}")));
+            s.logs = logs;
+            return RunOutput { summary: s, response: None, changes };
+        }
     };
-    let s = &prepared.settings;
-    if s.timeout_ms > 0 {
-        client.timeout = Some(Duration::from_millis(s.timeout_ms));
+    let st = &prepared.settings;
+    if st.timeout_ms > 0 {
+        client.timeout = Some(Duration::from_millis(st.timeout_ms));
     }
-    client.follow_redirects = s.follow_redirects;
-    client.max_redirects = s.max_redirects;
-    client.forward_authorization = s.forward_authorization_header;
-    client.http_version = s.http_version.clone();
-    client.omit_headers.extend(s.omit_headers.iter().cloned());
+    client.follow_redirects = st.follow_redirects;
+    client.max_redirects = st.max_redirects;
+    client.forward_authorization = st.forward_authorization_header;
+    client.http_version = st.http_version.clone();
+    client.omit_headers.extend(st.omit_headers.iter().cloned());
     if let Some(v) = auth::required_http_version(&prepared.auth) {
         client.http_version = v.into();
     }
@@ -230,7 +346,9 @@ pub async fn run_http(input: RunInput) -> RunOutput {
                 token_exchanges = applied.exchanges;
             }
             Err(e) => {
-                return RunOutput { summary: summary_of(Some(prepared.view), prepared.unresolved, None, Some(format!("认证失败：{e:#}"))), response: None };
+                let mut s = summary_of(Some(prepared.view), prepared.unresolved, None, Some(format!("认证失败：{e:#}")));
+                s.logs = logs;
+                return RunOutput { summary: s, response: None, changes };
             }
         }
     }
@@ -238,15 +356,105 @@ pub async fn run_http(input: RunInput) -> RunOutput {
     let mut view = prepared.view.clone();
     view.url = request.url.clone();
     view.headers = request.headers.iter().map(|(k, v)| prepare::NameValue { name: k.clone(), value: v.clone() }).collect();
-    match execute(&client, request, challenge).await {
-        Ok(mut resp) => {
-            if !token_exchanges.is_empty() {
-                token_exchanges.append(&mut resp.exchanges);
-                resp.exchanges = token_exchanges;
-            }
-            let summary = summary_of(Some(view), prepared.unresolved, Some(&resp), None);
-            RunOutput { summary, response: Some(resp) }
+    let mut resp = match execute(&client, request, challenge).await {
+        Ok(r) => r,
+        Err(e) => {
+            let mut s = summary_of(Some(view), prepared.unresolved, None, Some(format!("{e:#}")));
+            s.logs = logs;
+            s.runtime_after = Some(scopes.runtime.clone());
+            s.next = next;
+            return RunOutput { summary: s, response: None, changes };
         }
-        Err(e) => RunOutput { summary: summary_of(Some(view), prepared.unresolved, None, Some(format!("{e:#}"))), response: None },
+    };
+    if !token_exchanges.is_empty() {
+        token_exchanges.append(&mut resp.exchanges);
+        resp.exchanges = token_exchanges;
+    }
+    let mut summary = summary_of(Some(view), prepared.unresolved.clone(), Some(&resp), None);
+    // After the response.
+    let info = script::RequestInfo::from_prepared(&prepared, &draft);
+    let max_body = env.limits.max_body;
+    let mut rview = match script::ResponseView::from_http(&resp, max_body) {
+        Ok(v) => v,
+        Err(e) => {
+            summary.script_errors.push(format!("无法读取响应体：{e}"));
+            summary.logs = logs;
+            return RunOutput { summary, response: Some(resp), changes };
+        }
+    };
+    if disable_json {
+        rview.parse_json = false;
+    }
+    let runtime = crate::model::runtime_of(&ctx.item);
+    // Post-response variables (actions), from the collection, folders and request.
+    let actions = script::merged_actions(&ctx);
+    if !actions.is_empty() {
+        env.scopes = scopes.clone();
+        let out = script::run_actions(&actions, &info, &rview, &env).await;
+        logs.extend(log_views(&out.logs, "after-response"));
+        out.changes.apply_to(&mut scopes);
+        changes.merge(&out.changes);
+        if let Some(m) = out.error_message() {
+            script_errors.push(m);
+        }
+    }
+    if setup.enabled {
+        let blocks = script::ordered_blocks(&ctx, &setup.path, script::ScriptPhase::AfterResponse, flow);
+        env.scopes = scopes.clone();
+        let post = script::run_after_response(&blocks, &info, &rview, &env, &script_hooks).await;
+        logs.extend(log_views(&post.logs, "after-response"));
+        post.changes.apply_to(&mut scopes);
+        changes.merge(&post.changes);
+        if let Some(n) = flow_next(&post.flow) {
+            next = Some(n);
+        }
+        if let Some(body) = &post.response_body {
+            // res.setBody: what tests and the viewer see.
+            rview.body = match body {
+                Value::String(s) => s.clone().into_bytes(),
+                other => other.to_string().into_bytes(),
+            };
+        }
+        if let Some(e) = post.error {
+            script_errors.push(format!("响应后脚本出错：{e}"));
+        }
+    }
+    // Assertions.
+    env.scopes = scopes.clone();
+    let assertion_results = script::run_assertions(&runtime.assertions, &info, &rview, &env).await;
+    summary.assertions = assertion_results
+        .iter()
+        .map(|a| TestView { name: format!("{} {}", a.lhs_expr, a.rhs_expr), passed: a.passed, error: a.error.clone() })
+        .collect();
+    // Tests.
+    if setup.enabled {
+        let blocks = script::ordered_blocks(&ctx, &setup.path, script::ScriptPhase::Tests, flow);
+        let tests = script::run_tests(&blocks, &info, &rview, &env, &script_hooks, &assertion_results).await;
+        logs.extend(log_views(&tests.logs, "tests"));
+        tests.changes.apply_to(&mut scopes);
+        changes.merge(&tests.changes);
+        summary.tests = test_views(&tests.tests);
+        if let Some(n) = flow_next(&tests.flow) {
+            next = Some(n);
+        }
+        if let Some(e) = tests.error {
+            script_errors.push(format!("测试脚本出错：{e}"));
+        }
+    }
+    summary.logs = logs;
+    summary.script_errors = script_errors;
+    summary.runtime_after = Some(scopes.runtime.clone());
+    summary.next = next;
+    RunOutput { summary, response: Some(resp), changes }
+}
+
+fn flow_next(f: &script::FlowControl) -> Option<String> {
+    if f.stop_execution {
+        return Some("stop".into());
+    }
+    match &f.next_request {
+        Some(script::NextRequest::Stop) => Some("stop".into()),
+        Some(script::NextRequest::Name(n)) => Some(n.clone()),
+        None => None,
     }
 }
