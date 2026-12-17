@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use futures_util::future::BoxFuture;
 use nexterm_api::net::{Connector, Dialed, DirectConnector};
+use nexterm_api::proxy::{ProxyConnector, ProxySource};
 use serde::{Deserialize, Serialize};
 
 use crate::db::transport::Dialer;
@@ -48,8 +49,38 @@ pub enum RouteDesc {
         host: String,
         port: u16,
     },
-    /// The collection file's proxy (`opencollection.yml` `config.proxy`).
-    CollectionProxy { host: String, port: u16 },
+    /// The collection file's proxy (`opencollection.yml` `config.proxy`; `nexterm_api::proxy`).
+    /// `bypassed`: a host of its bypass list, reached without it.
+    CollectionProxy {
+        host: String,
+        port: u16,
+        #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
+        kind: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        bypassed: bool,
+    },
+    /// A request's own proxy (`nexterm.json` `requestProxies`), reached over `over` (the pane's
+    /// route; none: direct). `bypassed`: a host of its bypass list.
+    RequestProxy {
+        #[serde(rename = "type")]
+        kind: String,
+        host: String,
+        port: u16,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        bypassed: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        over: Option<Box<RouteDesc>>,
+    },
+    /// The request turned proxies off: the route (`over`, none: direct) without the collection's.
+    NoProxy {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        over: Option<Box<RouteDesc>>,
+    },
+    /// The request's own proxy was ignored (the collection is not trusted).
+    ProxyIgnored {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        over: Option<Box<RouteDesc>>,
+    },
 }
 
 impl RouteDesc {
@@ -73,9 +104,21 @@ impl RouteDesc {
             RouteDesc::Jump { host, port } => format!("经跳板机 {host}:{port}"),
             RouteDesc::Node { id } => format!("经节点 {id}"),
             RouteDesc::Proxy { kind, host, port } => format!("经 {} 代理 {host}:{port}", kind.to_uppercase()),
-            RouteDesc::CollectionProxy { host, port } => format!("经集合代理 {host}:{port}"),
+            RouteDesc::CollectionProxy { bypassed: true, .. } => "直连（不经集合代理的主机）".into(),
+            RouteDesc::CollectionProxy { host, port, .. } => format!("经集合代理 {host}:{port}"),
+            RouteDesc::RequestProxy { bypassed: true, over, .. } => format!("{}（不经请求代理的主机）", over_text(over)),
+            RouteDesc::RequestProxy { kind, host, port, over, .. } => match over {
+                Some(o) => format!("经请求代理 {} {host}:{port}（{}）", kind.to_uppercase(), o.text()),
+                None => format!("经请求代理 {} {host}:{port}", kind.to_uppercase()),
+            },
+            RouteDesc::NoProxy { over } => format!("{}（此请求不使用代理）", over_text(over)),
+            RouteDesc::ProxyIgnored { over } => format!("{}（集合未受信任，未使用请求自己的代理）", over_text(over)),
         }
     }
+}
+
+fn over_text(over: &Option<Box<RouteDesc>>) -> String {
+    over.as_deref().map(RouteDesc::text).unwrap_or_else(|| RouteDesc::Direct.text())
 }
 
 /// A timeline's route (JSON from the app's connectors) as text; other text as is.
@@ -106,7 +149,7 @@ impl Connector for DialerConnector {
         Box::pin(async move {
             let started = Instant::now();
             let stream = self.dialer.dial(host, port).await?;
-            Ok(Dialed { stream: Box::new(stream), dns: None, connect: started.elapsed(), remote_addr: None })
+            Ok(Dialed { stream: Box::new(stream), dns: None, connect: started.elapsed(), remote_addr: None, route: None })
         })
     }
 
@@ -155,7 +198,7 @@ impl Connector for PaneConnector {
             let started = Instant::now();
             let link = self.link().await?;
             let stream = tokio::time::timeout(TIMEOUT, link.open(host, port)).await.with_context(|| format!("连接超时 ({host}:{port})"))??;
-            Ok(Dialed { stream: Box::new(stream), dns: None, connect: started.elapsed(), remote_addr: None })
+            Ok(Dialed { stream: Box::new(stream), dns: None, connect: started.elapsed(), remote_addr: None, route: None })
         })
     }
 
@@ -254,70 +297,12 @@ pub async fn connector_for(instance_id: &str, session: &SessionConfig, sink: Arc
     Ok(Arc::new(DialerConnector { dialer, desc: describe(session) }))
 }
 
-/// The proxy of a collection file (`opencollection.yml` `config.proxy`, Bruno's format):
-/// used when the session itself goes direct and the collection is trusted. `inherit` (Bruno's
-/// "use the app setting") and `disabled` mean direct here.
-pub fn collection_proxy(root: &serde_json::Value) -> Option<(crate::models::ProxyConfig, Vec<String>)> {
-    use serde_json::Value;
-    let p = root.pointer("/config/proxy")?;
-    if p.get("disabled").and_then(Value::as_bool) == Some(true) || p.get("inherit").and_then(Value::as_bool) != Some(false) {
-        return None;
-    }
-    let c = p.get("config")?;
-    let host = c.get("hostname").and_then(Value::as_str).map(str::trim).filter(|h| !h.is_empty())?.to_string();
-    let port = match c.get("port") {
-        Some(Value::Number(n)) => n.as_u64().map(|n| n as u16),
-        Some(Value::String(s)) => s.trim().parse().ok(),
-        _ => None,
-    }?;
-    let kind = match c.get("protocol").and_then(Value::as_str).unwrap_or("http") {
-        "socks5" | "socks5h" => "socks5",
-        "socks4" | "socks4a" => "socks4",
-        _ => "http",
-    };
-    let auth = c.get("auth").filter(|a| a.get("disabled").and_then(Value::as_bool) != Some(true));
-    let field = |k: &str| auth.and_then(|a| a.get(k)).and_then(Value::as_str).map(str::to_string).filter(|s| !s.is_empty());
-    let bypass = c
-        .get("bypassProxy")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .split([',', ';'])
-        .map(|s| s.trim().to_ascii_lowercase())
-        .filter(|s| !s.is_empty())
-        .collect();
-    Some((crate::models::ProxyConfig { kind: kind.into(), host, port, username: field("username"), password: field("password"), command: None }, bypass))
-}
-
-/// Whether `host` is in a bypass list (`*.example.com`, `.example.com`, `example.com`, `*`).
-pub fn bypassed(host: &str, list: &[String]) -> bool {
-    let host = host.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
-    list.iter().any(|p| {
-        let p = p.trim();
-        p == "*" || p == host || p.strip_prefix("*.").or_else(|| p.strip_prefix('.')).is_some_and(|suffix| host == suffix || host.ends_with(&format!(".{suffix}")))
-    })
-}
-
-/// Direct, except through the collection's proxy for hosts not bypassed.
-pub struct CollectionProxyConnector {
-    pub proxy: crate::models::ProxyConfig,
-    pub bypass: Vec<String>,
-}
-
-impl Connector for CollectionProxyConnector {
-    fn dial<'a>(&'a self, host: &'a str, port: u16) -> BoxFuture<'a, Result<Dialed>> {
-        Box::pin(async move {
-            if bypassed(host, &self.bypass) {
-                return DirectConnector { timeout: TIMEOUT }.dial(host, port).await;
-            }
-            let started = Instant::now();
-            let tcp = crate::net::connect_tcp(host, port, Some(&self.proxy), TIMEOUT).await?;
-            Ok(Dialed { stream: Box::new(tcp), dns: None, connect: started.elapsed(), remote_addr: None })
-        })
-    }
-
-    fn describe(&self) -> String {
-        RouteDesc::CollectionProxy { host: self.proxy.host.clone(), port: self.proxy.port }.json()
-    }
+/// The pane's connector when the session goes direct and the collection file has a proxy
+/// (`opencollection.yml` `config.proxy`; used only for a trusted collection): that proxy over a
+/// direct route (`nexterm_api::proxy`; a request that turns proxies off or has its own goes
+/// around it).
+pub fn collection_proxy_connector(proxy: nexterm_api::proxy::ProxySpec) -> Arc<dyn Connector> {
+    Arc::new(ProxyConnector::new(Arc::new(Direct(DirectConnector { timeout: TIMEOUT })), proxy, ProxySource::Collection))
 }
 
 #[cfg(test)]
@@ -326,15 +311,26 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn collection_proxy_like_bruno() {
-        let root = json!({ "config": { "proxy": { "inherit": false, "config": { "protocol": "socks5", "hostname": "p.local", "port": "1080", "auth": { "username": "u", "password": "" }, "bypassProxy": "localhost, *.corp" } } } });
-        let (p, bypass) = collection_proxy(&root).unwrap();
-        assert_eq!((p.kind.as_str(), p.host.as_str(), p.port, p.username.as_deref(), p.password.as_deref()), ("socks5", "p.local", 1080, Some("u"), None));
-        assert!(bypassed("LOCALHOST", &bypass));
-        assert!(bypassed("api.corp", &bypass));
-        assert!(!bypassed("corp.example", &bypass));
-        assert!(collection_proxy(&json!({ "config": { "proxy": { "inherit": true, "config": { "hostname": "x", "port": 1 } } } })).is_none());
-        assert!(collection_proxy(&json!({ "config": { "proxy": { "disabled": true, "inherit": false, "config": { "hostname": "x", "port": 1 } } } })).is_none());
+    fn proxy_routes_from_the_engine_read_as_text() {
+        // `nexterm_api::proxy` connectors describe themselves in this format (`types/api.ts` too).
+        let proxy = nexterm_api::proxy::collection_proxy(&json!({ "config": { "proxy": { "inherit": false, "config": { "protocol": "socks5", "hostname": "p.local", "port": 1080 } } } })).unwrap();
+        let collection = collection_proxy_connector(proxy);
+        let desc = RouteDesc::of(&*collection);
+        assert_eq!(desc, RouteDesc::CollectionProxy { host: "p.local".into(), port: 1080, kind: Some("socks5".into()), bypassed: false });
+        assert_eq!(desc.text(), "经集合代理 p.local:1080");
+        // A request's own proxy over a jump host; no proxy; ignored; bypassed.
+        let jump = json!({ "kind": "jump", "host": "j", "port": 22 });
+        let own = json!({ "kind": "requestProxy", "type": "http", "host": "p", "port": 3128, "over": jump });
+        assert_eq!(route_text(&own.to_string()), "经请求代理 HTTP p:3128（经跳板机 j:22）");
+        let parsed: RouteDesc = serde_json::from_value(own.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), own);
+        assert_eq!(route_text(&json!({ "kind": "noProxy" }).to_string()), "直连（此请求不使用代理）");
+        assert_eq!(route_text(&json!({ "kind": "proxyIgnored", "over": jump }).to_string()), "经跳板机 j:22（集合未受信任，未使用请求自己的代理）");
+        assert_eq!(route_text(&json!({ "kind": "requestProxy", "type": "socks5", "host": "p", "port": 1, "bypassed": true }).to_string()), "直连（不经请求代理的主机）");
+        assert_eq!(route_text(&json!({ "kind": "collectionProxy", "host": "p", "port": 1, "bypassed": true }).to_string()), "直连（不经集合代理的主机）");
+        // What a request with no proxy of its own goes through instead of the collection's.
+        let under = collection.route().expect("the route under the collection proxy");
+        assert_eq!(RouteDesc::of(&*under), RouteDesc::Direct);
     }
 
     #[test]
@@ -348,7 +344,7 @@ mod tests {
         assert_eq!(serde_json::from_str::<RouteDesc>(&via.json()).unwrap(), via);
         let proxy = RouteDesc::Proxy { kind: "socks5".into(), host: "p".into(), port: 1080 };
         assert_eq!(serde_json::to_value(&proxy).unwrap(), json!({ "kind": "proxy", "type": "socks5", "host": "p", "port": 1080 }));
-        assert_eq!(serde_json::to_value(RouteDesc::CollectionProxy { host: "h".into(), port: 1 }).unwrap()["kind"], "collectionProxy");
+        assert_eq!(serde_json::to_value(RouteDesc::CollectionProxy { host: "h".into(), port: 1, kind: None, bypassed: false }).unwrap(), json!({ "kind": "collectionProxy", "host": "h", "port": 1 }));
         assert_eq!(RouteDesc::of(&Direct(DirectConnector::default())), RouteDesc::Direct);
         // Plain text from a connector of the engine: shown as direct.
         assert_eq!(RouteDesc::of(&DirectConnector::default()), RouteDesc::Direct);

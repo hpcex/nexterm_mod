@@ -141,6 +141,7 @@ pub async fn connect(connector: Arc<dyn Connector>, url: &str, opts: WsOptions) 
     let started = Instant::now();
     let fut = async {
         let dialed = connector.dial(&host, port).await?;
+        let route = dialed.route.unwrap_or_else(|| connector.describe());
         let mut stream = dialed.stream;
         let mut tls_info = None;
         if tls {
@@ -180,9 +181,9 @@ pub async fn connect(connector: Arc<dyn Connector>, url: &str, opts: WsOptions) 
                 }
                 other => anyhow!("WebSocket 握手失败：{other}"),
             })?;
-        anyhow::Ok((ws, response, tls_info, request_headers))
+        anyhow::Ok((ws, response, tls_info, request_headers, route))
     };
-    let (ws, response, tls_info, request_headers) = match opts.timeout.filter(|t| !t.is_zero()) {
+    let (ws, response, tls_info, request_headers, route) = match opts.timeout.filter(|t| !t.is_zero()) {
         Some(t) => tokio::time::timeout(t, fut).await.map_err(|_| anyhow!("连接超时"))??,
         None => fut.await?,
     };
@@ -197,7 +198,7 @@ pub async fn connect(connector: Arc<dyn Connector>, url: &str, opts: WsOptions) 
             .collect(),
         subprotocol: response.headers().get(http::header::SEC_WEBSOCKET_PROTOCOL).and_then(|v| v.to_str().ok()).map(str::to_string),
         tls: tls_info,
-        route: connector.describe(),
+        route,
         connect_ms: (started.elapsed().as_secs_f64() * 1000.0 * 1000.0).round() / 1000.0,
     };
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Out>();

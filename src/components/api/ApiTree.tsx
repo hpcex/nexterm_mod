@@ -12,6 +12,7 @@ import { dropPositionAt, dropTarget, filterTree, findNode, folderChain, isReques
 import { useContextMenu, type MenuItem } from "../ContextMenu";
 import { useApiPane } from "./context";
 import { hasCommand } from "./commandAdapter";
+import { RequestProxyMark } from "./RequestProxySettings";
 
 export interface ApiTreeProps {
   /** Path of the request shown in the editor (highlighted). */
@@ -252,6 +253,7 @@ export const ApiTree: React.FC<ApiTreeProps> = ({ activePath, onPathChanged, onD
           ) : (
             <span className="api-tree-name">{n.name}</span>
           )}
+          {!folder && <RequestProxyMark settings={pane.settings} path={n.path} />}
           {n.tags?.map((tag) => (
             <span key={tag} className="api-tag">
               {tag}

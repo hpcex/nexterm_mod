@@ -38,6 +38,9 @@ pub struct PreparedCommand {
     pub proto_files: Vec<String>,
     pub import_paths: Vec<String>,
     pub unresolved: Vec<String>,
+    /// The request's own proxy setting (`grpcurl` takes `HTTPS_PROXY`, `websocat` `--socks5`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<super::proxy::CommandProxy>,
 }
 
 fn prepare_command(s: &super::CollectionState, args: CommandArgs) -> anyhow::Result<PreparedCommand> {
@@ -52,7 +55,8 @@ fn prepare_command(s: &super::CollectionState, args: CommandArgs) -> anyhow::Res
         anyhow::bail!("不是 gRPC / WebSocket 请求");
     };
     let (base, _) = base_scopes(s, args.environment.as_deref());
-    let mut interp = Interpolator::new(&scopes(&item_ctx, &base));
+    let item_scopes = scopes(&item_ctx, &base);
+    let mut interp = Interpolator::new(&item_scopes);
     let raw = item_ctx.item.get(kind).cloned().unwrap_or(Value::Object(Map::new()));
     let auth = effective_auth(&item_ctx, raw.get("auth"));
     let mut block = raw.clone();
@@ -90,7 +94,10 @@ fn prepare_command(s: &super::CollectionState, args: CommandArgs) -> anyhow::Res
             import_paths = pb.import_paths(root).iter().map(|p| p.to_string_lossy().into_owned()).collect();
         }
     }
-    Ok(PreparedCommand { item, defaults, proto_files, import_paths, unresolved: interp.take_unresolved() })
+    let mut unresolved = interp.take_unresolved();
+    let (proxy, missing) = super::proxy::command_proxy(s, &args.path, &item_scopes);
+    unresolved.extend(missing.into_iter().filter(|m| !unresolved.contains(m)).collect::<Vec<_>>());
+    Ok(PreparedCommand { item, defaults, proto_files, import_paths, unresolved, proxy })
 }
 
 #[tauri::command]

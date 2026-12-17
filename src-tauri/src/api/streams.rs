@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use nexterm_api::grpc::{self, CallOptions, CallSender, DescriptorPool, GrpcTarget};
 use nexterm_api::http::{ClientConfig, OutgoingRequest, RequestBody};
-use nexterm_api::net::TlsOptions;
-use nexterm_api::vars::Interpolator;
+use nexterm_api::net::{Connector, TlsOptions};
+use nexterm_api::vars::{Interpolator, Scopes};
 use nexterm_api::ws::{self, WsOptions, WsSender};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -96,6 +96,8 @@ async fn cancellable<T>(ctx: &AppContext, instance_id: &str, args: &StreamArgs, 
 /// Variables, interpolated block of the request, and the headers its auth adds.
 struct Resolved {
     state: Arc<CollectionState>,
+    /// The request's variables (its proxy setting uses them).
+    scopes: Scopes,
     vars: Value,
     /// The request's own block (`grpc` / `websocket`), interpolated.
     block: Value,
@@ -152,10 +154,10 @@ async fn resolve(app: &AppHandle, ctx: &AppContext, instance_id: &str, args: &St
         let http_url = url.replacen("ws://", "http://", 1).replacen("wss://", "https://", 1).replacen("grpcs://", "https://", 1).replacen("grpc://", "http://", 1);
         let http_url = if http_url.contains("://") { http_url } else { format!("http://{http_url}") };
         let mut req = OutgoingRequest { method: "GET".into(), url: http_url.clone(), headers: headers.clone(), body: RequestBody::Empty };
-        // Token requests (OAuth 2) go out like the request itself: through the pane's route, with
-        // the collection's TLS settings and cookies.
+        // Token requests (OAuth 2) go out like the request itself: through the pane's route and
+        // the request's own proxy, with the collection's TLS settings and cookies.
         let sink: Arc<dyn TerminalSink> = Arc::new(TauriSink { app: app.clone() });
-        let connector = ctx.apis.connector(instance_id, sink).await.map_err(|e| format!("无法建立网络路由：{e:#}"))?;
+        let connector = super::proxy::request_connector(&ctx.apis, instance_id, sink, &s, &args.path, &scopes).await.map_err(|e| format!("{e:#}"))?;
         let mut client = ClientConfig::new(connector);
         client.cookies = Some(Arc::clone(&s.cookies));
         tls_setup(&s, &chain, &scopes, &mut client).map_err(|e| format!("{e:#}"))?;
@@ -164,7 +166,13 @@ async fn resolve(app: &AppHandle, ctx: &AppContext, instance_id: &str, args: &St
         nexterm_api::auth::apply_detailed(&auth, &mut req, &cx).await.map_err(|e| format!("认证失败：{e:#}"))?;
         headers = req.headers;
     }
-    Ok(Resolved { state: s, vars, block, headers, settings: item_ctx.item.get("settings").cloned().unwrap_or(Value::Null) })
+    Ok(Resolved { state: s, scopes, vars, block, headers, settings: item_ctx.item.get("settings").cloned().unwrap_or(Value::Null) })
+}
+
+/// The pane's route with the request's own proxy setting (`nexterm.json` `requestProxies`).
+async fn request_connector(app: &AppHandle, ctx: &AppContext, instance_id: &str, args: &StreamArgs, r: &Resolved) -> Result<Arc<dyn Connector>, String> {
+    let sink: Arc<dyn TerminalSink> = Arc::new(TauriSink { app: app.clone() });
+    super::proxy::request_connector(&ctx.apis, instance_id, sink, &r.state, &args.path, &r.scopes).await.map_err(|e| format!("{e:#}"))
 }
 
 fn tls_options(ctx: &AppContext, r: &Resolved, host: &str, environment: Option<&str>) -> Result<TlsOptions, String> {
@@ -226,8 +234,7 @@ pub async fn api_grpc_describe(app: AppHandle, ctx: State<'_, AppContext>, insta
     } else {
         let url = r.block.get("url").and_then(Value::as_str).unwrap_or("");
         let target = GrpcTarget::parse(url).map_err(|e| format!("{e:#}"))?;
-        let sink: Arc<dyn TerminalSink> = Arc::new(TauriSink { app: app.clone() });
-        let connector = ctx.apis.connector(&instance_id, sink).await.map_err(|e| format!("无法建立网络路由：{e:#}"))?;
+        let connector = request_connector(&app, &ctx, &instance_id, &args, &r).await?;
         let opts = CallOptions { tls: tls_options(&ctx, &r, &target.host, args.environment.as_deref())?, deadline: Some(Duration::from_secs(30)), ..Default::default() };
         let result = grpc::reflect(connector, &target, r.headers.clone(), opts).await.map_err(|e| format!("{e:#}"))?;
         (result.pool, result.warnings, "reflection")
@@ -363,8 +370,7 @@ async fn grpc_open(
             pool_of(instance_id, &args.path).ok_or("无法获取服务描述")?
         }
     };
-    let sink: Arc<dyn TerminalSink> = Arc::new(TauriSink { app: app.clone() });
-    let connector = ctx.apis.connector(instance_id, sink).await.map_err(|e| format!("无法建立网络路由：{e:#}"))?;
+    let connector = request_connector(app, &ctx, instance_id, args, &r).await?;
     let timeout = r.settings.get("timeout").and_then(Value::as_u64).filter(|t| *t > 0).map(Duration::from_millis);
     let opts = CallOptions { tls: tls_options(&ctx, &r, &target.host, args.environment.as_deref())?, deadline: timeout, ..Default::default() };
     let mut metadata = r.headers.clone();
@@ -487,8 +493,7 @@ async fn ws_open(app: &AppHandle, ctx: &AppContext, instance_id: &str, args: &St
         identities.push(nexterm_api::http::DomainIdentity { domain: host.clone(), identity: id });
     }
     let opts = WsOptions { headers, subprotocols, insecure: tls.insecure, roots: tls.roots, identities, timeout: ms("timeout").or(Some(Duration::from_secs(30))), keepalive: ms("keepAliveInterval") };
-    let sink: Arc<dyn TerminalSink> = Arc::new(TauriSink { app: app.clone() });
-    let connector = ctx.apis.connector(instance_id, sink).await.map_err(|e| format!("无法建立网络路由：{e:#}"))?;
+    let connector = request_connector(app, ctx, instance_id, args, &r).await?;
     let conn = ws::connect(connector, parsed.as_str(), opts).await.map_err(|e| format!("{e:#}"))?;
     Ok((conn, r.vars))
 }
@@ -598,14 +603,25 @@ async fn serve_forward(listener: tokio::net::TcpListener, connector: Arc<dyn nex
 }
 
 /// Forwards 127.0.0.1:<random port> to the URL's host and port through the pane's route
-/// (the browser then opens `local_url`). Stopped with the pane or `api_forward_stop`.
+/// (the browser then opens `local_url`). Stopped with the pane or `api_forward_stop`. With
+/// `request` (the request "open in browser" was chosen for), its own proxy setting is taken too,
+/// so the browser reaches the server the way the request does.
 #[tauri::command]
-pub async fn api_forward_start(app: AppHandle, ctx: State<'_, AppContext>, instance_id: String, url: String) -> Result<ForwardInfo, String> {
+pub async fn api_forward_start(app: AppHandle, ctx: State<'_, AppContext>, instance_id: String, url: String, request: Option<super::commands::SendArgs>) -> Result<ForwardInfo, String> {
     let parsed = url::Url::parse(url.trim()).map_err(|e| format!("地址无效：{e}"))?;
     let host = parsed.host_str().ok_or("地址缺少主机名")?.trim_start_matches('[').trim_end_matches(']').to_string();
     let port = parsed.port_or_known_default().ok_or("地址缺少端口")?;
     let sink: Arc<dyn TerminalSink> = Arc::new(TauriSink { app });
-    let connector = ctx.apis.connector(&instance_id, sink).await.map_err(|e| format!("无法建立网络路由：{e:#}"))?;
+    let connector = match request.filter(|r| !r.path.is_empty()) {
+        Some(r) => {
+            let s = ctx.apis.by_root(&r.root).map_err(|e| format!("{e:#}"))?;
+            let item_ctx = nexterm_api::run::item_context(&s.collection, &r.path, r.item.clone()).map_err(|e| format!("{e:#}"))?;
+            let (base, _) = base_scopes(&s, r.environment.as_deref());
+            let scopes = nexterm_api::prepare::scopes(&item_ctx, &base);
+            super::proxy::request_connector(&ctx.apis, &instance_id, sink, &s, &r.path, &scopes).await.map_err(|e| format!("{e:#}"))?
+        }
+        None => ctx.apis.connector(&instance_id, sink).await.map_err(|e| format!("无法建立网络路由：{e:#}"))?,
+    };
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.map_err(|e| format!("无法监听本地端口：{e}"))?;
     let local_port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let task = tauri::async_runtime::spawn(serve_forward(listener, connector, host.clone(), port));

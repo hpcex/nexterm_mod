@@ -27,6 +27,7 @@ import { snippet } from "./exportAdapter";
 import { KvTable } from "./KvTable";
 import { ResponseView } from "./ResponseView";
 import { ScriptsEditor } from "./ScriptsEditor";
+import { RequestProxySettings } from "./RequestProxySettings";
 import { useApiDocument } from "./useApiDocument";
 import { useRequestVars } from "./useRequestVars";
 import { useSender } from "./useSender";
@@ -602,6 +603,7 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, kind, vi
                         }}
                       />
                     </div>
+                    <RequestProxySettings path={path} readOnly={ro} />
                   </div>
                 )}
                 {sub === "docs" && <DocsEditor value={str(doc.docs)} onChange={(text) => update((x) => setIn(x, ["docs"], text.trim() ? text : undefined))} readOnly={ro} />}

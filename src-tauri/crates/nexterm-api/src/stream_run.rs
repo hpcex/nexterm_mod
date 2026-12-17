@@ -466,10 +466,14 @@ fn ws_send(sender: &ws::WsSender, m: &OutMessage, interp: &mut Interpolator) -> 
 }
 
 pub(crate) async fn run_websocket(input: RunInput, limits: &StreamLimits, messages: Option<Vec<OutMessage>>) -> RunOutput {
-    let RunInput { ctx, scopes: base, client, auth, script: setup } = input;
+    let RunInput { ctx, scopes: base, mut client, auth, script: setup } = input;
     let started = Instant::now();
     let scopes = prepare::scopes(&ctx, &base);
     let kind = StreamKind::Websocket;
+    let route = Arc::clone(&client.connector);
+    if let Err(e) = crate::proxy::apply_request_proxy(&mut client, &route, &ctx.collection_dir, &setup.path, &scopes) {
+        return failed(None, vec![], format!("{e:#}"), &scopes, Extra::default(), kind);
+    }
     let r = match resolve(&ctx, &scopes, "websocket", &client, &auth).await {
         Ok(r) => r,
         Err(e) => return failed(None, vec![], format!("{e:#}"), &scopes, Extra::default(), kind),
@@ -957,10 +961,14 @@ fn error_code(message: &str) -> i32 {
 }
 
 pub(crate) async fn run_grpc(input: RunInput, limits: &StreamLimits, messages: Option<Vec<OutMessage>>, pool: Option<DescriptorPool>) -> RunOutput {
-    let RunInput { ctx, scopes: base, client, auth, script: setup } = input;
+    let RunInput { ctx, scopes: base, mut client, auth, script: setup } = input;
     let started = Instant::now();
     let kind = StreamKind::Grpc;
     let scopes = prepare::scopes(&ctx, &base);
+    let route = Arc::clone(&client.connector);
+    if let Err(e) = crate::proxy::apply_request_proxy(&mut client, &route, &ctx.collection_dir, &setup.path, &scopes) {
+        return failed(None, vec![], format!("{e:#}"), &scopes, Extra::default(), kind);
+    }
     let r = match resolve(&ctx, &scopes, "grpc", &client, &auth).await {
         Ok(r) => r,
         Err(e) => return failed(None, vec![], format!("{e:#}"), &scopes, Extra::default(), kind),

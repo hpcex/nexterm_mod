@@ -115,6 +115,9 @@ pub struct ClientConfig {
     /// Keep connections open for later requests (off by default: each request opens its own,
     /// so the timeline shows real connect and TLS times).
     pub pool: Option<Arc<ConnPool>>,
+    /// Whether a request's own proxy setting (`nexterm.json` `requestProxies`) is used: only for
+    /// a trusted collection (`proxy.rs`).
+    pub request_proxy: crate::proxy::RequestProxyPolicy,
 }
 
 impl ClientConfig {
@@ -140,6 +143,7 @@ impl ClientConfig {
             windows_logon: false,
             ignored_tls_settings: Vec::new(),
             pool: None,
+            request_proxy: Default::default(),
         }
     }
 }
@@ -211,12 +215,13 @@ impl ConnPool {
     }
 }
 
-/// What a pooled connection is keyed by.
+/// What a pooled connection is keyed by (the route too: requests of a pane may have proxies of
+/// their own).
 fn pool_key(cfg: &ClientConfig, url: &Url) -> String {
     let host = url.host_str().unwrap_or("");
     let port = url.port_or_known_default().unwrap_or(0);
     let identity = identity_domain(cfg, host, port).unwrap_or_default();
-    format!("{}|{}|{}|{}|{}", origin_key(url), cfg.insecure, cfg.http_version, identity, cfg.roots.len())
+    format!("{}|{}|{}|{}|{}|{}", origin_key(url), cfg.insecure, cfg.http_version, identity, cfg.roots.len(), cfg.connector.describe())
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -309,6 +314,9 @@ struct Conn {
     sender: Sender,
     tls: Option<TlsInfo>,
     remote_addr: Option<String>,
+    /// How the connection went when it differs from the connector's description (a host a proxy
+    /// is bypassed for).
+    route: Option<String>,
     dns: Option<Duration>,
     connect: Duration,
     tls_time: Option<Duration>,
@@ -430,7 +438,7 @@ async fn open_conn(cfg: &ClientConfig, url: &Url) -> Result<Conn> {
         });
         Sender::H1(sender)
     };
-    Ok(Conn { sender, tls, remote_addr: dialed.remote_addr, dns: dialed.dns, connect: dialed.connect, tls_time, used: false })
+    Ok(Conn { sender, tls, remote_addr: dialed.remote_addr, route: dialed.route, dns: dialed.dns, connect: dialed.connect, tls_time, used: false })
 }
 
 /// The request body, noting when its last byte was handed to the connection.
@@ -607,7 +615,7 @@ async fn send_once(cfg: &ClientConfig, conn: &mut Conn, req: &OutgoingRequest, u
         status_text: status_text.clone(),
         response_headers: resp_headers.clone(),
         remote_addr: conn.remote_addr.clone(),
-        route: cfg.connector.describe(),
+        route: conn.route.clone().unwrap_or_else(|| cfg.connector.describe()),
         tls: conn.tls.clone(),
         reused_connection: reused,
         timings: Timings {

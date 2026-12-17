@@ -240,6 +240,7 @@ pub fn client_like(c: &ClientConfig) -> ClientConfig {
     n.windows_logon = c.windows_logon;
     n.ignored_tls_settings = c.ignored_tls_settings.clone();
     n.pool = c.pool.clone();
+    n.request_proxy = c.request_proxy;
     n
 }
 
@@ -378,9 +379,19 @@ pub async fn run_http_with(input: RunInput, limits: Option<crate::stream_run::St
     let mut scopes = prepare::scopes(&ctx, &base);
     let mut logs: Vec<LogView> = Vec::new();
     let mut script_errors: Vec<String> = Vec::new();
+    // The request's own proxy (`nexterm.json` `requestProxies`) over the route: for the request,
+    // its token requests and what its scripts send. Set again once pre-request scripts may have
+    // changed the variables it uses (a variable only they define is not an error yet).
+    let route = Arc::clone(&client.connector);
+    let proxy_pending = match crate::proxy::apply_request_proxy(&mut client, &route, &ctx.collection_dir, &setup.path, &scopes) {
+        Ok(()) => false,
+        Err(_) if setup.enabled => true,
+        Err(e) => return RunOutput { summary: summary_of(None, vec![], None, Some(format!("{e:#}"))), response: None, changes, stream: None },
+    };
     let flow = script::ScriptFlow::of_collection(&ctx.root);
     let mut script_hooks = setup.hooks.clone();
-    if script_hooks.send_request.is_none() {
+    let own_send = script_hooks.send_request.is_none();
+    if own_send {
         script_hooks.send_request = Some(send_hook(&client));
     }
     if script_hooks.cookies.is_none() {
@@ -388,7 +399,8 @@ pub async fn run_http_with(input: RunInput, limits: Option<crate::stream_run::St
             script_hooks.cookies = Some(Arc::new(script::JarCookies(Arc::clone(jar))));
         }
     }
-    if script_hooks.run_request.is_none() && setup.enabled {
+    let own_run = script_hooks.run_request.is_none() && setup.enabled;
+    if own_run {
         script_hooks.run_request = Some(run_request_hook(ctx.collection_dir.clone(), &client, hooks.clone(), base.clone(), &setup, 0));
     }
     let mut env = script::ScriptEnv {
@@ -429,6 +441,19 @@ pub async fn run_http_with(input: RunInput, limits: Option<crate::stream_run::St
             s.runtime_after = Some(scopes.runtime.clone());
             s.next = Some("skip".into());
             return RunOutput { summary: s, response: None, changes, stream: None };
+        }
+        if proxy_pending || !pre.changes.is_empty() {
+            if let Err(e) = crate::proxy::apply_request_proxy(&mut client, &route, &ctx.collection_dir, &setup.path, &scopes) {
+                let mut s = summary_of(None, vec![], None, Some(format!("{e:#}")));
+                s.logs = logs;
+                return RunOutput { summary: s, response: None, changes, stream: None };
+            }
+            if own_send {
+                script_hooks.send_request = Some(send_hook(&client));
+            }
+            if own_run {
+                script_hooks.run_request = Some(run_request_hook(ctx.collection_dir.clone(), &client, hooks.clone(), base.clone(), &setup, 0));
+            }
         }
     }
     env.scopes = scopes.clone();

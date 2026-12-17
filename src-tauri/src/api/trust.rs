@@ -1,7 +1,8 @@
 //! Collection trust, like VS Code's workspace trust. A collection in a folder of the user's (a
 //! repository cloned from somewhere) gets nothing that runs code, changes where requests go or
 //! weakens how they are checked until the user trusted it once: its scripts don't run, its proxy
-//! (`config.proxy`) is ignored, so are `insecureTls`, `caCertificate` and client certificates, NTLM
+//! (`config.proxy`) and its requests' own proxies (`nexterm.json` `requestProxies`) are ignored,
+//! so are `insecureTls`, `caCertificate` and client certificates, NTLM
 //! cannot sign in as the Windows logon, `process.env` holds only its `.env` files (not this
 //! machine's environment), and assertion / post-response variable expressions only read.
 //! Collections in Nexterm's data folder, and ones the user made or imported into a folder, are
@@ -52,6 +53,10 @@ pub struct Features {
     /// The collection's proxy (`host:port`), used when the session goes direct.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proxy: Option<String>,
+    /// Requests' own proxies (`nexterm.json` `requestProxies`, mode `custom`): `host:port` as
+    /// written (variables not replaced).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub request_proxies: Vec<String>,
     /// `nexterm.json` `insecureTls`: certificates are not checked.
     pub insecure_tls: bool,
     /// `nexterm.json` `caCertificate`: another trusted root.
@@ -70,7 +75,7 @@ pub struct Features {
 
 impl Features {
     pub fn any(&self) -> bool {
-        self.scripts || self.proxy.is_some() || self.insecure_tls || self.ca_certificate || self.client_certificates || self.windows_logon || !self.system_env.is_empty() || !self.outside_files.is_empty()
+        self.scripts || self.proxy.is_some() || !self.request_proxies.is_empty() || self.insecure_tls || self.ca_certificate || self.client_certificates || self.windows_logon || !self.system_env.is_empty() || !self.outside_files.is_empty()
     }
 }
 
@@ -148,6 +153,28 @@ fn outside_body_files(root: &Path, item: &Value, out: &mut BTreeSet<String>) {
     }
 }
 
+/// The proxies requests have of their own (`requestProxies` entries in mode `custom`).
+fn request_proxies(settings: &nexterm_api::collection::NextermSettings) -> Vec<String> {
+    let mut out = BTreeSet::new();
+    let Some(map) = settings.extra.get(nexterm_api::proxy::REQUEST_PROXIES).and_then(Value::as_object) else { return Vec::new() };
+    for entry in map.values() {
+        if let nexterm_api::proxy::RequestProxy::Custom(c) = nexterm_api::proxy::RequestProxy::from_json(entry) {
+            let host = c.get("hostname").and_then(Value::as_str).unwrap_or("").trim();
+            if host.is_empty() {
+                // Not usable (the request fails): nothing to trust.
+                continue;
+            }
+            let port = match c.get("port") {
+                Some(Value::String(s)) => s.trim().to_string(),
+                Some(Value::Number(n)) => n.to_string(),
+                _ => String::new(),
+            };
+            out.insert(if port.is_empty() { host.to_string() } else { format!("{host}:{port}") });
+        }
+    }
+    out.into_iter().take(20).collect()
+}
+
 fn is_env_file(root: &Path, p: &Path) -> bool {
     p.parent().and_then(|d| d.strip_prefix(root).ok()).is_some_and(|d| d == Path::new(ENV_DIR))
 }
@@ -160,7 +187,8 @@ pub fn features(c: &Collection) -> Features {
     f.insecure_tls = settings.extra.get("insecureTls").and_then(Value::as_bool) == Some(true);
     f.ca_certificate = settings.extra.get("caCertificate").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty());
     let root_json = c.read(ROOT_FILE).map(|f| f.node.to_json()).unwrap_or(Value::Null);
-    f.proxy = super::route::collection_proxy(&root_json).map(|(p, _)| format!("{}:{}", p.host, p.port));
+    f.proxy = nexterm_api::proxy::collection_proxy(&root_json).map(|p| format!("{}:{}", p.host, p.port));
+    f.request_proxies = request_proxies(&settings);
     f.client_certificates = enabled_certificates(root_json.pointer("/config/clientCertificates"));
     let mut env_refs = BTreeSet::new();
     let mut outside = BTreeSet::new();
@@ -266,6 +294,25 @@ mod tests {
         let f = features(&c);
         assert_eq!(f.proxy.as_deref(), Some("p.corp:3128"));
         assert!(f.scripts);
+    }
+
+    #[test]
+    fn request_proxies_need_trust() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let c = Collection::create(root, "T").unwrap();
+        // "No proxy" only takes a proxy away: nothing to trust.
+        write(root, "nexterm.json", r#"{ "requestProxies": { "a.yml": { "mode": "direct" } } }"#);
+        assert!(!features(&c).any());
+        write(
+            root,
+            "nexterm.json",
+            r#"{ "requestProxies": { "a.yml": { "mode": "direct" }, "b.yml": { "mode": "custom", "config": { "protocol": "socks5", "hostname": "p.corp", "port": 1080 } }, "f/c.yml": { "mode": "custom", "config": { "hostname": "{{proxy}}", "port": "{{port}}" } } } }"#,
+        );
+        let f = features(&c);
+        assert_eq!(f.request_proxies, ["p.corp:1080", "{{proxy}}:{{port}}"]);
+        assert!(f.any());
+        assert_eq!(serde_json::to_value(&f).unwrap()["requestProxies"][0], "p.corp:1080");
     }
 
     #[test]

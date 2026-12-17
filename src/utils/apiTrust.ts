@@ -5,8 +5,8 @@ import { isObject } from "./apiJson";
 
 export interface TrustFeature {
   /** i18n key under `api.security.feature.` */
-  key: "scripts" | "proxy" | "insecureTls" | "caCertificate" | "clientCertificates" | "windowsLogon" | "systemEnv" | "outsideFiles";
-  /** The proxy address, or the environment variable names. */
+  key: "scripts" | "proxy" | "requestProxies" | "insecureTls" | "caCertificate" | "clientCertificates" | "windowsLogon" | "systemEnv" | "outsideFiles";
+  /** The proxy address(es), or the environment variable names. */
   detail?: string;
 }
 
@@ -16,6 +16,7 @@ export function trustFeatures(f: ApiTrustFeatures | undefined | null): TrustFeat
   const out: TrustFeature[] = [];
   if (f.scripts) out.push({ key: "scripts" });
   if (f.proxy) out.push({ key: "proxy", detail: f.proxy });
+  if (f.requestProxies?.length) out.push({ key: "requestProxies", detail: f.requestProxies.join(", ") });
   if (f.insecureTls) out.push({ key: "insecureTls" });
   if (f.caCertificate) out.push({ key: "caCertificate" });
   if (f.clientCertificates) out.push({ key: "clientCertificates" });

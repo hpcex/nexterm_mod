@@ -87,6 +87,8 @@ export interface ConsoleWords {
   reused: string;
   /** Timing phases: dns, connect, tls, send, wait, download, total. */
   phase: (key: "dns" | "connect" | "tls" | "send" | "wait" | "download" | "total") => string;
+  /** A timeline's route (JSON, `utils/apiRoute.ts` `routeText`) as text; as is without it. */
+  route?: (raw: string) => string;
 }
 
 export const PLAIN_WORDS: ConsoleWords = {
@@ -138,7 +140,7 @@ function timingLine(x: ApiExchange, w: ConsoleWords): string {
     `${w.phase("download")} ${formatMs(t.downloadMs)}`,
     `${w.phase("total")} ${formatMs(t.totalMs)}`
   );
-  return [x.route, x.remoteAddr, x.reusedConnection ? w.reused : "", parts.join(" · ")].filter(Boolean).join(" · ");
+  return [w.route ? w.route(x.route) : x.route, x.remoteAddr, x.reusedConnection ? w.reused : "", parts.join(" · ")].filter(Boolean).join(" · ");
 }
 
 /** One exchange as raw HTTP text: request line and headers, the body, status and headers, timings. */
@@ -203,8 +205,8 @@ export function sendEntries(r: SendRecord): ConsoleEntry[] {
   return out;
 }
 
-/** A WebSocket handshake that succeeded: the request and response headers, route and time. */
-export function wsOpenEntry(request: string, info: ApiWsConnectInfo, connectWord: string): ConsoleEntry {
+/** A WebSocket handshake that succeeded: the request and response headers, route (`route` renders it) and time. */
+export function wsOpenEntry(request: string, info: ApiWsConnectInfo, connectWord: string, route: (raw: string) => string = (raw) => raw): ConsoleEntry {
   const detail = [
     `GET ${info.url}`,
     ...headerLines(info.requestHeaders),
@@ -212,7 +214,7 @@ export function wsOpenEntry(request: string, info: ApiWsConnectInfo, connectWord
     `HTTP/1.1 ${info.status}`,
     ...headerLines(info.responseHeaders),
     "",
-    [info.route, `${connectWord} ${formatMs(info.connectMs)}`, info.subprotocol ? `Sec-WebSocket-Protocol: ${info.subprotocol}` : ""].filter(Boolean).join(" · "),
+    [route(info.route), `${connectWord} ${formatMs(info.connectMs)}`, info.subprotocol ? `Sec-WebSocket-Protocol: ${info.subprotocol}` : ""].filter(Boolean).join(" · "),
   ].join("\n");
   return consoleEntry({ source: "network", level: "info", title: `WS ${info.url} → ${info.status} · ${formatMs(info.connectMs)}`, request, detail });
 }
