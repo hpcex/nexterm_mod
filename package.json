@@ -41,6 +41,7 @@
     "@xterm/xterm": "^5.5.0",
     "cm6-graphql": "^1.0.0",
     "graphql": "^17.1.0",
+    "graphql-language-service": "^6.0.2",
     "i18next": "^27.1.1",
     "lucide-react": "^0.468.0",
     "react": "^18.3.1",

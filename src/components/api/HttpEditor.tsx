@@ -31,15 +31,21 @@ import { useApiDocument } from "./useApiDocument";
 import { useRequestVars } from "./useRequestVars";
 import { useSender } from "./useSender";
 import { VarInput } from "./VarInput";
+import { ValueVariants } from "./ValueVariants";
 import { SseEvents } from "./SseEvents";
 import { useGqlSubscription, type GqlSubscription } from "./useGqlSubscription";
 import type { GqlOperation } from "../../utils/apiGraphql";
 import { formatBytes } from "../../utils/apiResponse";
+import { gqlSchemaKey, requestTlsChoice, withRequestTls, type TlsChoice } from "../../utils/apiMore";
 
 const GraphqlQueryPanel = lazy(() => import("./GraphqlQueryPanel"));
 const GraphqlDocs = lazy(() => import("./GraphqlDocs"));
 
-/** Schemas fetched in this session, per collection and URL (they can be large: memory only). */
+/**
+ * Schemas built in this session, by `gqlSchemaKey` (collection, environment and the URL with its
+ * variables filled in). The introspection results are also kept on disk (`api_gql_schema_cache_*`),
+ * so a schema is there again after a restart; "fetch" refreshes both.
+ */
 const schemaCache = new Map<string, GraphQLSchema>();
 
 export const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
@@ -143,10 +149,48 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, kind, vi
   const op = ops?.find((o) => o.name === operation) ?? ops?.[0];
   const subscribing = gql && op?.type === "subscription";
   const subActive = subscription.state === "connecting" || subscription.state === "subscribing" || subscription.state === "open";
-  const schemaKey = `${pane.root}|${url}`;
+  // The cache key uses the URL as it is sent (variables filled in), worked out after typing stops.
+  const [resolvedKey, setResolvedKey] = useState("");
   useEffect(() => {
-    if (gql) setSchema(schemaCache.get(schemaKey) ?? null);
-  }, [gql, schemaKey]);
+    if (!gql) return;
+    let live = true;
+    const fallback = gqlSchemaKey(pane.collectionKey, pane.environment, url);
+    const timer = setTimeout(() => {
+      void apiBackend
+        .prepare({ root: pane.root, path, item: d.doc ?? undefined, environment: pane.environment || undefined })
+        .then((p) => live && setResolvedKey(gqlSchemaKey(pane.collectionKey, pane.environment, p.request.url)))
+        .catch(() => live && setResolvedKey(fallback));
+    }, 400);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gql, url, pane.environment, pane.collectionKey, pane.root, path, pane.diskVersion]);
+  const schemaKey = resolvedKey || gqlSchemaKey(pane.collectionKey, pane.environment, url);
+  useEffect(() => {
+    if (!gql || !resolvedKey) return;
+    const mem = schemaCache.get(resolvedKey);
+    if (mem) {
+      setSchema(mem);
+      return;
+    }
+    setSchema(null);
+    let live = true;
+    void apiBackend
+      .gqlSchemaCacheGet(resolvedKey)
+      .then(async (cached) => {
+        if (!cached || !live) return;
+        const { schemaFromCached } = await import("../../utils/apiGraphql");
+        const s = schemaFromCached(cached.data);
+        schemaCache.set(resolvedKey, s);
+        if (live) setSchema(s);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [gql, resolvedKey]);
 
   const fetchSchema = async () => {
     if (!d.doc) return;
@@ -158,6 +202,7 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, kind, vi
       const s = schemaFromIntrospection(data);
       schemaCache.set(schemaKey, s);
       setSchema(s);
+      void apiBackend.gqlSchemaCachePut(schemaKey, data).catch(() => undefined);
     } catch (e) {
       setSchemaError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -171,6 +216,7 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, kind, vi
       schemaCache.set(schemaKey, s);
       setSchema(s);
       setSchemaError("");
+      void apiBackend.gqlSchemaCachePut(schemaKey, { sdl: text }).catch(() => undefined);
     } catch (e) {
       setSchemaError(e instanceof Error ? e.message : String(e));
     }
@@ -292,6 +338,17 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, kind, vi
   const examples = list(doc.examples);
   const settings: Json = isObject(doc.settings) ? doc.settings : {};
   const setSetting = (key: string, value: unknown) => update((x) => setIn(x, ["settings", key], value));
+  // "Ignore certificate errors" of this request: kept in nexterm.json (request files have no such key).
+  const tlsChoice = requestTlsChoice(pane.settings.insecureTlsRequests, path);
+  const setTlsChoice = async (choice: TlsChoice) => {
+    try {
+      await apiBackend.saveSettings(pane.root, { ...pane.settings, insecureTlsRequests: withRequestTls(pane.settings.insecureTlsRequests, path, choice) });
+      await pane.refresh();
+      apiBackend.notifyChanged(pane.root);
+    } catch (e) {
+      pane.toast(String(e));
+    }
+  };
   const scriptCount = list(runtime.scripts).filter((s) => str(s.code).trim()).length;
   const tags = list<string>(getIn(doc, ["info", "tags"]));
 
@@ -501,6 +558,15 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, kind, vi
                       </select>
                     </div>
                     <div className="api-form-row">
+                      <span className="api-form-label">{t("api.more.tls.request")}</span>
+                      <select className={`text-input api-num ${tlsChoice === "insecure" ? "api-danger" : ""}`} disabled={ro} value={tlsChoice} onChange={(e) => void setTlsChoice(e.target.value as TlsChoice)}>
+                        <option value="inherit">{pane.settings.insecureTls ? t("api.more.tls.inheritInsecure") : t("api.more.tls.inheritVerify")}</option>
+                        <option value="verify">{t("api.more.tls.verify")}</option>
+                        <option value="insecure">{t("api.more.tls.insecure")}</option>
+                      </select>
+                      <span className="api-muted">{t("api.more.tls.requestHint")}</span>
+                    </div>
+                    <div className="api-form-row">
                       <span className="api-form-label">{t("api.settings.omitHeaders")}</span>
                       <input
                         className="text-input"
@@ -605,12 +671,15 @@ export const VariablesTable: React.FC<{ rows: KvRow[]; onChange: (rows: KvRow[])
       renderValue={(row, set) => {
         const v = typedValue(row.value);
         return (
-          <VarInput
-            value={v.text}
-            readOnly={readOnly}
-            title={v.variants ? t("api.vars.variantsHint") : undefined}
-            onChange={(text) => set({ ...row, value: withTypedValue(row.value, text, v.type) as string })}
-          />
+          <span className="api-value-cell">
+            <VarInput
+              value={v.text}
+              readOnly={readOnly}
+              title={v.variants ? t("api.vars.variantsHint") : undefined}
+              onChange={(text) => set({ ...row, value: withTypedValue(row.value, text, v.type) as string })}
+            />
+            <ValueVariants value={row.value} readOnly={readOnly} onChange={(value) => set({ ...row, value: value as string })} />
+          </span>
         );
       }}
       renderExtra={(row, set) => {

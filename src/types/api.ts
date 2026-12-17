@@ -37,7 +37,30 @@ export interface ApiNextermSettings {
   insecureTls?: boolean;
   /** A CA certificate file (relative to the collection) to trust. */
   caCertificate?: string;
+  /** A request's own "ignore certificate errors" over `insecureTls`, by request path. */
+  insecureTlsRequests?: Record<string, boolean>;
+  /** Keep connections open between requests (default: a new connection per request). */
+  reuseConnections?: boolean;
   [key: string]: unknown;
+}
+
+/** A secret variable whose value is a field of a saved credential (`api_secret_refs.json`). */
+export interface ApiSecretRef {
+  credential: string;
+  field: "password" | "passphrase" | "username";
+}
+
+/** `api_proto_describe`: services of dropped `.proto` files. */
+export interface ApiProtoImport {
+  services: {
+    name: string;
+    description?: string;
+    /** The given file that defines it. */
+    file: string;
+    methods: { name: string; path: string; kind: "unary" | "client-streaming" | "server-streaming" | "bidi-streaming"; inputType: string; outputType: string; description?: string; example: string }[];
+  }[];
+  protoFiles: string[];
+  importPaths: string[];
 }
 
 export interface ApiSnapshot {

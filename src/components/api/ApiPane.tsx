@@ -53,6 +53,8 @@ import { RunnerTab } from "./RunnerTab";
 import { ImportDialog } from "./ImportDialog";
 import { ExportDialog } from "./ExportDialog";
 import { ForwardsMenu, type ApiForward } from "./ForwardsMenu";
+import { CopyToCollectionDialog } from "./CopyToCollectionDialog";
+import { MissingFolderActions } from "./MissingFolderActions";
 import "../../styles/db.css";
 import "../../styles/api.css";
 
@@ -131,6 +133,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
   const [forwards, setForwards] = useState<ApiForward[]>([]);
   const [importAt, setImportAt] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [copyFrom, setCopyFrom] = useState<{ path: string; item?: Record<string, unknown> } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const aiControl = extras.aiControls[paneId];
   const routeRef = useRef(route);
@@ -482,6 +485,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
             openInBrowser: (path, item) => void openInBrowser(path, item),
             showImport: (parent) => setImportAt(parent ?? ""),
             showExport: () => setExporting(true),
+            showCopyTo: (path, item) => setCopyFrom({ path, item }),
           }
         : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -561,6 +565,15 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
               <button type="button" className="btn-primary btn-sm" onClick={() => onReconnectPane(paneId)}>
                 <RotateCw size={12} /> {t("pane.reconnect")}
               </button>
+              {err.code === "folder_missing" && (
+                <MissingFolderActions
+                  session={session}
+                  canSave={Boolean(host) && extras.isSavedSession(session.id)}
+                  onSaveSession={(patch) => (host ? host.onSaveSession(session.id, patch) : Promise.resolve(false))}
+                  onReconnect={() => onReconnectPane(paneId)}
+                  toast={extras.onToast}
+                />
+              )}
             </div>
           ) : (
             <div className="api-pane-loading">
@@ -742,6 +755,16 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
           {code && <CodeDialog path={code.path} item={code.item} onClose={() => setCode(null)} />}
           {importAt !== null && <ImportDialog parent={importAt} onClose={() => setImportAt(null)} onOpenCollection={host?.onOpenCollection} />}
           {exporting && <ExportDialog onClose={() => setExporting(false)} />}
+          {copyFrom && (
+            <CopyToCollectionDialog
+              path={copyFrom.path}
+              item={copyFrom.item}
+              drafts={info!.drafts}
+              onClose={() => setCopyFrom(null)}
+              onOpenCollection={host?.onOpenCollection}
+              onRemoved={onDeleted}
+            />
+          )}
         </ApiPaneContext.Provider>
       )}
     </div>

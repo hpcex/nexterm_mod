@@ -402,6 +402,22 @@ fn notify(app: &AppHandle, sessions_changed: bool) {
     }
 }
 
+/// One field of a saved credential (`password`, `passphrase` or `username`), for API secret
+/// variables that refer to it. Read straight from `credentials.json`: an unreadable file is
+/// left alone here (the session code sets it aside and tells the user).
+pub fn secret_field(id: &str, field: &str) -> Option<String> {
+    let path = crate::app_paths::data_dir().join("credentials.json");
+    let list: Vec<Credential> = crate::local_secrets::Kind::Credentials.read(&path, true).ok().flatten().and_then(|v| serde_json::from_value(v).ok())?;
+    let c = list.into_iter().find(|c| c.id == id)?;
+    match field {
+        "password" => c.password,
+        "passphrase" => c.passphrase,
+        "username" => Some(c.username),
+        _ => None,
+    }
+    .filter(|v| !v.is_empty())
+}
+
 /// What a OneKey sends into a pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]

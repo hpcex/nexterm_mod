@@ -1,12 +1,13 @@
-// A GraphQL subscription over WebSocket (graphql-transport-ws): connects through the pane's
-// route with the request's URL, headers and auth (`api_ws_connect`), sends connection_init,
-// subscribes after the ack, answers pings, and lists what arrives (next / error / complete) like
-// server-sent events.
+// A GraphQL subscription over WebSocket: connects through the pane's route with the request's
+// URL, headers and auth (`api_ws_connect`), offering graphql-transport-ws and the older
+// subscriptions-transport-ws (`graphql-ws`); the server's choice decides the messages. Sends
+// connection_init, subscribes (`subscribe` / `start`) after the ack, answers pings, and lists what
+// arrives (next / data / error / complete) like server-sent events.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiBackend } from "../../services/apiBackend";
 import type { ApiWsEvent } from "../../types/api";
 import type { Json } from "../../utils/apiJson";
-import { completeMessage, connectionInit, parseTransport, subscribeMessage, subscriptionItem } from "../../utils/apiGraphqlWire";
+import { connectionInit, GQL_WS_LEGACY, GQL_WS_PROTOCOL, parseTransport, protocolOf, startMessage, stopMessages, subscribeMessage, subscriptionItem, type GqlWsProtocol } from "../../utils/apiGraphqlWire";
 import { LIVE_EVENT_CAP, type LiveEvent } from "../../utils/apiLive";
 import { useApiPane } from "./context";
 
@@ -33,6 +34,7 @@ export function useGqlSubscription(): GqlSubscription {
   const [startedAt, setStartedAt] = useState(0);
   const [ended, setEnded] = useState("");
   const conn = useRef<string | null>(null);
+  const protocol = useRef<GqlWsProtocol>("transport");
   // The handshake in progress, so stopping cancels it.
   const connecting = useRef<string | null>(null);
   const gen = useRef(0);
@@ -64,8 +66,11 @@ export function useGqlSubscription(): GqlSubscription {
     connecting.current = null;
     if (c) void apiBackend.cancel(pane.paneId, c).catch(() => undefined);
     if (!id) return;
-    void apiBackend.wsSend(id, "json", completeMessage(SUB_ID)).catch(() => undefined);
-    void apiBackend.wsClose(id, 1000, "").catch(() => undefined);
+    const proto = protocol.current;
+    void (async () => {
+      for (const m of stopMessages(SUB_ID, proto)) await apiBackend.wsSend(id, "json", m).catch(() => undefined);
+      await apiBackend.wsClose(id, 1000, "").catch(() => undefined);
+    })();
   }, [pane.paneId]);
 
   useEffect(
@@ -100,10 +105,13 @@ export function useGqlSubscription(): GqlSubscription {
             const m = parseTransport(e.data);
             if (m.type === "connection_ack") {
               setState("subscribing");
-              if (id) void apiBackend.wsSend(id, "json", subscribeMessage(SUB_ID, query, variables, operationName)).then(
+              const msg = protocol.current === "legacy" ? startMessage(SUB_ID, query, variables, operationName) : subscribeMessage(SUB_ID, query, variables, operationName);
+              if (id) void apiBackend.wsSend(id, "json", msg).then(
                 () => g === gen.current && setState("open"),
                 (err) => push("error", String(err))
               );
+            } else if (m.type === "ka") {
+              // Keep-alive of the older protocol.
             } else if (m.type === "ping") {
               if (id) void apiBackend.wsSend(id, "json", JSON.stringify({ type: "pong" })).catch(() => undefined);
             } else if (m.type === "next" || m.type === "error") {
@@ -140,7 +148,10 @@ export function useGqlSubscription(): GqlSubscription {
           return;
         }
         conn.current = r.id;
-        if (r.info.subprotocol && r.info.subprotocol !== "graphql-transport-ws") push("error", `subprotocol: ${r.info.subprotocol}`);
+        protocol.current = protocolOf(r.info.subprotocol);
+        const sp = r.info.subprotocol?.trim().toLowerCase();
+        if (sp && sp !== GQL_WS_PROTOCOL && sp !== GQL_WS_LEGACY) push("error", `subprotocol: ${r.info.subprotocol}`);
+        else if (protocol.current === "legacy") push("message", `subprotocol: ${GQL_WS_LEGACY} (subscriptions-transport-ws)`);
         await apiBackend.wsSend(r.id, "json", connectionInit());
       } catch (e) {
         if (connecting.current === connectId) connecting.current = null;

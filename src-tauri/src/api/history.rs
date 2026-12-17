@@ -1,5 +1,6 @@
 //! Request history of the API workbench: kept on this machine only (`<data>/api_history/`),
-//! never synced. `index.json` lists the newest entries (up to [`MAX_ENTRIES`]); each entry's
+//! never synced. `index.json` lists the newest entries (`settings.extra.apiHistoryLimit`, default
+//! [`MAX_ENTRIES`]); each entry's
 //! details (request as sent, timeline, up to 1 MB of the body) are in `<id>.json`. Values of
 //! secret variables are masked before anything is written.
 
@@ -14,6 +15,18 @@ use serde_json::Value;
 use crate::app_paths::data_dir;
 
 pub const MAX_ENTRIES: usize = 500;
+/// Bounds of the user's `apiHistoryLimit`.
+pub const LIMIT_RANGE: (usize, usize) = (10, 100_000);
+
+/// The number of entries to keep for a setting value (missing or invalid: [`MAX_ENTRIES`]).
+pub fn limit_of(setting: Option<&Value>) -> usize {
+    setting
+        .and_then(Value::as_f64)
+        .filter(|n| n.is_finite())
+        .map(|n| (n as usize).clamp(LIMIT_RANGE.0, LIMIT_RANGE.1))
+        .unwrap_or(MAX_ENTRIES)
+}
+
 const MAX_BODY: usize = 1024 * 1024;
 const MASK: &str = "••••••";
 
@@ -98,6 +111,8 @@ pub struct Record<'a> {
     pub summary: &'a RunSummary,
     pub body: Option<&'a [u8]>,
     pub secrets: &'a [String],
+    /// Entries to keep (older ones are removed).
+    pub max_entries: usize,
 }
 
 pub fn record(r: Record<'_>) {
@@ -149,10 +164,11 @@ pub fn record(r: Record<'_>) {
     }
     let mut list = read_index();
     list.insert(0, entry);
-    for old in list.iter().skip(MAX_ENTRIES) {
+    let keep = r.max_entries.max(1);
+    for old in list.iter().skip(keep) {
         let _ = std::fs::remove_file(dir().join(format!("{}.json", old.id)));
     }
-    list.truncate(MAX_ENTRIES);
+    list.truncate(keep);
     write_index(&list);
 }
 
@@ -204,5 +220,14 @@ mod tests {
         mask(&mut v, &values);
         assert_eq!(v["headers"][0]["value"], format!("Bearer {MASK}"));
         assert_eq!(v["url"], format!("https://x/?k={MASK}&ab=1"));
+    }
+
+    #[test]
+    fn limit_setting() {
+        assert_eq!(limit_of(None), MAX_ENTRIES);
+        assert_eq!(limit_of(Some(&json!("x"))), MAX_ENTRIES);
+        assert_eq!(limit_of(Some(&json!(2000))), 2000);
+        assert_eq!(limit_of(Some(&json!(1))), LIMIT_RANGE.0);
+        assert_eq!(limit_of(Some(&json!(1e9))), LIMIT_RANGE.1);
     }
 }

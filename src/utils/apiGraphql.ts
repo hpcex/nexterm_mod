@@ -19,6 +19,7 @@ import {
   type GraphQLSchema,
   type IntrospectionQuery,
 } from "graphql";
+import { getHoverInformation, offsetToPosition } from "graphql-language-service";
 
 export interface GqlOperation {
   /** "" for an anonymous operation. */
@@ -61,6 +62,31 @@ export function prettifyQuery(query: string): { ok: true; text: string } | { ok:
 /** A schema from `api_graphql_schema`'s result (`{ __schema }`). */
 export function schemaFromIntrospection(data: unknown): GraphQLSchema {
   return buildClientSchema(data as IntrospectionQuery);
+}
+
+/** A schema saved in the cache on disk: introspection data, or `{ sdl }` loaded from a file. */
+export function schemaFromCached(data: unknown): GraphQLSchema {
+  if (data && typeof data === "object" && typeof (data as { sdl?: unknown }).sdl === "string") return schemaFromText((data as { sdl: string }).sdl);
+  return schemaFromIntrospection(data);
+}
+
+/**
+ * What hovering at `offset` of a query shows: the field, argument, type, enum value or
+ * directive under the pointer with its type and description (graphql-language-service's hover,
+ * as plain text). Null when there is nothing to say.
+ */
+export function hoverText(schema: GraphQLSchema, query: string, offset: number): { title: string; description?: string } | null {
+  let info: unknown;
+  try {
+    info = getHoverInformation(schema, query, offsetToPosition(query, offset), undefined, { useMarkdown: false });
+  } catch {
+    return null;
+  }
+  const text = (typeof info === "string" ? info : Array.isArray(info) ? info.map((x) => (typeof x === "string" ? x : (x as { value?: string }).value ?? "")).join("\n\n") : ((info as { value?: string } | null)?.value ?? "")).trim();
+  if (!text) return null;
+  const [title, ...rest] = text.split(/\n\s*\n/);
+  const description = rest.join("\n\n").trim();
+  return description ? { title: title.trim(), description } : { title: title.trim() };
 }
 
 /** A schema from a file: SDL, or introspection JSON (`{ data: { __schema } }` or `{ __schema }`). */

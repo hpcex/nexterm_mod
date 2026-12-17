@@ -17,7 +17,8 @@ export type ImportFormat =
   | "har"
   | "http"
   | "graphql"
-  | "opencollection";
+  | "opencollection"
+  | "proto";
 
 /** A grpcurl command, possibly fed by `echo ... |` (for "open in API" from the terminal). */
 export const looksLikeGrpcurl = (t: string): boolean => /^\s*(?:\$\s+)?(?:[^|\n]+\|\s*)?grpcurl(?:\.exe)?\s/i.test(t);
@@ -48,6 +49,10 @@ const yamlFormat = (text: string): ImportFormat | null => {
   return null;
 };
 
+/** A `.proto` file: a `syntax` line, or a service with rpc methods. */
+export const looksLikeProto = (t: string): boolean =>
+  /^\s*syntax\s*=\s*["']proto[23]["']\s*;/m.test(t) || (/^\s*service\s+\w+\s*\{/m.test(t) && /\brpc\s+\w+\s*\(/.test(t));
+
 /** The format of pasted text (a command, or the contents of one file). */
 export const detectTextFormat = (text: string): ImportFormat | null => {
   const t = text.replace(/^﻿/, "").trim();
@@ -63,6 +68,7 @@ export const detectTextFormat = (text: string): ImportFormat | null => {
   if (y) return y;
   if (/^meta\s*\{/m.test(t) && /^\s+name\s*:/m.test(t)) return "bruno";
   if (/^\s*(?:schema|type|extend\s+type)\s+\w*\s*\{/m.test(t) && /\btype\s+(?:Query|Mutation)\b|\bschema\s*\{/.test(t)) return "graphql";
+  if (looksLikeProto(t)) return "proto";
   if (/^###/m.test(t) || /^(?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\s+(?:https?:\/\/|\{\{|\/)\S*/m.test(t)) return "http";
   return null;
 };
@@ -76,6 +82,7 @@ export const detectImportFormat = (files: ImportFile[]): ImportFormat | null => 
   if (paths.some((p) => /\.(http|rest)$/i.test(p))) return "http";
   if (paths.some((p) => /\.har$/i.test(p))) return "har";
   if (paths.some((p) => /\.(graphql|graphqls|gql)$/i.test(p))) return "graphql";
+  if (paths.some((p) => /\.proto$/i.test(p))) return "proto";
   // Otherwise by content: the first file that is recognised (collections before environments).
   const found = files.map((f) => detectTextFormat(f.text)).filter((f): f is ImportFormat => !!f);
   return found[0] ?? null;

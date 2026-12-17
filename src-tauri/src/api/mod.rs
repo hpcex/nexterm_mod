@@ -10,6 +10,7 @@
 pub mod cli;
 pub mod commands;
 pub mod history;
+pub mod more;
 pub mod oauth;
 pub mod route;
 pub mod store;
@@ -24,7 +25,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{anyhow, bail, Result};
 use nexterm_api::collection::Collection;
-use nexterm_api::http::{CookieJar, ResponseBody};
+use nexterm_api::http::{ConnPool, CookieJar, ResponseBody};
 use nexterm_api::net::Connector;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -142,6 +143,9 @@ struct Pane {
     session: SessionConfig,
     route: Route,
     connector: Option<Arc<dyn Connector>>,
+    /// Idle connections for collections that reuse them (`nexterm.json` `reuseConnections`);
+    /// replaced with the connector, so a new route never gets an old connection.
+    pool: Arc<ConnPool>,
     running: HashMap<String, CancellationToken>,
 }
 
@@ -252,7 +256,7 @@ impl ApiManager {
         *lock(&state.signature) = signature(&root);
         lock(&self.panes).insert(
             instance_id.to_string(),
-            Pane { root: root.clone(), session, route: Route::Session, connector: None, running: HashMap::new() },
+            Pane { root: root.clone(), session, route: Route::Session, connector: None, pool: Arc::new(ConnPool::new()), running: HashMap::new() },
         );
         Ok(OpenInfo { root: root.to_string_lossy().into_owned(), key, managed, drafts, snapshot })
     }
@@ -351,6 +355,7 @@ impl ApiManager {
         let pane = panes.get_mut(instance_id).ok_or_else(|| anyhow!("窗格未打开"))?;
         pane.route = route;
         pane.connector = None;
+        pane.pool = Arc::new(ConnPool::new());
         Ok(route::describe(&route::routed_session(&pane.session, &pane.route)))
     }
 
@@ -359,7 +364,18 @@ impl ApiManager {
         if let Some(p) = lock(&self.panes).get_mut(instance_id) {
             p.session = session;
             p.connector = None;
+            p.pool = Arc::new(ConnPool::new());
         }
+    }
+
+    /// The pane's pool of idle connections when its collection reuses connections
+    /// (`nexterm.json` `reuseConnections`, off by default).
+    pub fn pool_for(&self, instance_id: &str, state: &CollectionState) -> Option<Arc<ConnPool>> {
+        let on = state.collection.settings().extra.get("reuseConnections").and_then(Value::as_bool).unwrap_or(false);
+        if !on {
+            return None;
+        }
+        lock(&self.panes).get(instance_id).map(|p| Arc::clone(&p.pool))
     }
 
     /// The pane's connector, set up on first use.
@@ -397,6 +413,7 @@ impl ApiManager {
     pub fn reset_connector(&self, instance_id: &str) {
         if let Some(p) = lock(&self.panes).get_mut(instance_id) {
             p.connector = None;
+            p.pool = Arc::new(ConnPool::new());
         }
     }
 

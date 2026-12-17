@@ -157,6 +157,7 @@ export const ApiTree: React.FC<ApiTreeProps> = ({ activePath, onPathChanged, onD
         items.push({ label: t("api.code.generate"), onClick: () => pane.showCode(node.path) });
       }
       if (node.kind === "http") items.push({ label: t("api.forward.openInBrowser"), onClick: () => pane.openInBrowser(node.path) });
+      if (isRequestKind(node.kind) && pane.showCopyTo) items.push({ label: t("api.more.copy.menu"), onClick: () => pane.showCopyTo?.(node.path) });
       if (!ro) {
         items.push({ type: "separator" });
         items.push({ label: t("api.tree.rename"), onClick: () => setRenaming(node.path) });

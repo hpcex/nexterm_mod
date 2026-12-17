@@ -536,6 +536,29 @@ export const postmanFilesToCollection = (files: ImportFile[], options: Omit<Post
     else if (isPostmanGlobals(json)) globals = json;
     else if (isPostmanEnvironment(json)) environments.push(json);
   }
-  if (!collection) throw new Error("没有找到 Postman 集合文件");
+  if (!collection) {
+    if (environments.length || globals) return postmanEnvironmentsToCollection(environments, globals);
+    throw new Error("没有找到 Postman 集合文件");
+  }
   return postmanToCollection(collection, { ...options, environments, globals });
+};
+
+/**
+ * Postman environment (and globals) exports without a collection: only environments, which an
+ * import into an open collection adds to it (`environmentsOnly`: no folder is made).
+ */
+export const postmanEnvironmentsToCollection = (environments: unknown[], globals?: unknown): ImportedCollection => {
+  const envs = environments.map(postmanEnvironmentToBruno);
+  const name = envs.length === 1 ? envs[0].name : envs.length ? "Postman environments" : "Postman globals";
+  const collection: BCollection = { name, root: { meta: { name }, request: { auth: emptyAuth("none"), headers: [], script: {}, tests: "", vars: {} } }, items: [], environments: envs };
+  let globalVars: ImportedGlobal[] | undefined;
+  if (globals) {
+    globalVars = postmanEnvironmentToBruno(globals).variables.map((v) => ({
+      name: v.name,
+      value: typeof v.value === "string" ? v.value : JSON.stringify(v.value),
+      ...(v.secret ? { secret: true } : {}),
+      ...(v.enabled === false ? { disabled: true } : {}),
+    }));
+  }
+  return { ...brunoToImported(collection, { globals: globalVars }), environmentsOnly: true };
 };

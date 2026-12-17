@@ -3,13 +3,14 @@
 // which can be reopened, copied as cURL or exported as HAR.
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Copy, Download, ExternalLink, Loader2, RefreshCw, Search, Trash2 } from "lucide-react";
+import { Copy, Download, ExternalLink, Loader2, RefreshCw, Search, Settings2, Trash2 } from "lucide-react";
 import { apiBackend } from "../../services/apiBackend";
 import { backend } from "../../services/backend";
 import type { ApiHistoryDetail, ApiHistoryEntry } from "../../types/api";
 import { base64Bytes, dayKey, filterHistory, historyToHar } from "../../utils/apiPaneOps";
 import { formatMs, statusClass } from "../../utils/apiResponse";
 import { methodClass } from "../../utils/apiSession";
+import { HISTORY_LIMIT_RANGE, historyLimit } from "../../utils/apiMore";
 import { findNode } from "../../utils/apiTree";
 import { useApiPane } from "./context";
 import { snippet } from "./exportAdapter";
@@ -25,6 +26,27 @@ export const HistoryTab: React.FC<{ visible: boolean }> = ({ visible }) => {
   const [detail, setDetail] = useState<ApiHistoryDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [error, setError] = useState("");
+  // App settings (this computer): record history at all, and how many requests to keep.
+  const [prefs, setPrefs] = useState<{ on: boolean; limit: number } | null>(null);
+  const [showPrefs, setShowPrefs] = useState(false);
+  useEffect(() => {
+    if (!showPrefs) return;
+    void backend
+      .loadInitialState()
+      .then((s) => setPrefs({ on: s.settings.apiHistory !== false, limit: historyLimit(s.settings.apiHistoryLimit) }))
+      .catch((e) => pane.toast(String(e)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showPrefs]);
+  const savePrefs = async (next: { on: boolean; limit: number }) => {
+    setPrefs(next);
+    try {
+      const s = (await backend.loadInitialState()).settings;
+      await backend.saveSettings({ ...s, apiHistory: next.on, apiHistoryLimit: historyLimit(next.limit) });
+      await backend.emitSettingsChanged();
+    } catch (e) {
+      pane.toast(String(e));
+    }
+  };
 
   const load = useCallback(async () => {
     try {
@@ -128,7 +150,42 @@ export const HistoryTab: React.FC<{ visible: boolean }> = ({ visible }) => {
           <button type="button" className="btn-ghost btn-xs" title={t("api.history.clear")} disabled={!entries?.length} onClick={() => void clear()}>
             <Trash2 size={12} />
           </button>
+          <button type="button" className={`btn-ghost btn-xs ${showPrefs ? "active" : ""}`} title={t("api.more.history.settings")} onClick={() => setShowPrefs((s) => !s)}>
+            <Settings2 size={12} />
+          </button>
         </div>
+        {showPrefs && (
+          <div className="api-history-prefs">
+            {!prefs ? (
+              <Loader2 size={12} className="spin" />
+            ) : (
+              <>
+                <label className="checkbox-row">
+                  <input type="checkbox" checked={prefs.on} onChange={(e) => void savePrefs({ ...prefs, on: e.target.checked })} />
+                  <span>{t("api.more.history.record")}</span>
+                </label>
+                <div className="api-form-row">
+                  <span className="api-form-label">{t("api.more.history.keep")}</span>
+                  <input
+                    className="text-input api-num"
+                    type="number"
+                    min={HISTORY_LIMIT_RANGE[0]}
+                    max={HISTORY_LIMIT_RANGE[1]}
+                    disabled={!prefs.on}
+                    key={prefs.limit}
+                    defaultValue={prefs.limit}
+                    onBlur={(e) => {
+                      const n = historyLimit(Number(e.target.value));
+                      if (n !== prefs.limit) void savePrefs({ ...prefs, limit: n });
+                      else e.target.value = String(n);
+                    }}
+                  />
+                </div>
+                <div className="api-muted api-section-hint">{t("api.more.history.hint", { min: HISTORY_LIMIT_RANGE[0], max: HISTORY_LIMIT_RANGE[1] })}</div>
+              </>
+            )}
+          </div>
+        )}
         <div className="api-tree-search api-history-search">
           <Search size={12} />
           <input className="text-input" placeholder={t("api.history.filter")} value={query} onChange={(e) => setQuery(e.target.value)} />

@@ -19,6 +19,10 @@ export interface ImportedCollection {
   globals?: ImportedGlobal[];
   /** Things that could not be converted, as short Chinese sentences. */
   warnings: string[];
+  /** Only environments (a Postman environment file): imported into a collection, no folder is made. */
+  environmentsOnly?: boolean;
+  /** Other files written into the collection (`.proto` files), paths relative to its root. */
+  files?: ImportFile[];
 }
 
 export type ImportedItem =

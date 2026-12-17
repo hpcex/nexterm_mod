@@ -634,6 +634,10 @@ export interface AppSettings {
   agentNotify?: boolean;
   /** Check GitHub for a newer release at startup (default on). */
   checkUpdates?: boolean;
+  /** API workbench: record sent requests in this computer's history (default on; read by the backend from settings.extra). */
+  apiHistory?: boolean;
+  /** API workbench: requests kept in the history (default 500, 10 - 100000). */
+  apiHistoryLimit?: number;
   /** A release the user chose to skip: no startup prompt for it (a newer one prompts again). */
   skippedUpdateVersion?: string;
 

@@ -1,6 +1,9 @@
 // GraphQL on the wire without the `graphql` library (kept out of the API pane's chunk): JSON
-// with comments in the variables, the request a subscription opens over WebSocket, and the
-// graphql-transport-ws protocol (https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md).
+// with comments in the variables, the request a subscription opens over WebSocket, and the two
+// subscription protocols: graphql-transport-ws
+// (https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md) and the older
+// subscriptions-transport-ws, whose subprotocol is named `graphql-ws`
+// (https://github.com/apollographql/subscriptions-transport-ws/blob/master/PROTOCOL.md).
 import { isObject, list, str, type Json } from "./apiJson";
 
 /** `//` and `/* *\/` comments removed outside strings (Bruno allows them in GraphQL variables). */
@@ -45,15 +48,30 @@ export function variablesForWire(text: string): string {
 }
 
 export const GQL_WS_PROTOCOL = "graphql-transport-ws";
+/** subscriptions-transport-ws (Apollo's older protocol). */
+export const GQL_WS_LEGACY = "graphql-ws";
+
+export type GqlWsProtocol = "transport" | "legacy";
+
+/** The protocol a server chose (`Sec-WebSocket-Protocol` of the handshake response). */
+export function protocolOf(subprotocol: string | null | undefined): GqlWsProtocol {
+  return subprotocol?.trim().toLowerCase() === GQL_WS_LEGACY ? "legacy" : "transport";
+}
 
 /**
  * The WebSocket request a subscription opens: the GraphQL request's URL (the backend turns
- * http(s) into ws(s)), headers with the subprotocol, auth and settings.
+ * http(s) into ws(s)), headers with the subprotocol, auth and settings. Both protocols are
+ * offered and the server picks one; an enabled `Sec-WebSocket-Protocol` header of the request
+ * that names one of them (`graphql-ws` for the older protocol) chooses instead.
  */
 export function subscriptionItem(doc: Json): Json {
   const g: Json = isObject(doc.graphql) ? doc.graphql : {};
+  const own = list(g.headers)
+    .filter((h) => str(h.name).toLowerCase() === "sec-websocket-protocol" && h.disabled !== true)
+    .map((h) => str(h.value).trim().toLowerCase())
+    .find((v) => v === GQL_WS_PROTOCOL || v === GQL_WS_LEGACY);
   const headers = list(g.headers).filter((h) => str(h.name).toLowerCase() !== "sec-websocket-protocol");
-  headers.push({ name: "Sec-WebSocket-Protocol", value: GQL_WS_PROTOCOL });
+  headers.push({ name: "Sec-WebSocket-Protocol", value: own ?? `${GQL_WS_PROTOCOL}, ${GQL_WS_LEGACY}` });
   const settings: Json = isObject(doc.settings) ? doc.settings : {};
   const websocket: Json = { url: str(g.url), headers };
   if (g.auth !== undefined) websocket.auth = g.auth;
@@ -84,6 +102,16 @@ export function completeMessage(id: string): string {
   return JSON.stringify({ id, type: "complete" });
 }
 
+/** subscriptions-transport-ws: `start` (its `subscribe`), built as text like `subscribeMessage`. */
+export function startMessage(id: string, query: string, variablesText: string, operationName?: string): string {
+  return subscribeMessage(id, query, variablesText, operationName).replace(/"type":"subscribe"/, `"type":"start"`);
+}
+
+/** The messages that end a subscription: `complete` (graphql-transport-ws) or `stop` + `connection_terminate`. */
+export function stopMessages(id: string, protocol: GqlWsProtocol): string[] {
+  return protocol === "legacy" ? [JSON.stringify({ id, type: "stop" }), JSON.stringify({ type: "connection_terminate" })] : [completeMessage(id)];
+}
+
 export type TransportMessage =
   | { type: "connection_ack"; payload?: unknown }
   | { type: "ping"; payload?: unknown }
@@ -91,9 +119,15 @@ export type TransportMessage =
   | { type: "next"; id: string; payload: unknown }
   | { type: "error"; id: string; payload: unknown }
   | { type: "complete"; id: string }
+  /** subscriptions-transport-ws keep-alive. */
+  | { type: "ka" }
   | { type: "other"; raw: string };
 
-/** A message from the server (`other` for anything that is not the protocol). */
+/**
+ * A message from the server (`other` for anything that is not the protocol). The older
+ * protocol's messages come back as their graphql-transport-ws counterparts: `data` as `next`,
+ * `connection_error` as `error`, `ka` as itself.
+ */
 export function parseTransport(text: string): TransportMessage {
   try {
     const m = JSON.parse(text) as Json;
@@ -107,6 +141,12 @@ export function parseTransport(text: string): TransportMessage {
       case "next":
       case "error":
         return { type, id, payload: m.payload };
+      case "data":
+        return { type: "next", id, payload: m.payload };
+      case "connection_error":
+        return { type: "error", id, payload: m.payload };
+      case "ka":
+        return { type: "ka" };
       case "complete":
         return { type, id };
     }
