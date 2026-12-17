@@ -16,6 +16,9 @@ import {
 import { volumeCdCommand } from "../utils/serverStats";
 import { useContextMenu, type MenuItem } from "./ContextMenu";
 import { confirmAsk } from "../utils/confirm";
+import type { ServiceLinks } from "../services/serviceLinks";
+import { connectHost, guessListeningPort, serviceLabel } from "../utils/serviceGuess";
+import { serviceMenuItems } from "./serviceMenu";
 
 // ------------------------------------------------------------------ Signal dialog
 
@@ -156,7 +159,7 @@ const Note: React.FC<{ note: { text: string; error: boolean } | null }> = ({ not
 const LOCAL_ADDRS = new Set(["127.0.0.1", "::1", "localhost"]);
 const isLocalAddr = (a: string) => LOCAL_ADDRS.has(a) || a.startsWith("127.");
 
-export const PortsView: React.FC<{ paneId: string; intervalMs: number }> = ({ paneId, intervalMs }) => {
+export const PortsView: React.FC<{ paneId: string; intervalMs: number; links?: ServiceLinks }> = ({ paneId, intervalMs, links }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
   const [query, setQuery] = useState("");
@@ -190,7 +193,15 @@ export const PortsView: React.FC<{ paneId: string; intervalMs: number }> = ({ pa
   };
 
   const menu = (e: { clientX: number; clientY: number }, p: ListeningPort) => {
+    const guess = guessListeningPort(p, result?.ports ?? []);
+    const endpoint = { host: connectHost(p.address), port: p.port, containerPort: p.port };
+    const linkItems =
+      links && p.proto === "tcp"
+        ? serviceMenuItems({ t, links, paneId, endpoints: [endpoint], found: guess ? { guess, endpoint } : null })
+        : [];
     const items: MenuItem[] = [
+      ...linkItems,
+      ...(linkItems.length ? [{ type: "separator" as const }] : []),
       { label: t("monitor.portsCopy"), onClick: () => void backend.writeClipboard(`${p.address}:${p.port}`) },
       { label: t("monitor.copyPid"), disabled: p.pid == null, onClick: () => void backend.writeClipboard(String(p.pid)) },
       { type: "separator" },
@@ -224,12 +235,14 @@ export const PortsView: React.FC<{ paneId: string; intervalMs: number }> = ({ pa
           <div className="mon-card-list">
             {shown.map((p) => {
               const local = isLocalAddr(p.address);
+              const service = guessListeningPort(p, result?.ports ?? []);
               return (
                 <div key={`${p.proto}-${p.address}-${p.port}-${p.pid ?? ""}`} className="mon-docker-card" onContextMenu={(e) => menu(e, p)}>
                   <div className="mon-docker-head">
                     <span className={`mon-dot ${local ? "muted" : "ok"}`} title={local ? t("monitor.portsLocal") : t("monitor.portsExposed")} />
                     <span className="mon-docker-name mono">{p.port}</span>
                     <span className="mon-docker-state mono">{p.proto}</span>
+                    {service && <span className="mon-docker-state">{serviceLabel(service)}</span>}
                     <div className="mon-row-actions">
                       <button type="button" title={t("monitor.portsCopy")} onClick={() => void backend.writeClipboard(`${p.address}:${p.port}`)}>
                         <Copy size={13} strokeWidth={1.5} />
