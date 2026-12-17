@@ -47,6 +47,16 @@ export interface ApiPaneContextValue {
   trusted: boolean;
   /** Opens an HTTP request (`item`: its unsaved edits) in the browser through a local forward of the pane's route. */
   openInBrowser: (path: string, item?: Record<string, unknown>) => void;
+  /** "Copy as command": curl (HTTP / GraphQL), grpcurl (gRPC) or websocat (WebSocket); `item`: unsaved edits. */
+  copyCommand: (path: string, kind: ApiItemKind, item?: Record<string, unknown>) => void;
+  /** "Run in terminal": in a terminal where the route leads (the route's SSH session, its node, else a local CMD). */
+  runInTerminal: (path: string, kind: ApiItemKind, item?: Record<string, unknown>) => void;
+  /** The "run in terminal" menu label for the current route. */
+  runInTerminalLabel: string;
+  /** "Save as port forwarding rule": the request's host and port as a local forward of the route's SSH session. */
+  saveForwardRule: (path: string, kind: ApiItemKind, item?: Record<string, unknown>) => void;
+  /** Why the route has no SSH session to keep the rule in (the item is disabled). */
+  forwardRuleBlocked?: string;
   /** The import dialog, importing into `parent` (a folder path, "" for the root) by default. */
   showImport: (parent?: string) => void;
   /** The collection export dialog. */
@@ -95,4 +105,8 @@ export interface ApiPaneHost {
   onSaveSession: (sessionId: string, patch: Partial<import("../../types/domain").SessionConfig>) => Promise<boolean>;
   /** Opens a collection (just imported) in a new API tab. */
   onOpenCollection?: (target: { collectionId?: string; folder?: string; name: string }) => void;
+  /** Connected SSH panes of this window, saved sessions or not (routes through a pane, "run in terminal"). */
+  sshPanes?: import("../../utils/apiRoute").SshPaneRef[];
+  /** Opens a terminal session in a new tab; `reuseFrom`: the SSH pane whose connection it opens a shell on. */
+  openTerminal?: (session: import("../../types/domain").SessionConfig, reuseFrom?: string) => void;
 }

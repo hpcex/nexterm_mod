@@ -43,6 +43,8 @@ pub trait Env: Send + Sync {
     fn saved(&self, id: &str) -> Result<SessionConfig, String>;
     /// An SSH pane where session `id` is connected: the pane's name and its connection.
     fn pane(&self, id: &str) -> Option<(String, SshLink)>;
+    /// The SSH pane `instance_id` (saved session or not): its name and its connection.
+    fn pane_by_instance(&self, instance_id: &str) -> Option<(String, SshLink)>;
 }
 
 static ENV: OnceLock<Box<dyn Env>> = OnceLock::new();
@@ -112,17 +114,37 @@ fn pool_key(id: &str, s: &SessionConfig) -> String {
     format!("{id}#{:016x}", h.finish())
 }
 
+/// How a connection to go through was reached, for the panes to show (in the UI's language:
+/// `utils/apiRoute.ts` `viaRouteText`): the session's name, and the pane whose connection is
+/// borrowed (none: a background login).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ViaRoute {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane: Option<String>,
+}
+
+impl ViaRoute {
+    /// For error messages: "prod-bastion（复用窗格“prod-bastion”的连接）" / "prod-bastion（后台登录）".
+    pub fn text(&self) -> String {
+        match &self.pane {
+            Some(pane) => format!("{}（复用窗格“{pane}”的连接）", self.name),
+            None => format!("{}（后台登录）", self.name),
+        }
+    }
+}
+
 /// A connection to go through: a borrowed pane's, or a background login (counted as one of
 /// its users while this lives).
 pub struct ViaLink {
     link: SshLink,
     _lease: Option<Lease<SshLink>>,
-    route: String,
+    route: ViaRoute,
 }
 
 impl ViaLink {
-    /// "prod-bastion（复用窗格“prod-bastion”的连接）" / "prod-bastion（后台登录）".
-    pub fn route(&self) -> &str {
+    pub fn route(&self) -> &ViaRoute {
         &self.route
     }
 
@@ -134,7 +156,7 @@ impl ViaLink {
     /// Boxed: callers in generic code cannot otherwise prove the future `Send` (CLAUDE.md).
     pub fn open<'a>(&'a self, host: &'a str, port: u16) -> BoxFuture<'a, Result<BoxedStream>> {
         Box::pin(async move {
-            let channel = self.link.open_direct(host, port).await.with_context(|| format!("经 {}", self.route))?;
+            let channel = self.link.open_direct(host, port).await.with_context(|| format!("经 {}", self.route.text()))?;
             Ok(Box::new(channel.into_stream()) as BoxedStream)
         })
     }
@@ -153,7 +175,7 @@ pub fn connect<'a>(instance_id: &'a str, via: &'a str, sink: &'a Arc<dyn Termina
         let target = env.saved(via).map_err(anyhow::Error::msg)?;
         let name = name_of(&target);
         if let Some((pane, link)) = env.pane(via) {
-            return Ok(Arc::new(ViaLink { link, _lease: None, route: format!("{name}（复用窗格“{pane}”的连接）") }));
+            return Ok(Arc::new(ViaLink { link, _lease: None, route: ViaRoute { name, pane: Some(pane) } }));
         }
         let key = pool_key(via, &target);
         let mut login = target;
@@ -169,8 +191,23 @@ pub fn connect<'a>(instance_id: &'a str, via: &'a str, sink: &'a Arc<dyn Termina
                 })
             })
             .await?;
-        Ok(Arc::new(ViaLink { link, _lease: Some(lease), route: format!("{name}（后台登录）") }))
+        Ok(Arc::new(ViaLink { link, _lease: Some(lease), route: ViaRoute { name, pane: None } }))
     })
+}
+
+pub const PANE_CLOSED: &str = "经由的 SSH 窗格已关闭或已断开，请重新选择路由";
+
+/// The name of the SSH pane `instance_id` while it is connected.
+pub fn pane_name(instance_id: &str) -> Option<String> {
+    ENV.get()?.pane_by_instance(instance_id).map(|(name, _)| name)
+}
+
+/// The connection of the SSH pane `instance_id` (a saved session or a quick connection), borrowed
+/// like an open pane of a saved session: closing the pane keeps it while this lives.
+pub fn pane_link(instance_id: &str) -> Result<ViaLink> {
+    let env = ENV.get().context("经由会话功能未初始化")?;
+    let (pane, link) = env.pane_by_instance(instance_id).filter(|(_, l)| !l.is_closed()).context(PANE_CLOSED)?;
+    Ok(ViaLink { link, _lease: None, route: ViaRoute { name: pane.clone(), pane: Some(pane) } })
 }
 
 // ---------------------------------------------------------------------------------------

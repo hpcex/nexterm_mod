@@ -24,6 +24,7 @@ import { AiControlBanner } from "./AiControlBanner";
 import { backend } from "../services/backend";
 import { connReason, tidyConnError, topologyAddresses } from "../utils/dbConnError";
 import "../styles/db.css";
+import { viaRouteText } from "../utils/apiRoute";
 
 interface DbPaneProps {
   leaf: TerminalLeafNode;
@@ -363,13 +364,13 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
         ) : info ? (
           <>
             <div className="db-side" style={{ width: treeWidth }}>
-              <div className="db-side-head" title={info.route ? `${title}\n${t("via.route", { route: info.route })}` : title}>
+              <div className="db-side-head" title={info.route ? `${title}\n${t("via.route", { route: viaRouteText(t, info.route) })}` : title}>
                 <DbEngineIcon db={cfg} size={14} />
                 <span className="db-side-title">{dbEngineLabel(cfg)}</span>
                 <span className="db-side-version">{info.version}</span>
                 {info.readOnly && <span className="db-ro-badge">{t("db.readOnly")}</span>}
                 {info.route && (
-                  <span className="via-route-mark" aria-label={t("via.route", { route: info.route })}>
+                  <span className="via-route-mark" aria-label={t("via.route", { route: viaRouteText(t, info.route) })}>
                     <Route size={12} />
                   </span>
                 )}

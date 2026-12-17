@@ -11,6 +11,7 @@ import { methodClass } from "../../utils/apiSession";
 import { dropPositionAt, dropTarget, filterTree, findNode, folderChain, isRequestKind, type DropPosition } from "../../utils/apiTree";
 import { useContextMenu, type MenuItem } from "../ContextMenu";
 import { useApiPane } from "./context";
+import { hasCommand } from "./commandAdapter";
 
 export interface ApiTreeProps {
   /** Path of the request shown in the editor (highlighted). */
@@ -19,8 +20,6 @@ export interface ApiTreeProps {
   onPathChanged: (from: string, to: string) => void;
   /** Deleted: tabs under it close. */
   onDeleted: (path: string) => void;
-  /** Copy as cURL of a saved request. */
-  onCopyCurl: (path: string) => void;
 }
 
 const KIND_LABEL: Record<string, string> = { graphql: "GQL", grpc: "gRPC", websocket: "WS" };
@@ -32,7 +31,7 @@ function methodLabel(n: ApiTreeNode): string {
   return KIND_LABEL[n.kind] ?? "";
 }
 
-export const ApiTree: React.FC<ApiTreeProps> = ({ activePath, onPathChanged, onDeleted, onCopyCurl }) => {
+export const ApiTree: React.FC<ApiTreeProps> = ({ activePath, onPathChanged, onDeleted }) => {
   const { t } = useTranslation();
   const pane = useApiPane();
   const openMenu = useContextMenu();
@@ -152,9 +151,12 @@ export const ApiTree: React.FC<ApiTreeProps> = ({ activePath, onPathChanged, onD
       }
     } else {
       if (isRequestKind(node.kind)) items.push({ label: t("api.tree.open"), onClick: () => pane.openTab({ kind: "request", path: node.path, itemKind: node.kind }) });
-      if (node.kind === "http" || node.kind === "graphql") {
-        items.push({ label: t("api.code.copyCurl"), onClick: () => onCopyCurl(node.path) });
-        items.push({ label: t("api.code.generate"), onClick: () => pane.showCode(node.path) });
+      const copyLabel = node.kind === "grpc" ? t("apiLinks.command.copyGrpcurl") : node.kind === "websocket" ? t("apiLinks.command.copyWebsocat") : t("api.code.copyCurl");
+      if (hasCommand(node.kind)) items.push({ label: copyLabel, onClick: () => pane.copyCommand(node.path, node.kind) });
+      if (node.kind === "http" || node.kind === "graphql") items.push({ label: t("api.code.generate"), onClick: () => pane.showCode(node.path) });
+      if (hasCommand(node.kind)) {
+        items.push({ label: pane.runInTerminalLabel, onClick: () => pane.runInTerminal(node.path, node.kind) });
+        items.push({ label: t("apiLinks.forward.saveRule"), disabled: Boolean(pane.forwardRuleBlocked), title: pane.forwardRuleBlocked, onClick: () => pane.saveForwardRule(node.path, node.kind) });
       }
       if (node.kind === "http") items.push({ label: t("api.forward.openInBrowser"), onClick: () => pane.openInBrowser(node.path) });
       if (!ro) {

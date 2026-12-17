@@ -89,6 +89,8 @@ interface SessionSidebarProps {
   onOpenFilesTab?: (session: SessionConfig) => void;
   /** SSH sessions: an API draft going through the session. */
   onDebugApi?: (session: SessionConfig) => void;
+  /** SSH sessions: the session editor with a new API session going through the session. */
+  onNewApiSession?: (session: SessionConfig) => void;
   onCreateSession: () => void;
   onEditSession: (session: SessionConfig) => void;
   /** Open the session form prefilled with `session`, as a new session (ADB devices). */
@@ -159,6 +161,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
   onOpenInSplit,
   onOpenFilesTab,
   onDebugApi,
+  onNewApiSession,
   onCreateSession,
   onEditSession,
   onNewSessionFrom,
@@ -599,6 +602,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
             { label: t("sidebar.openSplit"), onClick: () => onOpenInSplit(s) },
             ...(s.protocol === "ssh" && onOpenFilesTab ? [{ label: t("sidebar.openSftp"), onClick: () => onOpenFilesTab(s) }] : []),
             ...(s.protocol === "ssh" && onDebugApi ? [{ label: t("apiLink.sessionDebug"), onClick: () => onDebugApi(s) }] : []),
+            ...(s.protocol === "ssh" && onNewApiSession ? [{ label: t("apiLinks.session.newApi"), onClick: () => onNewApiSession(s) }] : []),
             { type: "separator" },
             { label: t("sidebar.edit"), onClick: () => onEditSession(s) },
             ...(onSetSessionIcon ? [{ label: t("iconPicker.change"), onClick: () => setIconTarget({ kind: "session", session: s }) }] : []),

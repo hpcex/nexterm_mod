@@ -72,7 +72,7 @@ pub trait RemoteFs: Send + Sync {
         Box::pin(async { Ok(()) })
     }
     /// The saved SSH session gone through, to show in the pane (`Dialer::via_route`).
-    fn route(&self) -> Option<String> {
+    fn route(&self) -> Option<crate::via::ViaRoute> {
         None
     }
 }
@@ -159,9 +159,9 @@ pub struct FilesInfo {
     pub backend: String,
     /// Folder to open first (the session's, else the home folder).
     pub start: String,
-    /// The saved SSH session gone through (`SessionConfig::via`): "prod-bastion（后台登录）".
+    /// The saved SSH session gone through (`SessionConfig::via`) and how it was reached.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub route: Option<String>,
+    pub route: Option<crate::via::ViaRoute>,
 }
 
 type Panes = Arc<Mutex<HashMap<String, Arc<Pane>>>>;

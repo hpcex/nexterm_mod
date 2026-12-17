@@ -70,7 +70,7 @@ import { installCompositionBounds } from "../utils/compositionBounds";
 import { compileUserRules } from "../utils/outputHighlighter";
 import { HIGHLIGHT_PRESETS, logicalLineAt, readRow } from "../utils/textMatch";
 import { apiCommandIn, apiUrlAt, apiUrlIn } from "../utils/apiLinks";
-import type { ServiceLinks } from "../services/serviceLinks";
+import { apiRouteOf, type ServiceLinks } from "../services/serviceLinks";
 import { installRulerMarks } from "../utils/rulerMarks";
 import { codexDetachedFromTerminal, detectFromScreen, needsQuietConfirm, parseOsc7501, SCREEN_DONE_QUIET_MS, type AgentStatus } from "../utils/agentStatus";
 import { looksLikePrompt, osc133Exit, type CommandDone } from "../utils/commandWatch";
@@ -1503,9 +1503,8 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
     const linkUrl =
       links && (isSsh || localShell) ? (hasSelection ? apiUrlIn(term.getSelection()) : null) ?? apiUrlAtPoint(term, e.clientX, e.clientY) : null;
     const apiCommand = links && hasSelection ? apiCommandIn(term.getSelection()) : null;
-    const paneVia = links && isSsh ? links.paneVia(leaf.paneId) : null;
-    const viaRef = paneVia?.kind === "ok" ? paneVia.via : null;
-    const viaTitle = paneVia && !viaRef ? t("apiLink.saveFirst") : undefined;
+    // Through the saved session, or the pane itself for a quick connection.
+    const viaRef = links && isSsh ? apiRouteOf(links.paneVia(leaf.paneId)) : null;
     openMenu(
       e,
       compactMenu([
@@ -1538,14 +1537,13 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
         { type: "separator" },
         links && linkUrl
           ? isSsh
-            ? { label: t("apiLink.terminalUrlVia"), disabled: !viaRef, title: viaTitle, onClick: () => viaRef && links.openApiDraft({ url: linkUrl }, viaRef) }
+            ? { label: t("apiLink.terminalUrlVia"), disabled: !viaRef, onClick: () => viaRef && links.openApiDraft({ url: linkUrl }, viaRef) }
             : { label: t("apiLink.terminalUrl"), onClick: () => links.openApiDraft({ url: linkUrl }) }
           : null,
         links && apiCommand
           ? {
               label: isSsh ? t("apiLink.openCommandVia") : t("apiLink.openCommand"),
               disabled: isSsh && !viaRef,
-              title: viaTitle,
               onClick: () => void links.openApiCommand(apiCommand, viaRef),
             }
           : null,

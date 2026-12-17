@@ -1,8 +1,9 @@
 // The pane's temporary forwards ("open in browser through the route"): a local port per remote
-// address, listed in a toolbar popover with open / copy / stop.
+// address, listed in a toolbar popover with open / copy / save as a port forwarding rule of the
+// route's SSH session / stop.
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Copy, ExternalLink, Globe, Square } from "lucide-react";
+import { Copy, ExternalLink, Globe, Save, Square } from "lucide-react";
 import { apiBackend } from "../../services/apiBackend";
 import { backend } from "../../services/backend";
 
@@ -15,7 +16,15 @@ export interface ApiForward {
   localUrl?: string;
 }
 
-export const ForwardsMenu: React.FC<{ forwards: ApiForward[]; onChanged: () => void; toast: (m: string) => void }> = ({ forwards, onChanged, toast }) => {
+export const ForwardsMenu: React.FC<{
+  forwards: ApiForward[];
+  onChanged: () => void;
+  toast: (m: string) => void;
+  /** "Save as port forwarding rule" of the route's SSH session. */
+  onSaveRule?: (f: ApiForward) => void;
+  /** Why the route has no SSH session to save the rule to. */
+  saveRuleBlocked?: string;
+}> = ({ forwards, onChanged, toast, onSaveRule, saveRuleBlocked }) => {
   const { t } = useTranslation();
   const [open, setOpen] = useState<{ top: number; left: number } | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -38,6 +47,8 @@ export const ForwardsMenu: React.FC<{ forwards: ApiForward[]; onChanged: () => v
         onClick={(e) => {
           // Fixed, so the toolbar's overflow does not clip it; kept inside the window.
           const r = e.currentTarget.getBoundingClientRect();
+          // Stopped elsewhere meanwhile (an SSH pane's port forward panel): list them again.
+          if (!open) onChanged();
           setOpen((o) => (o ? null : { top: r.bottom + 4, left: Math.max(8, Math.min(r.left, window.innerWidth - 436)) }));
         }}
       >
@@ -64,6 +75,17 @@ export const ForwardsMenu: React.FC<{ forwards: ApiForward[]; onChanged: () => v
               >
                 <Copy size={12} />
               </button>
+              {onSaveRule && (
+                <button
+                  type="button"
+                  className="btn-ghost btn-xs"
+                  title={saveRuleBlocked ? `${t("apiLinks.forward.saveRule")}\n${saveRuleBlocked}` : t("apiLinks.forward.saveRule")}
+                  disabled={Boolean(saveRuleBlocked)}
+                  onClick={() => onSaveRule(f)}
+                >
+                  <Save size={12} />
+                </button>
+              )}
               <button
                 type="button"
                 className="btn-ghost btn-xs"

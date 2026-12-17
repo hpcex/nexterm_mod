@@ -173,7 +173,7 @@ impl RemoteFs for DavFs {
         "webdav"
     }
 
-    fn route(&self) -> Option<String> {
+    fn route(&self) -> Option<crate::via::ViaRoute> {
         self.http.route.clone()
     }
 

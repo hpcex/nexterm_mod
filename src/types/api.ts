@@ -286,8 +286,25 @@ export interface ApiCookie {
   created: number;
 }
 
-/** Route chosen in the pane ("经由" picker), not saved with the session. */
-export type ApiRoute = { kind: "session" } | { kind: "direct" } | { kind: "via"; sessionId: string } | { kind: "node"; id: string };
+/** Route chosen in the pane ("经由" picker), not saved with the session; `pane`: an open SSH pane (saved session or not). */
+export type ApiRoute = { kind: "session" } | { kind: "direct" } | { kind: "via"; sessionId: string } | { kind: "node"; id: string } | { kind: "pane"; paneId: string };
+
+/** What a route is (Rust `api::route::RouteDesc`); rendered by `utils/apiRoute.ts`. The timeline's route is this as JSON. */
+export type ApiRouteDesc =
+  | { kind: "direct" }
+  | { kind: "via"; sessionId: string; route?: import("./domain").ViaRoute }
+  | { kind: "pane"; paneId: string; name: string }
+  | { kind: "jump"; host: string; port: number }
+  | { kind: "node"; id: string }
+  | { kind: "proxy"; type: string; host: string; port: number }
+  | { kind: "collectionProxy"; host: string; port: number };
+
+/** A pane's route and how far it got (`api_route_set`, `api-route-state` events). */
+export interface ApiRouteStatus {
+  desc: ApiRouteDesc;
+  state: "idle" | "connecting" | "connected" | "failed";
+  error?: string;
+}
 
 export interface ApiManagedCollection {
   /** Empty for a collection created in a folder. */

@@ -1,10 +1,15 @@
 //! The network route of an API pane: the session's proxy / SSH jump host / remote node, through
-//! `db::transport::Dialer` like database and file sessions, as a `nexterm_api::net::Connector`.
+//! `db::transport::Dialer` like database and file sessions, as a `nexterm_api::net::Connector`;
+//! or an open SSH pane chosen in the pane ([`Route::Pane`], also quick connections).
+//!
+//! What a route is goes to the frontend as a [`RouteDesc`] (names only; the panes render it in
+//! the UI's language, `utils/apiRoute.ts`). The connectors' `describe()` — the timeline's
+//! "route" — is that as JSON.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use futures_util::future::BoxFuture;
 use nexterm_api::net::{Connector, Dialed, DirectConnector};
 use serde::{Deserialize, Serialize};
@@ -12,12 +17,88 @@ use serde::{Deserialize, Serialize};
 use crate::db::transport::Dialer;
 use crate::manager::TerminalSink;
 use crate::models::SessionConfig;
+use crate::via::{ViaLink, ViaRoute};
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
+/// What a route is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum RouteDesc {
+    Direct,
+    /// Through a saved SSH session; `route` (its open pane's connection or a background login)
+    /// once the connection is known.
+    Via {
+        #[serde(rename = "sessionId")]
+        session_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        route: Option<ViaRoute>,
+    },
+    /// Through an open SSH pane ([`Route::Pane`]).
+    Pane {
+        #[serde(rename = "paneId")]
+        pane_id: String,
+        name: String,
+    },
+    Jump { host: String, port: u16 },
+    Node { id: String },
+    Proxy {
+        #[serde(rename = "type")]
+        kind: String,
+        host: String,
+        port: u16,
+    },
+    /// The collection file's proxy (`opencollection.yml` `config.proxy`).
+    CollectionProxy { host: String, port: u16 },
+}
+
+impl RouteDesc {
+    /// The timeline's route (`Connector::describe`).
+    pub fn json(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+
+    /// What a connector says it is (`Direct` for one that does not describe itself as JSON).
+    pub fn of(connector: &dyn Connector) -> Self {
+        serde_json::from_str(&connector.describe()).unwrap_or(RouteDesc::Direct)
+    }
+
+    /// As text, for the agent (MCP) and logs.
+    pub fn text(&self) -> String {
+        match self {
+            RouteDesc::Direct => "直连".into(),
+            RouteDesc::Via { route: Some(r), .. } => format!("经 {}", r.text()),
+            RouteDesc::Via { session_id, route: None } => format!("经由会话 {session_id}"),
+            RouteDesc::Pane { name, pane_id } => format!("经 SSH 窗格 {}", if name.is_empty() { pane_id } else { name }),
+            RouteDesc::Jump { host, port } => format!("经跳板机 {host}:{port}"),
+            RouteDesc::Node { id } => format!("经节点 {id}"),
+            RouteDesc::Proxy { kind, host, port } => format!("经 {} 代理 {host}:{port}", kind.to_uppercase()),
+            RouteDesc::CollectionProxy { host, port } => format!("经集合代理 {host}:{port}"),
+        }
+    }
+}
+
+/// A timeline's route (JSON from the app's connectors) as text; other text as is.
+pub fn route_text(raw: &str) -> String {
+    serde_json::from_str::<RouteDesc>(raw).map(|d| d.text()).unwrap_or_else(|_| raw.to_string())
+}
+
+/// Straight from this computer.
+pub struct Direct(DirectConnector);
+
+impl Connector for Direct {
+    fn dial<'a>(&'a self, host: &'a str, port: u16) -> BoxFuture<'a, Result<Dialed>> {
+        self.0.dial(host, port)
+    }
+
+    fn describe(&self) -> String {
+        RouteDesc::Direct.json()
+    }
+}
+
 pub struct DialerConnector {
     dialer: Arc<Dialer>,
-    desc: String,
+    desc: RouteDesc,
 }
 
 impl Connector for DialerConnector {
@@ -30,8 +111,56 @@ impl Connector for DialerConnector {
     }
 
     fn describe(&self) -> String {
-        // Known once the saved session's connection is found: "经 prod-bastion（复用窗格的连接）".
-        self.dialer.via_route().map(|r| format!("经 {r}")).unwrap_or_else(|| self.desc.clone())
+        // Through a saved session: known once its connection is found (an open pane's or a
+        // background login), and it can change (the pane closed).
+        match (&self.desc, self.dialer.via_route()) {
+            (RouteDesc::Via { session_id, .. }, Some(route)) => RouteDesc::Via { session_id: session_id.clone(), route: Some(route) }.json(),
+            _ => self.desc.json(),
+        }
+    }
+}
+
+/// Through an open SSH pane: channels on its connection, borrowed (closing the pane keeps it
+/// while the connector lives). When it broke, the pane is looked up again.
+pub struct PaneConnector {
+    pane_id: String,
+    link: tokio::sync::Mutex<Option<Arc<ViaLink>>>,
+    name: Mutex<String>,
+}
+
+impl PaneConnector {
+    /// Borrows the pane's connection now, so a closed pane fails here.
+    pub fn new(pane_id: &str) -> Result<Self> {
+        let link = crate::via::pane_link(pane_id)?;
+        let name = link.route().name.clone();
+        Ok(Self { pane_id: pane_id.to_string(), link: tokio::sync::Mutex::new(Some(Arc::new(link))), name: Mutex::new(name) })
+    }
+
+    async fn link(&self) -> Result<Arc<ViaLink>> {
+        let mut slot = self.link.lock().await;
+        if let Some(l) = slot.as_ref().filter(|l| !l.is_closed()) {
+            return Ok(Arc::clone(l));
+        }
+        *slot = None;
+        let l = Arc::new(crate::via::pane_link(&self.pane_id)?);
+        *self.name.lock().unwrap_or_else(|e| e.into_inner()) = l.route().name.clone();
+        *slot = Some(Arc::clone(&l));
+        Ok(l)
+    }
+}
+
+impl Connector for PaneConnector {
+    fn dial<'a>(&'a self, host: &'a str, port: u16) -> BoxFuture<'a, Result<Dialed>> {
+        Box::pin(async move {
+            let started = Instant::now();
+            let link = self.link().await?;
+            let stream = tokio::time::timeout(TIMEOUT, link.open(host, port)).await.with_context(|| format!("连接超时 ({host}:{port})"))??;
+            Ok(Dialed { stream: Box::new(stream), dns: None, connect: started.elapsed(), remote_addr: None })
+        })
+    }
+
+    fn describe(&self) -> String {
+        RouteDesc::Pane { pane_id: self.pane_id.clone(), name: self.name.lock().unwrap_or_else(|e| e.into_inner()).clone() }.json()
     }
 }
 
@@ -50,14 +179,19 @@ pub enum Route {
     },
     /// Through a remote node.
     Node { id: String },
+    /// Through an open SSH pane, saved session or not (`instance_id` of the pane).
+    Pane {
+        #[serde(rename = "paneId")]
+        pane_id: String,
+    },
 }
 
-/// The session with `route` applied.
+/// The session with `route` applied (an SSH pane: none of the session's own routes).
 pub fn routed_session(session: &SessionConfig, route: &Route) -> SessionConfig {
     let mut s = session.clone();
     match route {
         Route::Session => {}
-        Route::Direct => {
+        Route::Direct | Route::Pane { .. } => {
             s.proxy = None;
             s.jump_host = None;
             s.node = None;
@@ -86,27 +220,35 @@ pub fn uses_route(session: &SessionConfig) -> bool {
     jump || proxy || node || session.via_session().is_some()
 }
 
-/// How the route reads in the timeline.
-pub fn describe(session: &SessionConfig) -> String {
-    if session.via_session().is_some() {
-        return "经由会话".into();
+/// What a session's route is, before connecting.
+pub fn describe(session: &SessionConfig) -> RouteDesc {
+    if let Some(id) = session.via_session() {
+        return RouteDesc::Via { session_id: id.to_string(), route: None };
     }
     if let Some(j) = session.jump_host.as_ref().filter(|j| j.enabled && !j.host.trim().is_empty()) {
-        return format!("经跳板机 {}:{}", j.host.trim(), j.port);
+        return RouteDesc::Jump { host: j.host.trim().to_string(), port: j.port };
     }
     if let Some(n) = crate::node_manager::session_node(session) {
-        return format!("经节点 {n}");
+        return RouteDesc::Node { id: n.to_string() };
     }
     if let Some(p) = session.proxy.as_ref().filter(|p| crate::net::is_enabled(p)) {
-        return format!("经 {} 代理 {}:{}", p.kind.to_uppercase(), p.host, p.port);
+        return RouteDesc::Proxy { kind: p.kind.to_ascii_lowercase(), host: p.host.clone(), port: p.port };
     }
-    "直连".into()
+    RouteDesc::Direct
+}
+
+/// What `route` makes of the session's route, before connecting.
+pub fn describe_route(session: &SessionConfig, route: &Route) -> RouteDesc {
+    match route {
+        Route::Pane { pane_id } => RouteDesc::Pane { pane_id: pane_id.clone(), name: crate::via::pane_name(pane_id).unwrap_or_default() },
+        _ => describe(&routed_session(session, route)),
+    }
 }
 
 /// A connector for the session's route. Logs in to the jump host now, so a bad login fails here.
 pub async fn connector_for(instance_id: &str, session: &SessionConfig, sink: Arc<dyn TerminalSink>) -> Result<Arc<dyn Connector>> {
     if !uses_route(session) {
-        return Ok(Arc::new(DirectConnector { timeout: TIMEOUT }));
+        return Ok(Arc::new(Direct(DirectConnector { timeout: TIMEOUT })));
     }
     let dialer = Dialer::new(instance_id, session, sink, TIMEOUT).await?;
     Ok(Arc::new(DialerConnector { dialer, desc: describe(session) }))
@@ -174,7 +316,7 @@ impl Connector for CollectionProxyConnector {
     }
 
     fn describe(&self) -> String {
-        format!("经集合代理 {}:{}", self.proxy.host, self.proxy.port)
+        RouteDesc::CollectionProxy { host: self.proxy.host.clone(), port: self.proxy.port }.json()
     }
 }
 
@@ -193,5 +335,37 @@ mod tests {
         assert!(!bypassed("corp.example", &bypass));
         assert!(collection_proxy(&json!({ "config": { "proxy": { "inherit": true, "config": { "hostname": "x", "port": 1 } } } })).is_none());
         assert!(collection_proxy(&json!({ "config": { "proxy": { "disabled": true, "inherit": false, "config": { "hostname": "x", "port": 1 } } } })).is_none());
+    }
+
+    #[test]
+    fn routes_and_descriptions_keep_their_wire_format() {
+        // `types/api.ts` ApiRoute / ApiRouteDesc.
+        let pane: Route = serde_json::from_value(json!({ "kind": "pane", "paneId": "p1" })).unwrap();
+        assert_eq!(pane, Route::Pane { pane_id: "p1".into() });
+        assert_eq!(serde_json::from_value::<Route>(json!({ "kind": "via", "sessionId": "s" })).unwrap(), Route::Via { session_id: "s".into() });
+        let via = RouteDesc::Via { session_id: "s".into(), route: Some(ViaRoute { name: "bastion".into(), pane: Some("bastion (2)".into()) }) };
+        assert_eq!(serde_json::to_value(&via).unwrap(), json!({ "kind": "via", "sessionId": "s", "route": { "name": "bastion", "pane": "bastion (2)" } }));
+        assert_eq!(serde_json::from_str::<RouteDesc>(&via.json()).unwrap(), via);
+        let proxy = RouteDesc::Proxy { kind: "socks5".into(), host: "p".into(), port: 1080 };
+        assert_eq!(serde_json::to_value(&proxy).unwrap(), json!({ "kind": "proxy", "type": "socks5", "host": "p", "port": 1080 }));
+        assert_eq!(serde_json::to_value(RouteDesc::CollectionProxy { host: "h".into(), port: 1 }).unwrap()["kind"], "collectionProxy");
+        assert_eq!(RouteDesc::of(&Direct(DirectConnector::default())), RouteDesc::Direct);
+        // Plain text from a connector of the engine: shown as direct.
+        assert_eq!(RouteDesc::of(&DirectConnector::default()), RouteDesc::Direct);
+        assert_eq!(route_text(&via.json()), "经 bastion（复用窗格“bastion (2)”的连接）");
+        assert_eq!(route_text(&proxy.json()), "经 SOCKS5 代理 p:1080");
+        assert_eq!(route_text("直连"), "直连");
+    }
+
+    #[test]
+    fn a_pane_route_drops_the_session_routes() {
+        let mut s = SessionConfig { via: Some("bastion".into()), node: Some("1234567890".into()), protocol: crate::models::ProtocolType::Api, ..Default::default() };
+        s.jump_host = Some(serde_json::from_value(json!({ "enabled": true, "host": "j", "port": 22, "username": "u", "authType": "password" })).unwrap());
+        assert_eq!(describe(&s), RouteDesc::Via { session_id: "bastion".into(), route: None });
+        let routed = routed_session(&s, &Route::Pane { pane_id: "p".into() });
+        assert!(routed.via.is_none() && routed.node.is_none() && routed.jump_host.is_none());
+        assert!(!uses_route(&routed));
+        assert_eq!(describe(&routed_session(&s, &Route::Direct)), RouteDesc::Direct);
+        assert_eq!(describe(&routed_session(&s, &Route::Node { id: "1".into() })), RouteDesc::Node { id: "1".into() });
     }
 }

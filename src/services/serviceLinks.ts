@@ -16,13 +16,30 @@ export interface ViaRef {
   name: string;
 }
 
+/**
+ * An open SSH pane whose session is not saved: API requests go through the pane itself (the API
+ * pane's route `{ kind: "pane" }`); databases and remote desktops need a saved session.
+ */
+export interface PaneRef {
+  paneId: string;
+  name: string;
+}
+
+/** What API drafts go through: a saved SSH session, or an open SSH pane. */
+export type RouteRef = ViaRef | PaneRef;
+
+export const isPaneRef = (r: RouteRef | null | undefined): r is PaneRef => Boolean(r && "paneId" in r);
+
 /** What a pane offers "… through this session" with. */
 export type PaneVia =
   | { kind: "ok"; via: ViaRef }
-  /** An SSH pane whose session is not saved: there is nothing to refer to. */
-  | { kind: "unsaved" }
+  /** An SSH pane whose session is not saved: API drafts go through the pane, nothing else can. */
+  | { kind: "unsaved"; pane: PaneRef }
   /** Not an SSH pane. */
   | { kind: "none" };
+
+/** What an API draft from a pane goes through (`null`: not an SSH pane). */
+export const apiRouteOf = (pv: PaneVia): RouteRef | null => (pv.kind === "ok" ? pv.via : pv.kind === "unsaved" ? pv.pane : null);
 
 /** A database or remote desktop server, as seen from the SSH server it is reached through. */
 export type ViaSessionTarget =
@@ -39,21 +56,21 @@ export interface OpenOptions {
 export interface ServiceLinks {
   /** The saved SSH session a pane runs. */
   paneVia: (paneId: string) => PaneVia;
-  /** A new tab with an API draft (direct, or through `via`); returns its pane id. */
-  openApiDraft: (draft: ApiDraft, via?: ViaRef | null, options?: OpenOptions) => string;
+  /** A new tab with an API draft (direct, or through `via`: a saved session or an open SSH pane); returns its pane id. */
+  openApiDraft: (draft: ApiDraft, via?: RouteRef | null, options?: OpenOptions) => string;
   /** Import a curl / grpcurl / websocat command and open it as a draft (errors become a toast). */
-  openApiCommand: (command: string, via?: ViaRef | null, options?: OpenOptions) => Promise<void>;
+  openApiCommand: (command: string, via?: RouteRef | null, options?: OpenOptions) => Promise<void>;
   /** An unsaved database / remote desktop session through `via`, in a new tab; returns its pane id. */
   openViaSession: (target: ViaSessionTarget, via: ViaRef) => string;
   /** Show an error from an entry point (e.g. a container's IP could not be read). */
   error: (message: string) => void;
 }
 
-/** The saved SSH session a pane runs: `unsaved` for a quick connection, `none` for other panes. */
-export function paneViaOf(session: SessionConfig | null | undefined, saved: SessionConfig[]): PaneVia {
+/** The saved SSH session a pane runs: `unsaved` (the pane itself) for a quick connection, `none` for other panes. */
+export function paneViaOf(session: SessionConfig | null | undefined, saved: SessionConfig[], paneId: string): PaneVia {
   if (!session || session.protocol !== "ssh") return { kind: "none" };
   const s = saved.find((x) => x.id === session.id && x.protocol === "ssh");
-  return s ? { kind: "ok", via: { id: s.id, name: viaName(s) } } : { kind: "unsaved" };
+  return s ? { kind: "ok", via: { id: s.id, name: viaName(s) } } : { kind: "unsaved", pane: { paneId, name: viaName(session) } };
 }
 
 const QUICK_GROUP = "Quick Connect";
@@ -72,16 +89,23 @@ const quickBase = (id: string, label: string): SessionConfig => ({
   keepAliveSecs: 0,
 });
 
-/** "API · host:port", with " (via name)" when it goes through a session. */
-export function apiTabLabel(t: TFunction, draft: ApiDraft, via?: ViaRef | null): string {
+/** "API · host:port", with " (via name)" when it goes through a session or pane. */
+export function apiTabLabel(t: TFunction, draft: ApiDraft, via?: RouteRef | null): string {
   const base = draftLabel({ url: draft.url ?? itemUrl(draft.item) });
   return via ? t("apiLink.tabVia", { base, name: via.name }) : base;
 }
 
-/** The quick API session a draft opens in (the drafts collection). */
-export function apiDraftSession(t: TFunction, id: string, draft: ApiDraft, via?: ViaRef | null, node?: string | null): SessionConfig {
-  const session = draftSession(id, draft, quickBase(id, ""), via ?? undefined);
-  return { ...session, label: apiTabLabel(t, draft, via), ...(node && !via ? { node } : {}) };
+/** The quick API session a draft opens in (the drafts collection); through an open SSH pane, `api.pane` names it. */
+export function apiDraftSession(t: TFunction, id: string, draft: ApiDraft, via?: RouteRef | null, node?: string | null): SessionConfig {
+  const pane = isPaneRef(via) ? via : null;
+  const saved = via && !isPaneRef(via) ? via : undefined;
+  const session = draftSession(id, draft, quickBase(id, ""), saved);
+  return { ...session, label: apiTabLabel(t, draft, via), ...(pane ? { api: { pane: pane.paneId } } : {}), ...(node && !via ? { node } : {}) };
+}
+
+/** A new API session (to save from the session editor) going through the saved SSH session `via`, in its group. */
+export function apiSessionVia(id: string, via: SessionConfig): SessionConfig {
+  return { ...quickBase(id, `API · ${viaName(via)}`), group: via.group, via: via.id, api: {} };
 }
 
 /**
@@ -117,13 +141,13 @@ export interface ServiceLinkDeps {
 }
 
 export function makeServiceLinks(d: ServiceLinkDeps): ServiceLinks {
-  const openApiDraft = (draft: ApiDraft, via?: ViaRef | null, options: OpenOptions = {}) => {
+  const openApiDraft = (draft: ApiDraft, via?: RouteRef | null, options: OpenOptions = {}) => {
     const session = apiDraftSession(d.t, d.newId("api"), draft, via, options.node);
     queueApiDraft(session.id, draft);
     return d.open(session, options.split);
   };
   return {
-    paneVia: (paneId) => paneViaOf(d.paneSession(paneId), d.sessions()),
+    paneVia: (paneId) => paneViaOf(d.paneSession(paneId), d.sessions(), paneId),
     openApiDraft,
     openApiCommand: async (command, via, options) => {
       try {

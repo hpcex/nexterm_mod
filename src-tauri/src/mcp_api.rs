@@ -248,7 +248,7 @@ fn send_one(
         text.push_str(&format!("请求失败：{}\n", ev.as_str().unwrap_or("")));
         return Ok(Sent { text, ok: false, status: None, ms: s.total_ms });
     }
-    let route = s.timeline.last().map(|e| e.route.clone()).unwrap_or_default();
+    let route = s.timeline.last().map(|e| crate::api::route::route_text(&e.route)).unwrap_or_default();
     text.push_str(&format!("{} {} {}（{:.0} ms，{} 字节，{}）\n", s.http_version, s.status.unwrap_or(0), s.status_text, s.total_ms, s.body_size, route));
     for (k, v) in &s.headers {
         let mut vv = Value::String(v.clone());

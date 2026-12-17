@@ -11,6 +11,8 @@ import type { ConfirmAnswer, ConfirmRequest } from "./ConfirmDialog";
 import type { PreviewRequest } from "./FilePreview";
 import { AiControlBanner } from "./AiControlBanner";
 import "../styles/db.css";
+import { viaRouteText } from "../utils/apiRoute";
+import type { ViaRoute } from "../types/domain";
 
 /** What a file pane needs from the app besides the usual pane extras. */
 export interface FilesPaneHost {
@@ -45,7 +47,7 @@ export const FilesPane: React.FC<FilesPaneProps> = ({ leaf, visible, isActive, e
   const ssh = isSshFiles(cfg);
   const [start, setStart] = useState<string | null>(null);
   /** The saved SSH session gone through, as the backend reached it. */
-  const [route, setRoute] = useState<string | undefined>(undefined);
+  const [route, setRoute] = useState<ViaRoute | undefined>(undefined);
   const [authOpen, setAuthOpen] = useState(false);
   const [userInput, setUserInput] = useState(session.username);
   const [passwordInput, setPasswordInput] = useState("");
@@ -135,8 +137,8 @@ export const FilesPane: React.FC<FilesPaneProps> = ({ leaf, visible, isActive, e
               (ssh && ready) || route ? (
                 <>
                   {route && (
-                    <span className="via-route-chip" title={t("via.route", { route })}>
-                      <Route size={13} /> <span>{t("via.route", { route })}</span>
+                    <span className="via-route-chip" title={t("via.route", { route: viaRouteText(t, route) })}>
+                      <Route size={13} /> <span>{t("via.route", { route: viaRouteText(t, route) })}</span>
                     </span>
                   )}
                   {ssh && ready && (

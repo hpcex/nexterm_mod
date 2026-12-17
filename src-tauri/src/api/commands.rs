@@ -234,7 +234,7 @@ pub fn api_cookie_delete(ctx: State<'_, AppContext>, root: String, domain: Strin
 }
 
 #[tauri::command]
-pub fn api_route_set(ctx: State<'_, AppContext>, instance_id: String, route: Route) -> Result<String, String> {
+pub fn api_route_set(ctx: State<'_, AppContext>, instance_id: String, route: Route) -> Result<super::RouteStatus, String> {
     ctx.apis.set_route(&instance_id, route).map_err(err)
 }
 

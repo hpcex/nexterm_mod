@@ -214,6 +214,10 @@ pub struct ApiConfig {
     /// Environment selected when the session opens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment: Option<String>,
+    /// A quick draft opened from an SSH pane whose session is not saved: the pane (instance id)
+    /// its requests go through at first (the frontend sets the pane's route to it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane: Option<String>,
 }
 
 /// SFTP / SCP also use `auth_type` and the key. `backend` stays a string like `DbConfig::engine`.

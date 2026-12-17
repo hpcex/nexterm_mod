@@ -7,6 +7,7 @@ import { ChevronDown, ChevronRight, Lock, ShieldAlert } from "lucide-react";
 import type { ApiExchange } from "../../types/api";
 import { formatBytes, formatMs, statusClass, timingBars } from "../../utils/apiResponse";
 import { ignoredTlsKeys } from "../../utils/apiTrust";
+import { routeText } from "../../utils/apiRoute";
 
 const HeaderList: React.FC<{ headers: [string, string][] }> = ({ headers }) => (
   <div className="api-tl-headers">
@@ -48,7 +49,7 @@ const Exchange: React.FC<{ ex: ApiExchange; index: number; count: number; open: 
             <span>{t("api.timeline.version")}</span>
             <span>{ex.httpVersion || "—"}</span>
             <span>{t("api.timeline.route")}</span>
-            <span>{ex.route || "—"}</span>
+            <span>{routeText(t, ex.route) || "—"}</span>
             <span>{t("api.timeline.remote")}</span>
             <span>{ex.remoteAddr || "—"}</span>
             <span>{t("api.timeline.connection")}</span>

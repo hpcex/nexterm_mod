@@ -127,12 +127,12 @@ export function connectRows(ev: Record<string, unknown>): { route?: string; remo
   };
 }
 
-/** A call event as a log entry. */
-export function grpcEventEntry(ev: ApiGrpcEvent): LogEntry {
+/** A call event as a log entry; `routeText` renders the connection's route (`utils/apiRoute.ts`). */
+export function grpcEventEntry(ev: ApiGrpcEvent, routeText: (raw: string) => string = (raw) => raw): LogEntry {
   switch (ev.type) {
     case "connected": {
       const c = connectRows(ev);
-      return logEntry({ kind: "open", text: [c.route, c.remote].filter(Boolean).join(" · ") });
+      return logEntry({ kind: "open", text: [c.route && routeText(c.route), c.remote].filter(Boolean).join(" · ") });
     }
     case "headers":
       return logEntry({ kind: "headers", text: "", pairs: ev.metadata });

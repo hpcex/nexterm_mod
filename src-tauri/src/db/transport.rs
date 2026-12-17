@@ -35,7 +35,7 @@ pub struct Dialer {
     /// The saved SSH session gone through (its ID) and its connection, once borrowed.
     via: Option<(String, Mutex<Option<Arc<ViaLink>>>)>,
     /// How that connection was reached last (`ViaLink::route`).
-    via_route: std::sync::Mutex<Option<String>>,
+    via_route: std::sync::Mutex<Option<crate::via::ViaRoute>>,
     timeout: Duration,
 }
 
@@ -82,8 +82,8 @@ impl Dialer {
         self.jump.is_none() && self.proxy.is_none() && self.via.is_none()
     }
 
-    /// The route through a saved session, for the pane to show: "prod-bastion（后台登录）".
-    pub fn via_route(&self) -> Option<String> {
+    /// The route through a saved session, for the pane to show.
+    pub fn via_route(&self) -> Option<crate::via::ViaRoute> {
         self.via_route.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
@@ -98,7 +98,7 @@ impl Dialer {
         // The broken one goes first: its background login can close.
         *slot = None;
         let link = crate::via::connect(&self.instance_id, id, &self.sink).await?;
-        *self.via_route.lock().unwrap_or_else(|e| e.into_inner()) = Some(link.route().to_string());
+        *self.via_route.lock().unwrap_or_else(|e| e.into_inner()) = Some(link.route().clone());
         *slot = Some(Arc::clone(&link));
         Ok(link)
     }

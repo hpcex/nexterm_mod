@@ -2329,3 +2329,15 @@ select.api-kv-input {
   flex-wrap: wrap;
   gap: 4px;
 }
+/* ---------- route state ---------- */
+.api-route-state {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.api-route-btn.failed .api-route-state {
+  color: var(--danger, #e5534b);
+}
+.api-route-name svg {
+  vertical-align: -1px;
+}

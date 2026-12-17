@@ -2,7 +2,7 @@
 // debug its API, connect the database or remote desktop it is, through the monitored session.
 import type { TFunction } from "i18next";
 import type { MenuItem } from "./ContextMenu";
-import type { ServiceLinks } from "../services/serviceLinks";
+import { apiRouteOf, type ServiceLinks } from "../services/serviceLinks";
 import { DB_ENGINE_LABELS, dbDefaultPort } from "../utils/dbSession";
 import { LINK_DB_ENGINES, hostPort, httpUrlFor, serviceLabel, type KnownService, type ServiceEndpoint } from "../utils/serviceGuess";
 
@@ -24,6 +24,8 @@ export function serviceMenuItems(o: ServiceMenuOptions): MenuItem[] {
   const { t, links } = o;
   const pv = links.paneVia(o.paneId);
   if (pv.kind === "none" || (!o.endpoints.length && !o.found)) return [];
+  // API requests can go through the pane itself; databases and remote desktops need a saved session.
+  const apiVia = apiRouteOf(pv);
   const via = pv.kind === "ok" ? pv.via : null;
   const title = via ? undefined : t("apiLink.saveFirst");
 
@@ -34,7 +36,7 @@ export function serviceMenuItems(o: ServiceMenuOptions): MenuItem[] {
     o.resolveHost().then(go, (err) => links.error(err instanceof Error ? err.message : String(err)));
   };
   const shown = (e: ServiceEndpoint) => (e.host === null ? `${t("apiLink.containerIp")}:${e.port}` : hostPort(e.host, e.port));
-  const api = (e: ServiceEndpoint) => () => withHost(e, (host) => via && links.openApiDraft({ url: httpUrlFor(host, e.port) }, via));
+  const api = (e: ServiceEndpoint) => () => withHost(e, (host) => apiVia && links.openApiDraft({ url: httpUrlFor(host, e.port) }, apiVia));
   const connect = (target: KnownService, e: ServiceEndpoint) => () =>
     withHost(e, (host) => {
       if (!via) return;
@@ -44,8 +46,8 @@ export function serviceMenuItems(o: ServiceMenuOptions): MenuItem[] {
 
   const items: MenuItem[] = [];
   const apiLabel = t("apiLink.debugApiVia");
-  if (o.endpoints.length === 1 || (!via && o.endpoints.length)) {
-    items.push({ label: apiLabel, disabled: !via, title, onClick: api(o.endpoints[0]) });
+  if (o.endpoints.length === 1) {
+    items.push({ label: apiLabel, onClick: api(o.endpoints[0]) });
   } else if (o.endpoints.length > 1) {
     items.push({ label: apiLabel, children: o.endpoints.map((e) => ({ label: shown(e), onClick: api(e) })) });
   }
