@@ -20,6 +20,7 @@ import { apiMoreResources } from "./i18n.apiMore";
 import { apiViewResources } from "./i18n.apiView";
 import { linkResources } from "./i18n.link";
 import { apiLinkResources } from "./i18n.apiLinks";
+import { apiUxResources } from "./i18n.apiUx";
 
 export const resources = {
   "zh-CN": {
@@ -1437,6 +1438,7 @@ for (const lng of ["zh-CN", "en-US"] as const) {
   deepMerge(resources[lng].translation as Record<string, unknown>, apiViewResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, linkResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, apiLinkResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, apiUxResources[lng]);
 }
 
 void i18n.use(initReactI18next).init({

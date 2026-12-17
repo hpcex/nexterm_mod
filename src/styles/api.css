@@ -120,8 +120,9 @@
 }
 .api-warn-strip {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 3px 6px;
   padding: 4px 10px;
   background: color-mix(in srgb, var(--warning, #f59e0b) 14%, transparent);
   color: var(--fg-primary);
@@ -131,6 +132,11 @@
 .api-warn-strip > svg {
   color: var(--warning, #f59e0b);
   flex: none;
+}
+.api-warn-strip > span:not(.api-badge) {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .api-error-card {
   display: flex;
@@ -202,26 +208,70 @@
   margin: 2px 0 6px;
 }
 .api-form-row {
+  --api-label-w: 170px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   margin: 6px 0;
   min-height: 26px;
 }
+/* The label column wraps its text (never cut); below ~460px of room it goes above the control. */
 .api-form-label {
-  width: 170px;
-  flex: none;
+  flex: 0 0 var(--api-label-w);
+  min-width: 0;
   color: var(--fg-muted);
+  overflow-wrap: anywhere;
 }
 .api-form-value {
-  flex: 1;
+  flex: 1 1 200px;
   min-width: 0;
   max-width: 560px;
 }
 .api-form-row > .text-input {
-  flex: 1;
+  flex: 1 1 160px;
+  min-width: 0;
   max-width: 560px;
   height: 26px;
+}
+/* A select is as wide as its longest option (no cut-off text), up to the row's width. */
+.api-form-row > select.text-input,
+.api-form-control > select.text-input {
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 100%;
+}
+/* The control side of a row: input / select, buttons and a hint that wraps under them. */
+.api-form-control {
+  flex: 1 1 220px;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.api-form-control > .text-input {
+  flex: 1 1 160px;
+  min-width: 0;
+  max-width: 560px;
+  height: 26px;
+}
+.api-form-control > .btn-xs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.api-form-hint {
+  flex: 1 1 180px;
+  min-width: 0;
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.api-form-hint-full {
+  flex-basis: 100%;
 }
 .api-form-inline {
   display: inline-flex;
@@ -231,12 +281,27 @@
 .api-form-inline .text-input {
   height: 24px;
 }
-.api-num {
-  width: 140px !important;
-  flex: none !important;
+.api-num,
+.api-form-row > .api-num,
+.api-form-control > .api-num {
+  width: 110px;
+  flex: 0 0 auto;
+}
+select.api-num,
+.api-form-row > select.api-num,
+.api-form-control > select.api-num {
+  width: auto;
+  max-width: 100%;
+  flex: 0 1 auto;
 }
 .api-settings .checkbox-row {
   margin: 6px 0;
+}
+/* One setting per line (inline-flex rows would otherwise share a line when they fit). */
+.api-settings > .checkbox-row {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
 }
 
 /* method colours (tree, tabs, URL bar) */
@@ -261,8 +326,8 @@
   min-height: 32px;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-surface);
-  flex-wrap: nowrap;
-  overflow: hidden;
+  flex-wrap: wrap;
+  row-gap: 3px;
 }
 .api-toolbar .btn-xs {
   display: inline-flex;
@@ -273,7 +338,9 @@
 .api-coll-name {
   font-weight: 600;
   color: var(--fg-strong);
+  min-width: 40px;
   max-width: 220px;
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -286,7 +353,8 @@
 }
 .api-env-select {
   height: 24px;
-  max-width: 200px;
+  width: auto;
+  max-width: 220px;
   min-width: 110px;
 }
 .api-env-select.protected {
@@ -298,6 +366,7 @@
   align-items: center;
   gap: 5px;
   height: 24px;
+  min-width: 0;
   max-width: 280px;
   padding: 0 8px;
   border: 1px solid var(--border-subtle);
@@ -322,6 +391,7 @@
   position: fixed;
   z-index: 1000;
   width: 330px;
+  max-width: calc(100vw - 16px);
   max-height: min(520px, calc(100vh - 80px));
   display: flex;
   flex-direction: column;
@@ -507,7 +577,7 @@
 }
 .api-tree-method {
   flex: none;
-  width: 36px;
+  width: 42px;
   font-family: var(--font-mono);
   font-size: 9.5px;
   font-weight: 700;
@@ -531,6 +601,12 @@
   font: inherit;
 }
 .api-tag {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   padding: 0 4px;
   border-radius: 6px;
   background: var(--bg-elevated);
@@ -554,6 +630,7 @@
 }
 .api-urlbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   padding: 6px 8px;
@@ -567,7 +644,7 @@
   font-weight: 700;
 }
 .api-url {
-  flex: 1;
+  flex: 1 1 220px;
   min-width: 120px;
   height: 30px;
 }
@@ -589,20 +666,30 @@
 .api-split.vertical {
   flex-direction: column;
 }
+/* Request and response: side by side (default) or stacked; each side is a size container so
+   its forms switch to label-over-control when it is narrow. */
 .api-req {
-  min-height: 80px;
-  min-width: 200px;
+  min-height: 90px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  flex-shrink: 0;
   flex-grow: 0;
+  flex-shrink: 1;
+  container-type: inline-size;
 }
 .api-resp-pane {
   flex: 1;
-  min-height: 60px;
-  min-width: 200px;
+  min-height: 70px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
+  container-type: inline-size;
+}
+.api-split.horizontal > .api-req {
+  min-width: 300px;
+}
+.api-split.horizontal > .api-resp-pane {
+  min-width: 260px;
 }
 .api-splitter {
   flex: none;
@@ -623,15 +710,15 @@
 .api-splitter:hover {
   background: var(--accent-soft, rgba(78, 140, 255, 0.25));
 }
+/* Sub-tabs wrap to a second row when the side is narrow (none hidden behind a scrollbar). */
 .api-subtabs {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
+  gap: 0 2px;
   padding: 0 8px;
   min-height: 30px;
   border-bottom: 1px solid var(--border-subtle);
-  overflow-x: auto;
-  scrollbar-width: thin;
   flex: none;
 }
 .api-subtab {
@@ -863,10 +950,13 @@
   width: 30%;
 }
 .api-kv-extra {
-  width: 200px;
+  width: 112px;
 }
 .api-assert-op {
-  width: 130px;
+  width: 116px;
+}
+.api-kv-table th {
+  overflow-wrap: anywhere;
 }
 .api-kv-input {
   width: 100%;
@@ -979,10 +1069,15 @@ select.api-kv-input {
 .api-scripts-phases,
 .api-docs-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px 6px;
   padding: 4px 8px;
   flex: none;
+}
+.api-body-bar > .api-muted {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .api-scripts-phases,
 .api-docs-bar {
@@ -996,17 +1091,18 @@ select.api-kv-input {
   color: var(--fg-strong);
 }
 .api-scripts-hint {
+  flex: 1 1 160px;
+  min-width: 0;
   margin-left: 8px;
   color: var(--fg-muted);
   font-family: var(--font-mono);
   font-size: 11px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .api-body-mode {
   height: 24px;
-  width: 170px;
+  width: auto;
+  max-width: 100%;
 }
 .api-body-bar .btn-xs {
   display: inline-flex;
@@ -1066,12 +1162,14 @@ select.api-kv-input {
 }
 .api-binary-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   margin: 6px 0;
 }
 .api-binary-ct {
-  width: 220px;
+  flex: 0 1 220px;
+  min-width: 120px;
   height: 24px;
 }
 .api-docs-view {
@@ -1085,7 +1183,8 @@ select.api-kv-input {
   max-width: 760px;
 }
 .api-auth-kind {
-  width: 220px;
+  width: auto;
+  max-width: 100%;
   height: 26px;
 }
 .api-auth-textarea {
@@ -1120,8 +1219,9 @@ select.api-kv-input {
 }
 .api-resp-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 4px 10px;
   padding: 4px 10px;
   min-height: 30px;
   border-bottom: 1px solid var(--border-subtle);
@@ -1250,8 +1350,10 @@ select.api-kv-input {
 .api-table-key {
   font-family: var(--font-mono);
   color: var(--fg-strong);
-  white-space: nowrap;
   width: 1%;
+  min-width: 90px;
+  max-width: 45%;
+  overflow-wrap: anywhere;
 }
 .api-tests,
 .api-console {
@@ -1429,6 +1531,8 @@ select.api-kv-input {
 }
 .api-env-list {
   width: 200px;
+  max-width: 40%;
+  min-width: 140px;
   flex: none;
   display: flex;
   flex-direction: column;
@@ -1484,6 +1588,10 @@ select.api-kv-input {
   display: flex;
   flex-direction: column;
 }
+.api-env-main,
+.api-page {
+  container-type: inline-size;
+}
 .api-env-head,
 .api-page-head {
   display: flex;
@@ -1522,7 +1630,7 @@ select.api-kv-input {
   padding: 0 10px;
 }
 .api-env-type {
-  width: 100px;
+  width: 96px;
 }
 .api-env-secret {
   width: 34px;
@@ -1626,20 +1734,18 @@ select.api-kv-input {
 }
 .api-sse-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   padding: 5px 8px;
   border-bottom: 1px solid var(--border-subtle);
   flex: none;
 }
 .api-sse-filter {
   height: 24px;
-  width: 220px;
+  flex: 0 1 220px;
+  min-width: 100px;
   font-family: var(--font-mono);
-}
-.api-sse-name {
-  height: 24px;
-  max-width: 160px;
 }
 .api-sse-live {
   color: var(--success, #22c55e);
@@ -1757,10 +1863,8 @@ select.api-kv-input {
   color: var(--warning, #f59e0b);
 }
 .api-trust-strip .api-muted {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .api-ok {
   color: var(--success, #22c55e);
@@ -1813,6 +1917,8 @@ select.api-kv-input {
 }
 .api-history-list {
   width: 340px;
+  max-width: 45%;
+  min-width: 220px;
   flex: none;
   display: flex;
   flex-direction: column;
@@ -1821,6 +1927,7 @@ select.api-kv-input {
 }
 .api-history-tools {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   padding: 5px 8px;
@@ -1924,26 +2031,29 @@ select.api-kv-input {
 }
 .api-runner-form {
   width: 420px;
+  max-width: 50%;
+  min-width: 260px;
   flex: none;
+  container-type: inline-size;
   padding: 8px 12px;
   overflow: auto;
   border-right: 1px solid var(--border-subtle);
 }
-.api-runner-form .api-form-label {
-  width: 90px;
-}
 .api-runner-form .api-form-row > .text-input {
   min-width: 0;
 }
-.api-runner-form .api-num {
-  width: 80px !important;
+.api-runner-form .api-form-row {
+  --api-label-w: 90px;
 }
-.api-runner-inline {
-  width: auto !important;
-  margin-left: 8px;
+.api-runner-form .api-form-row > .api-num {
+  width: 80px;
+}
+.api-runner-form .api-form-row > .api-runner-inline {
+  flex: 0 1 auto;
 }
 .api-runner-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   margin: 12px 0 8px;
@@ -2063,20 +2173,21 @@ select.api-kv-input {
 .api-import-drop {
   margin: 4px 0 6px;
 }
-.api-import-dialog .api-form-label,
-.api-export-dialog .api-form-label {
-  width: 110px;
+.api-import-dialog .api-form-row,
+.api-export-dialog .api-form-row {
+  --api-label-w: 110px;
 }
 .api-import-target {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   margin: 5px 0;
   font-size: 12.5px;
 }
 .api-import-target .text-input {
   height: 24px;
-  flex: 1;
+  flex: 1 1 180px;
   min-width: 0;
 }
 .api-import-preview {
@@ -2118,12 +2229,14 @@ select.api-kv-input {
 .api-oauth {
   margin: 10px 0 0 178px;
   max-width: 560px;
+  min-width: 0;
   padding: 8px 10px;
   border-radius: var(--r-sm, 6px);
   border: 1px solid var(--border-subtle);
 }
 .api-oauth-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   margin-bottom: 6px;
 }
@@ -2132,8 +2245,8 @@ select.api-kv-input {
   align-items: center;
   gap: 4px;
 }
-.api-oauth .api-form-label {
-  width: 80px;
+.api-oauth .api-form-row {
+  --api-label-w: 80px;
 }
 .api-oauth-value {
   font-family: var(--font-mono);
@@ -2177,8 +2290,9 @@ select.api-kv-input {
 }
 .api-gql-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   padding: 4px 8px;
   border-bottom: 1px solid var(--border-subtle);
   flex: none;
@@ -2229,6 +2343,8 @@ select.api-kv-input {
 }
 .api-gql-docs-pane {
   width: 320px;
+  max-width: 45%;
+  min-width: 220px;
   flex: none;
   min-height: 0;
   display: flex;
@@ -2410,20 +2526,135 @@ tr:hover .api-variant-add,
   padding: 4px 10px 8px;
   border-bottom: 1px solid var(--border-subtle);
 }
-.api-history-prefs .api-form-label {
-  width: auto;
+.api-history-prefs .api-form-row {
+  --api-label-w: auto;
 }
-.api-copy-dialog {
+/* ---- editing flow (i18n.apiUx.ts): save dialog, unsaved tabs, narrow forms, splitter drag ---- */
+.api-save-dialog {
   width: 520px;
   max-width: 92vw;
 }
-.api-copy-dialog .api-form-label {
-  width: 80px;
-}
-.api-copy-targets {
+.api-save-body {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 8px;
+  max-height: 72vh;
+  overflow: auto;
+}
+.api-save-note {
+  line-height: 1.5;
+}
+.api-save-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.api-save-label {
+  flex: 0 0 110px;
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+.api-save-field > .text-input {
+  flex: 1 1 220px;
+  min-width: 0;
+  height: 28px;
+}
+.api-save-target {
+  flex: 1 1 220px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.api-save-target > select.text-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+}
+.api-save-folders {
+  min-height: 120px;
   max-height: 240px;
   overflow: auto;
+  padding: 3px 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm, 6px);
+  background: var(--bg-canvas);
+}
+.api-save-folders.disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+.api-save-folder {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  cursor: default;
+  user-select: none;
+}
+.api-save-folder > svg {
+  flex: none;
+  color: var(--warning, #d19a66);
+}
+.api-save-folder > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.api-save-folder:hover {
+  background: var(--bg-hover);
+}
+.api-save-folder.active {
+  background: var(--bg-selected);
+  color: var(--fg-strong);
+}
+/* An unsaved new request's tab: italic, with a "new" mark until it is edited. */
+.db-tab.api-tab-unsaved .db-tab-title {
+  font-style: italic;
+}
+.api-tab-new {
+  flex: none;
+  padding: 0 4px;
+  border-radius: 6px;
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+}
+body.api-dragging {
+  cursor: col-resize;
+  user-select: none;
+}
+body.api-dragging-row {
+  cursor: row-resize;
+  user-select: none;
+}
+body.api-dragging iframe,
+body.api-dragging-row iframe {
+  pointer-events: none;
+}
+/* Narrow request / response sides and pages: labels above their controls, the OAuth box not
+   indented, descriptions of key / value rows hidden (they stay in the file). */
+@container (max-width: 460px) {
+  .api-form-row > .api-form-label {
+    flex-basis: 100%;
+  }
+  /* The runner's short labels fit beside their controls. */
+  .api-runner-form .api-form-row > .api-form-label {
+    flex-basis: var(--api-label-w);
+  }
+  .api-form-row > .api-form-label:empty {
+    display: none;
+  }
+  .api-oauth {
+    margin-left: 0;
+  }
+  .api-save-label {
+    flex-basis: 100%;
+  }
+}
+@container (max-width: 400px) {
+  .api-kv-table .api-kv-desc {
+    display: none;
+  }
 }

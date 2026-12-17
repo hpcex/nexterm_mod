@@ -12,7 +12,7 @@ import { wsClosedEntry, wsFailedEntry, wsOpenEntry } from "../../utils/apiConsol
 import type { Json } from "../../utils/apiJson";
 import { connectionInit, GQL_WS_LEGACY, GQL_WS_PROTOCOL, parseTransport, protocolOf, startMessage, stopMessages, subscribeMessage, subscriptionItem, type GqlWsProtocol } from "../../utils/apiGraphqlWire";
 import { logEntry, utf8Length, type LogState } from "../../utils/apiMessages";
-import { findNode } from "../../utils/apiTree";
+import { requestDisplayName } from "../../utils/apiUx";
 import { wsEventEntry } from "../../utils/apiWs";
 import { useMessageLog } from "./MessageLog";
 import { useApiPane } from "./context";
@@ -96,7 +96,7 @@ export function useGqlSubscription(): GqlSubscription {
       setEnded("");
       setStartedAt(Date.now());
       setState("connecting");
-      const request = findNode(pane.snapshot.tree, path)?.name || path;
+      const request = requestDisplayName(pane.snapshot.tree, path, doc);
       let url = "";
       const onEvent = (e: ApiWsEvent) => {
         if (g !== gen.current) return;

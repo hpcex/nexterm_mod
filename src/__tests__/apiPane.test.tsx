@@ -65,6 +65,9 @@ function ctx(): ApiPaneContextValue {
     runInTerminal: vi.fn(),
     runInTerminalLabel: "Run in terminal",
     saveForwardRule: vi.fn(),
+    saveRequest: vi.fn(async () => false),
+    newRequest: vi.fn(),
+    registerTab: vi.fn(),
   };
 }
 

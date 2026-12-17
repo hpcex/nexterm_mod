@@ -1,13 +1,14 @@
 // The editor of an HTTP request: method + URL bar, the request's sub-tabs (Params, Headers, Body,
-// Auth, Vars, Assert, Script, Settings, Docs, Examples) and its last response. Ctrl+Enter
-// sends, Ctrl+S saves; the request file is edited as OpenCollection JSON (`useApiDocument`).
+// Auth, Vars, Assert, Script, Settings, Docs, Examples) and its last response, side by side or
+// stacked. Ctrl+Enter sends, Ctrl+S saves, Ctrl+Shift+S saves as (anywhere in the pane while the
+// tab is active); the request file (or the unsaved draft) is edited as OpenCollection JSON.
 // GraphQL requests use the same editor on their `graphql` block, with a Query tab (query,
 // operation picker, variables), schema docs and subscriptions over WebSocket; the parts that
 // need the `graphql` library are loaded lazily.
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { GraphQLSchema } from "graphql";
-import { AlertTriangle, BookOpen, Code2, Copy, FolderInput, Globe, Loader2, RadioTower, RotateCw, Save, Send, Square, TerminalSquare, Trash2 } from "lucide-react";
+import { AlertTriangle, BookOpen, Code2, Copy, CopyPlus, Globe, Loader2, RadioTower, RotateCw, Save, Send, Square, TerminalSquare, Trash2 } from "lucide-react";
 import { apiBackend } from "../../services/apiBackend";
 import { backend } from "../../services/backend";
 import { authKind, inheritedAuth, type AuthKind, type AuthLevel } from "../../utils/apiAuth";
@@ -27,7 +28,7 @@ import { snippet } from "./exportAdapter";
 import { KvTable } from "./KvTable";
 import { ResponseView } from "./ResponseView";
 import { ScriptsEditor } from "./ScriptsEditor";
-import { useApiDocument } from "./useApiDocument";
+import { useRequestActions, useRequestDocument, useRequestSplit } from "./useRequestEditor";
 import { useRequestVars } from "./useRequestVars";
 import { useSender } from "./useSender";
 import { VarInput } from "./VarInput";
@@ -99,10 +100,11 @@ export function useSplitter(box: React.RefObject<HTMLElement>, horizontal: boole
   );
 }
 
-export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, kind, visible, onDirty }) => {
+export const HttpEditor: React.FC<RequestEditorProps> = (props) => {
+  const { tabId, path, kind, visible } = props;
   const { t } = useTranslation();
   const pane = useApiPane();
-  const d = useApiDocument(path, onDirty);
+  const d = useRequestDocument(props);
   const gql = kind === "graphql";
   const blockKey = gql ? "graphql" : "http";
   const [sub, setSub] = useState<SubTab>(gql ? "query" : "params");
@@ -117,12 +119,9 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, kind, vi
   const [docsOpen, setDocsOpen] = useState(false);
   const [docsTarget, setDocsTarget] = useState<{ type?: string; field?: string; seq: number } | null>(null);
   const { sending, result } = sender;
-  const [split, setSplit] = useState(0.5);
   const vars = useRequestVars(path, d.doc, sender.sent);
-  const box = useRef<HTMLDivElement>(null);
   const urlInput = useRef<HTMLInputElement | null>(null);
-  const horizontal = pane.layout === "horizontal";
-  const startDrag = useSplitter(box, horizontal, setSplit);
+  const split = useRequestSplit();
   const ro = pane.readOnly;
 
   const doc = d.doc ?? {};
@@ -270,18 +269,7 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, kind, vi
     }
   };
 
-  const keyDown = (e: React.KeyboardEvent) => {
-    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
-    if (e.key.toLowerCase() === "s" && !e.shiftKey) {
-      e.preventDefault();
-      e.stopPropagation();
-      if (!ro) void d.save();
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      e.stopPropagation();
-      void send();
-    }
-  };
+  const actions = useRequestActions(props, d, () => void send());
 
   /** A pasted curl command replaces the request (when the importer understands it). */
   const pasteUrl = (e: React.ClipboardEvent<HTMLInputElement>) => {
@@ -403,7 +391,7 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, kind, vi
   const custom = !METHODS.includes(method);
   return (
     <VarIndexContext.Provider value={vars}>
-      <div className="api-editor" style={{ display: visible ? "flex" : "none" }} onKeyDownCapture={keyDown}>
+      <div className="api-editor" style={{ display: visible ? "flex" : "none" }}>
         {d.conflict && <ConflictBanner kind={d.conflict} onReload={() => void d.reload()} onKeep={d.keepMine} onOverwrite={() => void d.save(true)} />}
         <div className="api-urlbar">
           {gql ? (
@@ -428,16 +416,19 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, kind, vi
               <Square size={12} /> {t("api.gql.unsubscribe")}
             </button>
           ) : subscribing ? (
-            <button type="button" className="btn-primary btn-sm api-send" onClick={() => void send()} title={`Ctrl+Enter\n${t("api.gql.subscribeHint")}`}>
+            <button type="button" className="btn-primary btn-sm api-send" onClick={() => void send()} title={`${t("api.gql.subscribe")} (Ctrl+Enter)\n${t("api.gql.subscribeHint")}`}>
               <RadioTower size={12} /> {t("api.gql.subscribe")}
             </button>
           ) : (
-            <button type="button" className="btn-primary btn-sm api-send" onClick={() => void send()} title="Ctrl+Enter">
+            <button type="button" className="btn-primary btn-sm api-send" onClick={() => void send()} title={`${t("api.url.send")} (Ctrl+Enter)`}>
               <Send size={12} /> {t("api.url.send")}
             </button>
           )}
-          <button type="button" className="btn-ghost btn-sm" title={`${t("api.url.save")} (Ctrl+S)`} disabled={ro || !d.dirty} onClick={() => void d.save()}>
+          <button type="button" className="btn-ghost btn-sm" title={`${actions.unsaved ? t("apiUx.save.saveNew") : t("api.url.save")} (Ctrl+S)`} disabled={!actions.canSave} onClick={() => void actions.save()}>
             <Save size={13} />
+          </button>
+          <button type="button" className="btn-ghost btn-sm" title={`${t("apiUx.save.saveAs")} (Ctrl+Shift+S)`} onClick={actions.saveAs}>
+            <CopyPlus size={13} />
           </button>
           <button type="button" className="btn-ghost btn-sm" title={t("api.code.copyCurl")} onClick={() => void copyCurl()}>
             <Copy size={13} />
@@ -445,11 +436,6 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, kind, vi
           <button type="button" className="btn-ghost btn-sm" title={pane.runInTerminalLabel} onClick={() => pane.runInTerminal(path, kind, d.doc ?? undefined)}>
             <TerminalSquare size={13} />
           </button>
-          {pane.showCopyTo && (
-            <button type="button" className="btn-ghost btn-sm" title={t("api.more.copy.menu")} onClick={() => pane.showCopyTo?.(path, d.doc ?? undefined)}>
-              <FolderInput size={13} />
-            </button>
-          )}
           <button type="button" className="btn-ghost btn-sm" title={t("api.code.generate")} onClick={() => pane.showCode(path, d.doc ?? undefined)}>
             <Code2 size={13} />
           </button>
@@ -464,8 +450,8 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, kind, vi
           )}
         </div>
         <div className="api-gql-main">
-          <div ref={box} className={`api-split ${horizontal ? "horizontal" : "vertical"}`}>
-            <div className="api-req" style={{ flexBasis: `${split * 100}%` }}>
+          <div ref={split.boxRef} className={`api-split ${split.horizontal ? "horizontal" : "vertical"}`}>
+            <div className="api-req" style={split.reqStyle}>
               <div className="api-subtabs">
                 {subTabs.map(([k, label, n]) => (
                   <button key={k} type="button" className={`api-subtab ${sub === k ? "active" : ""}`} onClick={() => setSub(k)}>
@@ -509,7 +495,7 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, kind, vi
                 {sub === "body" && <BodyEditor body={http.body} onChange={(b) => setHttp("body", b)} readOnly={ro} />}
                 {sub === "auth" && (
                   <div className="api-scroll">
-                    <AuthEditor auth={http.auth} onChange={(a) => setHttp("auth", a)} allowInherit inherited={inherited} readOnly={ro} filePath={path} />
+                    <AuthEditor auth={http.auth} onChange={(a) => setHttp("auth", a)} allowInherit inherited={inherited} readOnly={ro} filePath={path} fileItem={d.doc ?? undefined} />
                   </div>
                 )}
                 {sub === "vars" && (
@@ -545,7 +531,9 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, kind, vi
                     </label>
                     <div className="api-form-row">
                       <span className="api-form-label">{t("api.settings.maxRedirects")}</span>
-                      <input className="text-input api-num" type="number" min={0} disabled={ro} value={typeof settings.maxRedirects === "number" ? settings.maxRedirects : 5} onChange={(e) => setSetting("maxRedirects", Math.max(0, Number(e.target.value) || 0))} />
+                      <div className="api-form-control">
+                        <input className="text-input api-num" type="number" min={0} disabled={ro} value={typeof settings.maxRedirects === "number" ? settings.maxRedirects : 5} onChange={(e) => setSetting("maxRedirects", Math.max(0, Number(e.target.value) || 0))} />
+                      </div>
                     </div>
                     <label className="checkbox-row">
                       <input type="checkbox" disabled={ro} checked={settings.forwardAuthorizationHeader !== false} onChange={(e) => setSetting("forwardAuthorizationHeader", e.target.checked)} />
@@ -553,54 +541,66 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, kind, vi
                     </label>
                     <div className="api-form-row">
                       <span className="api-form-label">{t("api.settings.timeout")}</span>
-                      <input className="text-input api-num" type="number" min={0} disabled={ro} value={typeof settings.timeout === "number" ? settings.timeout : 0} onChange={(e) => setSetting("timeout", Math.max(0, Number(e.target.value) || 0))} />
-                      <span className="api-muted">{t("api.settings.timeoutHint")}</span>
+                      <div className="api-form-control">
+                        <input className="text-input api-num" type="number" min={0} disabled={ro} value={typeof settings.timeout === "number" ? settings.timeout : 0} onChange={(e) => setSetting("timeout", Math.max(0, Number(e.target.value) || 0))} />
+                        <span className="api-form-hint">{t("api.settings.timeoutHint")}</span>
+                      </div>
                     </div>
                     <div className="api-form-row">
                       <span className="api-form-label">{t("api.settings.httpVersion")}</span>
-                      <select className="text-input api-num" disabled={ro} value={str(settings.httpVersion) || "auto"} onChange={(e) => setSetting("httpVersion", e.target.value === "auto" && settings.httpVersion === undefined ? undefined : e.target.value)}>
-                        <option value="auto">{t("api.settings.auto")}</option>
-                        <option value="1.1">HTTP/1.1</option>
-                        <option value="2">HTTP/2</option>
-                        {str(settings.httpVersion) === "inherit" && <option value="inherit">inherit</option>}
-                      </select>
+                      <div className="api-form-control">
+                        <select className="text-input" disabled={ro} value={str(settings.httpVersion) || "auto"} onChange={(e) => setSetting("httpVersion", e.target.value === "auto" && settings.httpVersion === undefined ? undefined : e.target.value)}>
+                          <option value="auto">{t("api.settings.auto")}</option>
+                          <option value="1.1">HTTP/1.1</option>
+                          <option value="2">HTTP/2</option>
+                          {str(settings.httpVersion) === "inherit" && <option value="inherit">inherit</option>}
+                        </select>
+                      </div>
                     </div>
                     <div className="api-form-row">
                       <span className="api-form-label">{t("api.more.tls.request")}</span>
-                      <select className={`text-input api-num ${tlsChoice === "insecure" ? "api-danger" : ""}`} disabled={ro} value={tlsChoice} onChange={(e) => void setTlsChoice(e.target.value as TlsChoice)}>
-                        <option value="inherit">{pane.settings.insecureTls ? t("api.more.tls.inheritInsecure") : t("api.more.tls.inheritVerify")}</option>
-                        <option value="verify">{t("api.more.tls.verify")}</option>
-                        <option value="insecure">{t("api.more.tls.insecure")}</option>
-                      </select>
-                      <span className="api-muted">{t("api.more.tls.requestHint")}</span>
+                      <div className="api-form-control">
+                        <select className={`text-input ${tlsChoice === "insecure" ? "api-danger" : ""}`} disabled={ro || actions.unsaved} value={tlsChoice} onChange={(e) => void setTlsChoice(e.target.value as TlsChoice)}>
+                          <option value="inherit">{pane.settings.insecureTls ? t("api.more.tls.inheritInsecure") : t("api.more.tls.inheritVerify")}</option>
+                          <option value="verify">{t("api.more.tls.verify")}</option>
+                          <option value="insecure">{t("api.more.tls.insecure")}</option>
+                        </select>
+                        <span className="api-form-hint">{actions.unsaved ? t("apiUx.unsaved.tlsAfterSave") : t("api.more.tls.requestHint")}</span>
+                      </div>
                     </div>
                     <div className="api-form-row">
                       <span className="api-form-label">{t("api.settings.omitHeaders")}</span>
-                      <input
-                        className="text-input"
-                        disabled={ro}
-                        placeholder="User-Agent, Accept-Encoding"
-                        key={`omit:${list<string>(settings.omitHeaders).join(",")}`}
-                        defaultValue={list<string>(settings.omitHeaders).join(", ")}
-                        onBlur={(e) => {
-                          const names = e.target.value.split(",").map((s) => s.trim()).filter(Boolean);
-                          setSetting("omitHeaders", names.length ? names : undefined);
-                        }}
-                      />
+                      <div className="api-form-control">
+                        <input
+                          className="text-input"
+                          disabled={ro}
+                          placeholder="User-Agent, Accept-Encoding"
+                          title={t("apiUx.settings.commaList")}
+                          key={`omit:${list<string>(settings.omitHeaders).join(",")}`}
+                          defaultValue={list<string>(settings.omitHeaders).join(", ")}
+                          onBlur={(e) => {
+                            const names = e.target.value.split(",").map((s) => s.trim()).filter(Boolean);
+                            setSetting("omitHeaders", names.length ? names : undefined);
+                          }}
+                        />
+                      </div>
                     </div>
                     <div className="api-form-row">
                       <span className="api-form-label">{t("api.settings.tags")}</span>
-                      <input
-                        className="text-input"
-                        disabled={ro}
-                        placeholder="smoke, users"
-                        key={`tags:${tags.join(",")}`}
-                        defaultValue={tags.join(", ")}
-                        onBlur={(e) => {
-                          const next = e.target.value.split(",").map((s) => s.trim()).filter(Boolean);
-                          update((x) => setList(x, ["info", "tags"], next));
-                        }}
-                      />
+                      <div className="api-form-control">
+                        <input
+                          className="text-input"
+                          disabled={ro}
+                          placeholder="smoke, users"
+                          title={t("apiUx.settings.commaList")}
+                          key={`tags:${tags.join(",")}`}
+                          defaultValue={tags.join(", ")}
+                          onBlur={(e) => {
+                            const next = e.target.value.split(",").map((s) => s.trim()).filter(Boolean);
+                            update((x) => setList(x, ["info", "tags"], next));
+                          }}
+                        />
+                      </div>
                     </div>
                   </div>
                 )}
@@ -608,7 +608,7 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, kind, vi
                 {sub === "examples" && <ExamplesList examples={examples} onChange={(next) => update((x) => setList(x, ["examples"], next))} readOnly={ro} />}
               </div>
             </div>
-            <div className="api-splitter" onMouseDown={startDrag} />
+            <div className="api-splitter" onMouseDown={split.startDrag} />
             <div className="api-resp-pane">
               {respMode === "subscription" ? (
                 <SubscriptionView sub={subscription} />

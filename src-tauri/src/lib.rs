@@ -2761,6 +2761,7 @@ pub fn run() {
             api::commands::api_history_clear,
             api::more::api_proto_describe,
             api::more::api_copy_request,
+            api::more::api_create_with,
             api::more::api_collection_folders,
             api::more::api_gql_schema_cache_get,
             api::more::api_gql_schema_cache_put,

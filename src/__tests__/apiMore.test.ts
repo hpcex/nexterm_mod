@@ -255,7 +255,7 @@ describe("strings", () => {
     const keys = [
       "api.import.f.proto",
       "api.collection.s.proxy",
-      "api.more.copy.menu",
+      "api.more.copy.keepFolders",
       "api.more.missing.choose",
       "api.more.tls.request",
       "api.more.reuse.label",

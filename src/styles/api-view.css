@@ -12,10 +12,9 @@
   flex: none;
 }
 .api-msg-notice {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 260px;
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow-wrap: anywhere;
 }
 .api-msg-tools .btn-xs.active {
   color: var(--accent, #4e8cff);
@@ -75,8 +74,14 @@
   gap: 4px;
   font-size: 12px;
   color: var(--fg-muted);
-  white-space: nowrap;
   cursor: pointer;
+}
+.api-sse-auto > input {
+  flex: none;
+}
+.api-resp-keys {
+  text-align: center;
+  padding: 0 12px;
 }
 .api-sse-strip .btn-xs {
   flex: none;
@@ -109,8 +114,9 @@
 }
 .api-console-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 2px 8px;
   padding: 2px 8px;
   flex: none;
   min-height: 26px;
@@ -139,7 +145,7 @@
 }
 .api-console-level {
   height: 24px;
-  width: 110px;
+  width: auto;
   flex: none;
 }
 .api-console-bar .btn-xs {

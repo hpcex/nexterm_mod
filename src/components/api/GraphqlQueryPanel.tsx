@@ -98,7 +98,7 @@ const GraphqlQueryPanel: React.FC<GraphqlQueryPanelProps> = ({ query, variables,
     <div className="api-gql-query">
       <div className="api-gql-bar">
         {ops && ops.length > 1 ? (
-          <select className="text-input api-gql-op" value={current?.name ?? ""} title={t("api.gql.operationHint")} onChange={(e) => onOperation(e.target.value)}>
+          <select className="text-input api-gql-op" value={current?.name ?? ""} title={`${current ? `${current.type} ${current.name}` : ""}\n${t("api.gql.operationHint")}`.trim()} onChange={(e) => onOperation(e.target.value)}>
             {named.map((o) => (
               <option key={o.name} value={o.name}>
                 {o.type} {o.name}

@@ -5,11 +5,12 @@
 // tests and console output, headers and trailers. Unary and
 // server-streaming methods send one message (Invoke); client-streaming and bidi calls are
 // started, fed message by message, half-closed with End, or cancelled. Ctrl+Enter invokes /
-// starts (sends while a stream is open), Ctrl+S saves. The call belongs to the tab.
+// starts (sends while a stream is open), Ctrl+S saves, Ctrl+Shift+S saves as. The call belongs to
+// the tab.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CompletionSource } from "@codemirror/autocomplete";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Copy, FolderOpen, ListOrdered, Loader2, Lock, Play, RotateCw, Save, Send, ShieldAlert, Square, StopCircle, TerminalSquare, Wand2, X } from "lucide-react";
+import { AlertTriangle, Copy, CopyPlus, FolderOpen, ListOrdered, Loader2, Lock, Play, RotateCw, Save, Send, ShieldAlert, Square, StopCircle, TerminalSquare, Wand2, X } from "lucide-react";
 import type { TFunction } from "i18next";
 import { apiBackend } from "../../services/apiBackend";
 import { backend } from "../../services/backend";
@@ -46,14 +47,14 @@ import { AuthEditor } from "./AuthEditor";
 import { VarIndexContext, useApiPane, type RequestEditorProps } from "./context";
 import { DocsEditor } from "./DocsEditor";
 import { GrpcMethodPicker, type GrpcSource } from "./GrpcMethodPicker";
-import { ConflictBanner, useSplitter, VariablesTable } from "./HttpEditor";
+import { ConflictBanner, VariablesTable } from "./HttpEditor";
 import { KvTable } from "./KvTable";
 import { MessageComposer } from "./MessageComposer";
 import { MessageLog, useMessageLog } from "./MessageLog";
 import { MsSetting, PairList, TagsSetting, useInheritedAuth, useProtectedConfirm } from "./MessageShared";
 import { ScriptConsole, ScriptTests } from "./ResponseView";
 import { ScriptsEditor } from "./ScriptsEditor";
-import { useApiDocument } from "./useApiDocument";
+import { useRequestActions, useRequestDocument, useRequestSplit } from "./useRequestEditor";
 import { useRequestVars } from "./useRequestVars";
 import { VarInput } from "./VarInput";
 import { routeText } from "../../utils/apiRoute";
@@ -88,14 +89,14 @@ interface Call {
   trailers?: [string, string][];
 }
 
-export const GrpcEditor: React.FC<RequestEditorProps> = ({ path, visible, onDirty }) => {
+export const GrpcEditor: React.FC<RequestEditorProps> = (props) => {
+  const { path, visible } = props;
   const { t } = useTranslation();
   const pane = useApiPane();
-  const d = useApiDocument(path, onDirty);
+  const d = useRequestDocument(props);
   const vars = useRequestVars(path, d.doc);
   const [sub, setSub] = useState<SubTab>("message");
   const [respTab, setRespTab] = useState<RespTab>("messages");
-  const [split, setSplit] = useState(0.5);
   const [call, setCall] = useState<Call>({ phase: "idle", kind: "unary", method: "" });
   const [sendingAll, setSendingAll] = useState(false);
   const [desc, setDesc] = useState<ApiGrpcDescription | null>(null);
@@ -106,9 +107,7 @@ export const GrpcEditor: React.FC<RequestEditorProps> = ({ path, visible, onDirt
   const { log, push, clear, skipped } = useMessageLog();
   const [scripts, setScripts] = useState<GrpcScriptResults>(EMPTY_SCRIPT_RESULTS);
   const confirmProtected = useProtectedConfirm();
-  const box = useRef<HTMLDivElement>(null);
-  const horizontal = pane.layout === "horizontal";
-  const startDrag = useSplitter(box, horizontal, setSplit);
+  const split = useRequestSplit();
   const ro = pane.readOnly;
 
   // The current call: events of older ones are dropped.
@@ -152,13 +151,19 @@ export const GrpcEditor: React.FC<RequestEditorProps> = ({ path, visible, onDirt
   // JSON Schema of the input type: the message editor completes its fields and enum values.
   const [inputSchema, setInputSchema] = useState<JsonSchema | null>(null);
   const schemaMethod = methodInfo ? method : "";
+  // The services are kept per request path: after saving under a new path they are loaded again (once).
+  const redescribed = useRef("");
   useEffect(() => {
     setInputSchema(null);
     if (!schemaMethod) return;
     let live = true;
     apiBackend.grpcTemplate(pane.paneId, path, schemaMethod).then(
       (tpl) => live && setInputSchema(isObject(tpl.schema as Json) ? (tpl.schema as JsonSchema) : null),
-      () => undefined
+      () => {
+        if (!live || redescribed.current === path) return;
+        redescribed.current = path;
+        void describeRef.current();
+      }
     );
     return () => {
       live = false;
@@ -215,6 +220,9 @@ export const GrpcEditor: React.FC<RequestEditorProps> = ({ path, visible, onDirt
     if (url.trim() || protoFile.trim()) void describe();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, d.doc === null]);
+
+  const describeRef = useRef(describe);
+  describeRef.current = describe;
 
   const changeSource = (s: GrpcSource) => {
     setSourceChoice(s);
@@ -414,19 +422,10 @@ export const GrpcEditor: React.FC<RequestEditorProps> = ({ path, visible, onDirt
 
   const running = call.phase === "starting" || call.phase === "open" || call.phase === "half-closed";
 
-  const keyDown = (e: React.KeyboardEvent) => {
-    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
-    if (e.key.toLowerCase() === "s" && !e.shiftKey) {
-      e.preventDefault();
-      e.stopPropagation();
-      if (!ro) void d.save();
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      e.stopPropagation();
-      if (call.phase === "open") void sendCurrent();
-      else if (!running) void start();
-    }
-  };
+  const actions = useRequestActions(props, d, () => {
+    if (call.phase === "open") void sendCurrent();
+    else if (!running) void start();
+  });
 
   if (d.error && !d.doc) {
     return (
@@ -467,7 +466,7 @@ export const GrpcEditor: React.FC<RequestEditorProps> = ({ path, visible, onDirt
 
   return (
     <VarIndexContext.Provider value={vars}>
-      <div className="api-editor" style={{ display: visible ? "flex" : "none" }} onKeyDownCapture={keyDown}>
+      <div className="api-editor" style={{ display: visible ? "flex" : "none" }}>
         {d.conflict && <ConflictBanner kind={d.conflict} onReload={() => void d.reload()} onKeep={d.keepMine} onOverwrite={() => void d.save(true)} />}
         <div className="api-urlbar">
           <span className="api-stream-proto api-m-grpc">gRPC</span>
@@ -495,12 +494,15 @@ export const GrpcEditor: React.FC<RequestEditorProps> = ({ path, visible, onDirt
               </button>
             </>
           ) : (
-            <button type="button" className="btn-primary btn-sm api-send" onClick={() => void start()} title="Ctrl+Enter">
+            <button type="button" className="btn-primary btn-sm api-send" onClick={() => void start()} title={`${streaming ? t("api.grpc.start") : t("api.grpc.invoke")} (Ctrl+Enter)`}>
               {streaming ? <Play size={12} /> : <Send size={12} />} {streaming ? t("api.grpc.start") : t("api.grpc.invoke")}
             </button>
           )}
-          <button type="button" className="btn-ghost btn-sm" title={`${t("api.url.save")} (Ctrl+S)`} disabled={ro || !d.dirty} onClick={() => void d.save()}>
+          <button type="button" className="btn-ghost btn-sm" title={`${actions.unsaved ? t("apiUx.save.saveNew") : t("api.url.save")} (Ctrl+S)`} disabled={!actions.canSave} onClick={() => void actions.save()}>
             <Save size={13} />
+          </button>
+          <button type="button" className="btn-ghost btn-sm" title={`${t("apiUx.save.saveAs")} (Ctrl+Shift+S)`} onClick={actions.saveAs}>
+            <CopyPlus size={13} />
           </button>
           <button type="button" className="btn-ghost btn-sm" title={t("apiLinks.command.copyGrpcurl")} onClick={() => pane.copyCommand(path, "grpc", d.doc ?? undefined)}>
             <Copy size={13} />
@@ -509,8 +511,8 @@ export const GrpcEditor: React.FC<RequestEditorProps> = ({ path, visible, onDirt
             <TerminalSquare size={13} />
           </button>
         </div>
-        <div ref={box} className={`api-split ${horizontal ? "horizontal" : "vertical"}`}>
-          <div className="api-req" style={{ flexBasis: `${split * 100}%` }}>
+        <div ref={split.boxRef} className={`api-split ${split.horizontal ? "horizontal" : "vertical"}`}>
+          <div className="api-req" style={split.reqStyle}>
             <div className="api-subtabs">
               {subTabs.map(([k, label, n]) => (
                 <button key={k} type="button" className={`api-subtab ${sub === k ? "active" : ""}`} onClick={() => setSub(k)}>
@@ -555,7 +557,7 @@ export const GrpcEditor: React.FC<RequestEditorProps> = ({ path, visible, onDirt
                           type="button"
                           className="btn-primary btn-xs"
                           disabled={call.phase !== "open" || sendingAll}
-                          title={call.phase === "open" ? "Ctrl+Enter" : t("api.grpc.startFirst")}
+                          title={call.phase === "open" ? `${t("api.grpc.send")} (Ctrl+Enter)` : t("api.grpc.startFirst")}
                           onClick={() => void sendCurrent()}
                         >
                           <Send size={12} /> {t("api.grpc.send")}
@@ -606,33 +608,36 @@ export const GrpcEditor: React.FC<RequestEditorProps> = ({ path, visible, onDirt
                   />
                   <div className="api-form-row">
                     <span className="api-form-label">{t("api.grpc.settings.protoFile")}</span>
-                    <input
-                      className="text-input"
-                      disabled={ro}
-                      spellCheck={false}
-                      placeholder="protos/service.proto"
-                      value={protoFile}
-                      onChange={(e) => setGrpc("protoFilePath", e.target.value.trim() ? e.target.value : undefined)}
-                    />
-                    {!ro && (
-                      <button type="button" className="btn-ghost btn-xs" onClick={() => void pickProto()}>
-                        <FolderOpen size={12} /> {t("api.grpc.settings.browse")}
-                      </button>
-                    )}
-                    {!ro && protoFile && (
-                      <button type="button" className="btn-ghost btn-xs" title={t("api.grpc.settings.clearProto")} onClick={() => setGrpc("protoFilePath", undefined)}>
-                        <X size={12} />
-                      </button>
-                    )}
+                    <div className="api-form-control">
+                      <input
+                        className="text-input"
+                        disabled={ro}
+                        spellCheck={false}
+                        placeholder="protos/service.proto"
+                        title={protoFile || undefined}
+                        value={protoFile}
+                        onChange={(e) => setGrpc("protoFilePath", e.target.value.trim() ? e.target.value : undefined)}
+                      />
+                      {!ro && (
+                        <button type="button" className="btn-ghost btn-xs" onClick={() => void pickProto()}>
+                          <FolderOpen size={12} /> {t("api.grpc.settings.browse")}
+                        </button>
+                      )}
+                      {!ro && protoFile && (
+                        <button type="button" className="btn-ghost btn-xs" title={t("api.grpc.settings.clearProto")} onClick={() => setGrpc("protoFilePath", undefined)}>
+                          <X size={12} />
+                        </button>
+                      )}
+                      <span className="api-form-hint api-form-hint-full">{t("api.grpc.settings.protoHint")}</span>
+                    </div>
                   </div>
-                  <div className="api-muted api-section-hint">{t("api.grpc.settings.protoHint")}</div>
                   <TagsSetting tags={tags} readOnly={ro} onChange={(next) => update((x) => setList(x, ["info", "tags"], next))} />
                 </div>
               )}
               {sub === "docs" && <DocsEditor value={str(doc.docs)} onChange={(text) => update((x) => setIn(x, ["docs"], text.trim() ? text : undefined))} readOnly={ro} />}
             </div>
           </div>
-          <div className="api-splitter" onMouseDown={startDrag} />
+          <div className="api-splitter" onMouseDown={split.startDrag} />
           <div className="api-resp-pane">
             <div className="api-resp">
               <div className="api-resp-bar">

@@ -362,7 +362,7 @@ export const RunnerTab: React.FC<{ visible: boolean; folder?: string }> = ({ vis
                   >
                     {it.name}
                   </span>
-                  <span className="api-muted api-runner-url">{it.url}</span>
+                  <span className="api-muted api-runner-url" title={it.url}>{it.url}</span>
                   <span className="api-spacer" />
                   {it.messages !== undefined && (
                     <span className="api-muted" title={it.ended ? t(`api.runner.ended.${it.ended}`, { defaultValue: it.ended }) : undefined}>

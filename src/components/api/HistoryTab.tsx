@@ -201,7 +201,7 @@ export const HistoryTab: React.FC<{ visible: boolean }> = ({ visible }) => {
             return (
               <React.Fragment key={e.id}>
                 {head && <div className="api-history-day">{day === today ? t("api.history.today") : day === yesterday ? t("api.history.yesterday") : day}</div>}
-                <div className={`api-history-row ${selected === e.id ? "active" : ""}`} onClick={() => setSelected(e.id)} title={e.url}>
+                <div className={`api-history-row ${selected === e.id ? "active" : ""}`} onClick={() => setSelected(e.id)} title={e.name && e.name !== e.url ? `${e.name}\n${e.url}` : e.url}>
                   <span className={`api-tree-method api-m-${methodClass(e.method)}`}>{e.method.toUpperCase()}</span>
                   <span className="api-history-name">
                     <span>{e.name || e.url}</span>

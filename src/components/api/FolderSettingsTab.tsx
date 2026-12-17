@@ -14,7 +14,7 @@ import { COMMON_HEADERS, type KvRow } from "../../utils/apiKv";
 import { findNode, folderChain } from "../../utils/apiTree";
 import { PROXY_PROTOCOLS, proxyForm, proxyFromForm, type ProxyForm } from "../../utils/apiMore";
 import { AuthEditor } from "./AuthEditor";
-import { VarIndexContext, useApiPane } from "./context";
+import { VarIndexContext, useApiPane, useTabActions } from "./context";
 import { DocsEditor } from "./DocsEditor";
 import { ConflictBanner, VariablesTable } from "./HttpEditor";
 import { KvTable } from "./KvTable";
@@ -30,6 +30,7 @@ export interface FolderSettingsTabProps {
   mode: "collection" | "folder";
   /** Folder path (folder mode). */
   path?: string;
+  tabId: string;
   visible: boolean;
   onDirty: (dirty: boolean) => void;
 }
@@ -44,7 +45,7 @@ const UntrustedSettings: React.FC = () => {
   );
 };
 
-export const FolderSettingsTab: React.FC<FolderSettingsTabProps> = ({ mode, path = "", visible, onDirty }) => {
+export const FolderSettingsTab: React.FC<FolderSettingsTabProps> = ({ mode, path = "", tabId, visible, onDirty }) => {
   const { t } = useTranslation();
   const pane = useApiPane();
   const folder = mode === "folder";
@@ -53,6 +54,7 @@ export const FolderSettingsTab: React.FC<FolderSettingsTabProps> = ({ mode, path
   // A folder without folder.yml: saving creates one that still inherits the collection's auth.
   const d = useApiDocument(file, onDirty, folder ? { fallback: { info: { name, type: "folder" }, request: { auth: "inherit" } } } : undefined);
   const vars = useRequestVars("", null);
+  useTabActions(tabId, { save: () => (pane.readOnly ? Promise.resolve(false) : d.save()) });
   const [section, setSection] = useState<Section>("overview");
   const ro = pane.readOnly;
   const doc = d.doc ?? {};
@@ -113,19 +115,12 @@ export const FolderSettingsTab: React.FC<FolderSettingsTabProps> = ({ mode, path
       <div
         className="api-page"
         style={{ display: visible ? "flex" : "none" }}
-        onKeyDownCapture={(e) => {
-          if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
-            e.preventDefault();
-            e.stopPropagation();
-            if (!ro) void d.save();
-          }
-        }}
       >
         {d.conflict && <ConflictBanner kind={d.conflict} onReload={() => void d.reload()} onKeep={d.keepMine} onOverwrite={() => void d.save(true)} />}
         <div className="api-page-head">
           <span className="api-page-title">{folder ? t("api.folder.title", { name }) : t("api.collection.title", { name })}</span>
           <span className="api-spacer" />
-          <button type="button" className="btn-primary btn-xs" disabled={ro || !d.dirty} onClick={() => void d.save()} title="Ctrl+S">
+          <button type="button" className="btn-primary btn-xs" disabled={ro || !d.dirty} onClick={() => void d.save()} title={`${t("api.url.save")} (Ctrl+S)`}>
             <Save size={12} /> {t("api.url.save")}
           </button>
         </div>

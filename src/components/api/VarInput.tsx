@@ -233,7 +233,7 @@ export const VarInput: React.FC<VarInputProps> = ({ value, onChange, placeholder
                 ref={i === complete.sel ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined}
                 className={`api-var-option ${i === complete.sel ? "selected" : ""}`}
                 onMouseDown={() => apply(o.name)} onMouseEnter={() => setComplete({ ...complete, sel: i })}>
-                <span className="api-var-option-name">{o.name}</span>
+                <span className="api-var-option-name" title={o.name}>{o.name}</span>
                 <span className="api-var-option-scope">{o.dynamic ? "$" : o.scope ?? ""}</span>
               </div>
             ))}

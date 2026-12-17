@@ -77,41 +77,22 @@ fn ensure_folders(c: &Collection, source: Option<&Collection>, folders: &str) ->
 }
 
 /// Copies a request into `parent` of another collection, as a new file (unique name, next
-/// `seq`). With `keep_folders`, `parent` is ignored and the request goes to the same folder
-/// path as in its collection, creating the folders that are missing.
-pub fn copy_request(source: &Collection, path: &str, item: Option<Value>, target: &Collection, parent: &str, keep_folders: bool) -> anyhow::Result<String> {
-    let mut json = match item {
+/// `seq`), named `name` (else as it is named). With `keep_folders`, `parent` is ignored and the
+/// request goes to the same folder path as in its collection, creating the folders that are
+/// missing.
+pub fn copy_request(source: &Collection, path: &str, item: Option<Value>, target: &Collection, parent: &str, keep_folders: bool, name: Option<&str>) -> anyhow::Result<String> {
+    let json = match item {
         Some(i) if i.is_object() => i,
         _ => source.read(path)?.node.to_json(),
     };
-    let kind = json.pointer("/info/type").and_then(Value::as_str).unwrap_or("http").to_string();
-    let name = json.pointer("/info/name").and_then(Value::as_str).filter(|n| !n.trim().is_empty()).unwrap_or("request").to_string();
+    let own = json.pointer("/info/name").and_then(Value::as_str).filter(|n| !n.trim().is_empty()).unwrap_or("request").to_string();
+    let name = name.map(str::trim).filter(|n| !n.is_empty()).map(str::to_string).unwrap_or(own);
     let dest = if keep_folders { ensure_folders(target, Some(source), &nexterm_api::collection::parent_of(path))? } else { parent.trim_matches('/').to_string() };
-    if !target.resolve(&dest)?.is_dir() {
-        anyhow::bail!("目标文件夹不存在：{dest}");
-    }
-    // A new request of the same kind gives the file name and `seq`; the copy replaces its content.
-    let item_kind = match kind.as_str() {
-        "graphql" => nexterm_api::collection::ItemKind::Graphql,
-        "grpc" => nexterm_api::collection::ItemKind::Grpc,
-        "websocket" => nexterm_api::collection::ItemKind::Websocket,
-        _ => nexterm_api::collection::ItemKind::Http,
-    };
-    let rel = target.create_request(&dest, &name, item_kind)?;
-    let seq = target.read(&rel)?.node.at(&["info", "seq"]).and_then(|n| n.as_i64());
-    if !json.get("info").is_some_and(Value::is_object) {
-        json["info"] = serde_json::json!({});
-    }
-    if let Some(seq) = seq {
-        json["info"]["seq"] = Value::from(seq);
-    }
-    json["info"]["name"] = Value::String(name);
-    target.write(&rel, &json, None)?;
-    Ok(rel)
+    target.create_request_with(&dest, &name, &json)
 }
 
-/// "Save to another collection": a request (with its unsaved edits as `item`) copied into a
-/// collection of the data folder or a folder on disk.
+/// "Save as" into another collection: a request (with its unsaved edits as `item`, named `name`)
+/// copied into a collection of the data folder or a folder on disk.
 #[tauri::command]
 pub fn api_copy_request(
     app: AppHandle,
@@ -122,6 +103,7 @@ pub fn api_copy_request(
     target: CopyTarget,
     parent: String,
     keep_folders: bool,
+    name: Option<String>,
 ) -> Result<CopyDone, String> {
     let s = ctx.apis.by_root(&root).map_err(err)?;
     let target_root = target_root(&target).map_err(err)?;
@@ -129,7 +111,7 @@ pub fn api_copy_request(
         return Err("不能复制到同一个集合".into());
     }
     let dest = Collection::open(&target_root).map_err(err)?;
-    let rel = copy_request(&s.collection, &path, item, &dest, &parent, keep_folders).map_err(err)?;
+    let rel = copy_request(&s.collection, &path, item, &dest, &parent, keep_folders, name.as_deref()).map_err(err)?;
     let root_text = dest.root().to_string_lossy().into_owned();
     // Panes showing the target collection reload it.
     if let Ok(state) = ctx.apis.by_root(&root_text) {
@@ -137,6 +119,17 @@ pub fn api_copy_request(
     }
     let _ = app.emit("api-collection-changed", root_text.clone());
     Ok(CopyDone { root: root_text, path: rel })
+}
+
+/// Saves a request that is not in the collection yet (a new, unsaved request, or "save as"):
+/// creates `parent/<name>.yml` (Bruno's file naming, unique) with the editor's content in one
+/// step. Returns the new path.
+#[tauri::command]
+pub fn api_create_with(ctx: State<'_, AppContext>, root: String, parent: String, name: String, json: Value) -> Result<String, String> {
+    let s = ctx.apis.by_root(&root).map_err(err)?;
+    let rel = s.collection.create_request_with(&parent, &name, &json).map_err(err)?;
+    ctx.apis.touch(&s);
+    Ok(rel)
 }
 
 /// The folders of a collection that is not open (for the copy target picker).
@@ -255,7 +248,7 @@ mod tests {
         dst.create_request("", "Get", ItemKind::Http).unwrap();
 
         // Into the root: next to the request already there, with its own name and seq.
-        let copied = copy_request(&src, &r, None, &dst, "", false).unwrap();
+        let copied = copy_request(&src, &r, None, &dst, "", false, None).unwrap();
         assert_eq!(copied, "Get (2).yml");
         let c = dst.read(&copied).unwrap().node.to_json();
         assert_eq!(c["graphql"]["url"], "https://g/graphql");
@@ -265,13 +258,17 @@ mod tests {
         // The same folders, created with the source's names; unsaved edits win.
         let mut edited = j.clone();
         edited["graphql"]["url"] = json!("https://edited");
-        let kept = copy_request(&src, &r, Some(edited), &dst, "", true).unwrap();
+        let kept = copy_request(&src, &r, Some(edited), &dst, "", true, None).unwrap();
         assert_eq!(kept, format!("{f}/inner/Get.yml"));
         assert_eq!(dst.read(&kept).unwrap().node.to_json()["graphql"]["url"], "https://edited");
         assert_eq!(dst.read(&format!("{f}/{FOLDER_FILE}")).unwrap().node.at(&["info", "name"]).and_then(|n| n.as_str().map(str::to_string)).as_deref(), Some("Users & Co"));
         // Again: the folders are reused.
-        assert_eq!(copy_request(&src, &r, None, &dst, "", true).unwrap(), format!("{f}/inner/Get (2).yml"));
-        assert!(copy_request(&src, &r, None, &dst, "missing", false).is_err());
+        assert_eq!(copy_request(&src, &r, None, &dst, "", true, None).unwrap(), format!("{f}/inner/Get (2).yml"));
+        assert!(copy_request(&src, &r, None, &dst, "missing", false, None).is_err());
+        // Saved under another name.
+        let named = copy_request(&src, &r, None, &dst, "", false, Some("  Me ")).unwrap();
+        assert_eq!(named, "Me.yml");
+        assert_eq!(dst.read(&named).unwrap().node.to_json()["info"]["name"], "Me");
     }
 
     #[test]

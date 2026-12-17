@@ -70,16 +70,18 @@ export const PairList: React.FC<{ pairs: [string, string][] | undefined; empty?:
 export const MsSetting: React.FC<{ label: string; hint?: string; value: unknown; readOnly?: boolean; onChange: (ms: number) => void }> = ({ label, hint, value, readOnly, onChange }) => (
   <div className="api-form-row">
     <span className="api-form-label">{label}</span>
-    <input
-      className="text-input api-num"
-      type="number"
-      min={0}
-      step={100}
-      disabled={readOnly}
-      value={typeof value === "number" ? value : 0}
-      onChange={(e) => onChange(Math.max(0, Math.round(Number(e.target.value) || 0)))}
-    />
-    {hint && <span className="api-muted">{hint}</span>}
+    <div className="api-form-control">
+      <input
+        className="text-input api-num"
+        type="number"
+        min={0}
+        step={100}
+        disabled={readOnly}
+        value={typeof value === "number" ? value : 0}
+        onChange={(e) => onChange(Math.max(0, Math.round(Number(e.target.value) || 0)))}
+      />
+      {hint && <span className="api-form-hint">{hint}</span>}
+    </div>
   </div>
 );
 
@@ -89,14 +91,17 @@ export const TagsSetting: React.FC<{ tags: string[]; readOnly?: boolean; onChang
   return (
     <div className="api-form-row">
       <span className="api-form-label">{t("api.settings.tags")}</span>
-      <input
-        className="text-input"
-        disabled={readOnly}
-        placeholder="smoke, users"
-        key={`tags:${tags.join(",")}`}
-        defaultValue={tags.join(", ")}
-        onBlur={(e) => onChange(e.target.value.split(",").map((s) => s.trim()).filter(Boolean))}
-      />
+      <div className="api-form-control">
+        <input
+          className="text-input"
+          disabled={readOnly}
+          placeholder="smoke, users"
+          title={t("apiUx.settings.commaList")}
+          key={`tags:${tags.join(",")}`}
+          defaultValue={tags.join(", ")}
+          onBlur={(e) => onChange(e.target.value.split(",").map((s) => s.trim()).filter(Boolean))}
+        />
+      </div>
     </div>
   );
 };

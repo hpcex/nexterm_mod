@@ -273,7 +273,9 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
     return (
       <div className="api-resp api-resp-center api-muted">
         <span>{t("api.resp.empty")}</span>
-        <span className="api-keys">Ctrl+Enter · Ctrl+S</span>
+        <span className="api-keys api-resp-keys">
+          {t("api.url.send")} Ctrl+Enter · {t("api.url.save")} Ctrl+S · {t("apiUx.save.saveAs")} Ctrl+Shift+S
+        </span>
       </div>
     );
   }

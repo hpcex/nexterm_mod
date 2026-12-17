@@ -1,6 +1,7 @@
 // The collection tree of an API pane: folders and requests in Bruno's order, coloured methods,
-// tags and error marks; search; context menus (new / rename / duplicate / delete / settings /
-// copy path / show in Explorer); drag and drop to reorder and move (`api_move`).
+// tags and error marks; search; context menus (new / rename / duplicate / save as / delete /
+// settings / copy path / show in Explorer); drag and drop to reorder and move (`api_move`). New
+// requests open as unsaved tabs and appear here once saved; new folders are made at once.
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertCircle, ChevronDown, ChevronRight, FilePlus2, Folder, FolderOpen, FolderPlus, RefreshCw, Search } from "lucide-react";
@@ -12,6 +13,7 @@ import { dropPositionAt, dropTarget, filterTree, findNode, folderChain, isReques
 import { useContextMenu, type MenuItem } from "../ContextMenu";
 import { useApiPane } from "./context";
 import { hasCommand } from "./commandAdapter";
+import { isEditableKind } from "../../utils/apiUx";
 
 export interface ApiTreeProps {
   /** Path of the request shown in the editor (highlighted). */
@@ -77,11 +79,15 @@ export const ApiTree: React.FC<ApiTreeProps> = ({ activePath, onPathChanged, onD
   };
 
   const create = async (parent: string, kind: ApiCreateKind) => {
-    const name = kind === "folder" ? t("api.tree.newFolderName") : t("api.tree.newRequestName");
-    const path = await run(() => apiBackend.create(pane.root, parent, name, kind));
+    if (kind !== "folder") {
+      // A request reaches the collection when it is saved (its folder is the save dialog's default).
+      if (parent) setExpanded((s) => new Set([...s, parent, ...folderChain(`${parent}/x`)]));
+      pane.newRequest(kind, parent);
+      return;
+    }
+    const path = await run(() => apiBackend.create(pane.root, parent, t("api.tree.newFolderName"), kind));
     if (!path) return;
     if (parent) setExpanded((s) => new Set([...s, parent, ...folderChain(path)]));
-    if (kind !== "folder") pane.openTab({ kind: "request", path, itemKind: kind });
     setSelected(path);
     setRenaming(path);
   };
@@ -159,7 +165,10 @@ export const ApiTree: React.FC<ApiTreeProps> = ({ activePath, onPathChanged, onD
         items.push({ label: t("apiLinks.forward.saveRule"), disabled: Boolean(pane.forwardRuleBlocked), title: pane.forwardRuleBlocked, onClick: () => pane.saveForwardRule(node.path, node.kind) });
       }
       if (node.kind === "http") items.push({ label: t("api.forward.openInBrowser"), onClick: () => pane.openInBrowser(node.path) });
-      if (isRequestKind(node.kind) && pane.showCopyTo) items.push({ label: t("api.more.copy.menu"), onClick: () => pane.showCopyTo?.(node.path) });
+      if (isEditableKind(node.kind)) {
+        const kind = node.kind;
+        items.push({ label: t("apiUx.save.saveAs"), onClick: () => void pane.saveRequest({ mode: "saveAs", kind, path: node.path }) });
+      }
       if (!ro) {
         items.push({ type: "separator" });
         items.push({ label: t("api.tree.rename"), onClick: () => setRenaming(node.path) });
@@ -198,7 +207,7 @@ export const ApiTree: React.FC<ApiTreeProps> = ({ activePath, onPathChanged, onD
           className={`api-tree-row ${n.path === activePath ? "active" : ""} ${n.path === selected ? "selected" : ""} ${unsupported ? "unsupported" : ""} ${over ? `drop-${over}` : ""}`}
           style={{ paddingLeft: 6 + depth * 14 }}
           draggable={!ro && renaming !== n.path}
-          title={n.error ? `${n.name}\n${n.error}` : unsupported ? t("api.tree.unsupported") : n.path}
+          title={n.error ? `${n.name}\n${n.error}` : unsupported ? `${n.name}\n${t("api.tree.unsupported")}` : [n.name, n.path, n.tags?.length ? n.tags.map((x) => `#${x}`).join(" ") : ""].filter(Boolean).join("\n")}
           onClick={() => {
             setSelected(n.path);
             if (folder) toggle(n.path);

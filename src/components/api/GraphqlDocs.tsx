@@ -70,7 +70,7 @@ const GraphqlDocs: React.FC<GraphqlDocsProps> = ({ schema, target, loading, erro
             <ArrowLeft size={12} />
           </button>
         )}
-        <strong>{here ? here.type : t("api.gql.docs")}</strong>
+        <strong title={here ? here.type : undefined}>{here ? here.type : t("api.gql.docs")}</strong>
         <span className="api-spacer" />
         <button type="button" className="btn-ghost btn-xs" title={t("api.gql.fetchSchema")} disabled={loading} onClick={onFetch}>
           {loading ? <Loader2 size={12} className="spin" /> : <RefreshCw size={12} />}

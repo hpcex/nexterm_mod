@@ -1,0 +1,165 @@
+import { describe, expect, it } from "vitest";
+import { apiUxResources } from "../i18n.apiUx";
+import type { ApiTreeNode } from "../types/api";
+import {
+  clampSplit,
+  draftChanged,
+  draftsOf,
+  effectiveLayout,
+  layoutPref,
+  makeDraft,
+  MAX_DRAFT_BYTES,
+  MAX_DRAFTS_PER_COLLECTION,
+  newRequestDoc,
+  parseSplits,
+  parseUnsavedStore,
+  putDraft,
+  removeDraft,
+  requestDisplayName,
+  restoreTabs,
+  rootKey,
+  sanitizeFileName,
+  shortcutOf,
+  SIDE_BY_SIDE_MIN,
+  virtualRequestPath,
+  type UnsavedStore,
+} from "../utils/apiUx";
+
+const keys = (o: unknown, prefix = ""): string[] => (typeof o === "object" && o ? Object.entries(o).flatMap(([k, v]) => keys(v, `${prefix}${k}.`)) : [prefix]);
+
+describe("unsaved requests", () => {
+  it("starts from the backend's skeleton of each kind", () => {
+    expect(newRequestDoc("http", "New Request")).toEqual({
+      info: { name: "New Request", type: "http", seq: 1 },
+      http: { method: "GET", url: "", auth: "inherit" },
+      settings: { encodeUrl: true, timeout: 0, followRedirects: true, maxRedirects: 5, forwardAuthorizationHeader: true },
+    });
+    expect(newRequestDoc("graphql", "q").graphql).toEqual({ method: "POST", url: "", auth: "inherit" });
+    expect(newRequestDoc("grpc", "g")).toEqual({ info: { name: "g", type: "grpc", seq: 1 }, grpc: { url: "", method: "", methodType: "unary", auth: "inherit" } });
+    expect(newRequestDoc("websocket", "w").settings).toEqual({ timeout: 0, keepAliveInterval: 0 });
+  });
+
+  it("names files like Bruno and finds a path that is free", () => {
+    expect(sanitizeFileName("Who am I?")).toBe("Who am I-");
+    expect(sanitizeFileName("  -lead. ")).toBe("lead");
+    expect(sanitizeFileName("a/b\\c:d")).toBe("a-b-c-d");
+    expect(sanitizeFileName("")).toBe("untitled");
+    expect(sanitizeFileName("con")).toBe("con_");
+    expect(sanitizeFileName("LPT1")).toBe("LPT1_");
+    expect(virtualRequestPath("", "New Request", [])).toBe("New Request.yml");
+    expect(virtualRequestPath("users/", "New Request", ["users/new request.yml"])).toBe("users/New Request (2).yml");
+    expect(virtualRequestPath("users", "New Request", ["users/New Request.yml", "users/New Request (2).yml"])).toBe("users/New Request (3).yml");
+  });
+
+  it("tells changed drafts", () => {
+    const d = makeDraft("d1", "http", "users", "New Request", ["users/New Request.yml"], undefined, 5);
+    expect(d).toMatchObject({ id: "d1", kind: "http", parent: "users", name: "New Request", path: "users/New Request (2).yml", updatedAt: 5 });
+    expect(draftChanged(d)).toBe(false);
+    expect(draftChanged({ ...d, doc: { ...d.doc, http: { method: "POST", url: "", auth: "inherit" } } })).toBe(true);
+    const handed = makeDraft("d2", "websocket", "", "ws", [], { info: { name: "ws" }, websocket: { url: "wss://x" } });
+    expect(draftChanged(handed)).toBe(true);
+  });
+
+  it("keeps drafts per collection root, within limits", () => {
+    const a = makeDraft("a", "http", "", "A", [], undefined, 2);
+    const b = makeDraft("b", "grpc", "f", "B", [], undefined, 1);
+    let store: UnsavedStore = {};
+    store = putDraft(store, "D:\\Api\\", a).store;
+    store = putDraft(store, "d:/api", b).store;
+    expect(Object.keys(store)).toEqual([rootKey("D:\\api")]);
+    expect(draftsOf(store, "D:\\API").map((d) => d.id)).toEqual(["b", "a"]);
+    expect(draftsOf(store, "E:\\other")).toEqual([]);
+    // Round trip through local storage text; broken entries are dropped.
+    const text = JSON.stringify({ ...store, x: { bad: { id: "bad", path: 1 } }, y: 3 });
+    expect(parseUnsavedStore(text)).toEqual(store);
+    expect(parseUnsavedStore("not json")).toEqual({});
+    expect(parseUnsavedStore(null)).toEqual({});
+    // Too large: not kept, the store stays as it was.
+    const big = { ...a, id: "big", doc: { ...a.doc, docs: "x".repeat(MAX_DRAFT_BYTES) } };
+    const r = putDraft(store, "D:\\api", big);
+    expect(r.kept).toBe(false);
+    expect(r.store).toBe(store);
+    // Too many drafts: new ones are not kept, existing ones still update.
+    let many: UnsavedStore = {};
+    for (let i = 0; i < MAX_DRAFTS_PER_COLLECTION; i++) many = putDraft(many, "r", makeDraft(`d${i}`, "http", "", `n${i}`, [])).store;
+    expect(putDraft(many, "r", makeDraft("one-more", "http", "", "x", [])).kept).toBe(false);
+    expect(putDraft(many, "r", { ...makeDraft("d0", "http", "", "n0", []), name: "renamed" }).kept).toBe(true);
+    // Removing the last draft of a collection removes its entry.
+    store = removeDraft(removeDraft(store, "D:\\api", "a"), "D:\\api", "b");
+    expect(store).toEqual({});
+    expect(removeDraft(store, "D:\\api", "gone")).toBe(store);
+  });
+
+  it("restores saved tabs and every kept draft", () => {
+    const a = makeDraft("a", "http", "", "A", []);
+    const b = makeDraft("b", "http", "", "B", []);
+    const saved = [
+      { kind: "request", path: "orders.yml", itemKind: "http" },
+      { kind: "request", path: "A.yml", itemKind: "http", draft: "a" },
+      { kind: "request", path: "gone.yml", itemKind: "http" },
+      { kind: "request", path: "x.yml", itemKind: "http", draft: "lost" },
+      { kind: "environments" },
+      { kind: "folder", path: "users" },
+    ];
+    const out = restoreTabs(saved, [a, b], (p) => p === "orders.yml" || p === "users");
+    expect(out).toEqual([saved[0], { kind: "draft", draft: a }, saved[4], saved[5], { kind: "draft", draft: b }]);
+    expect(restoreTabs([], [b], () => true)).toEqual([{ kind: "draft", draft: b }]);
+  });
+
+  it("names requests for the console", () => {
+    const tree: ApiTreeNode = { kind: "folder", path: "", name: "c", children: [{ kind: "http", path: "a.yml", name: "Get A" }] };
+    expect(requestDisplayName(tree, "a.yml")).toBe("Get A");
+    expect(requestDisplayName(tree, "users/New Request.yml", { info: { name: "Mine" } })).toBe("Mine");
+    expect(requestDisplayName(null, "users/New Request.yml")).toBe("New Request");
+  });
+});
+
+describe("pane shortcuts", () => {
+  const key = (k: string, mods: Partial<{ ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }> = {}) => ({ key: k, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...mods });
+  it("maps Ctrl+Enter, Ctrl+S and Ctrl+Shift+S", () => {
+    expect(shortcutOf(key("Enter", { ctrlKey: true }))).toBe("send");
+    expect(shortcutOf(key("Enter", { metaKey: true }))).toBe("send");
+    expect(shortcutOf(key("s", { ctrlKey: true }))).toBe("save");
+    expect(shortcutOf(key("S", { ctrlKey: true, shiftKey: true }))).toBe("saveAs");
+    expect(shortcutOf(key("Enter"))).toBeNull();
+    expect(shortcutOf(key("s"))).toBeNull();
+    expect(shortcutOf(key("s", { ctrlKey: true, altKey: true }))).toBeNull();
+    expect(shortcutOf(key("Enter", { ctrlKey: true, shiftKey: true }))).toBeNull();
+    expect(shortcutOf(key("a", { ctrlKey: true }))).toBeNull();
+  });
+});
+
+describe("request / response layout", () => {
+  it("is side by side unless chosen stacked, and stacks when narrow", () => {
+    expect(layoutPref(null)).toBe("horizontal");
+    expect(layoutPref("horizontal")).toBe("horizontal");
+    expect(layoutPref("vertical")).toBe("vertical");
+    expect(effectiveLayout("horizontal", SIDE_BY_SIDE_MIN - 1)).toBe("vertical");
+    expect(effectiveLayout("horizontal", SIDE_BY_SIDE_MIN)).toBe("horizontal");
+    // Not measured yet (hidden tab): the preference.
+    expect(effectiveLayout("horizontal", 0)).toBe("horizontal");
+    expect(effectiveLayout("vertical", 2000)).toBe("vertical");
+  });
+
+  it("keeps both sides at their minimum size", () => {
+    expect(clampSplit(0.5, 1000, 300, 260)).toBe(0.5);
+    expect(clampSplit(0.1, 1000, 300, 260)).toBe(0.3);
+    expect(clampSplit(0.95, 1000, 300, 260)).toBeCloseTo(0.74);
+    // Too small for both: in proportion.
+    expect(clampSplit(0.9, 400, 300, 260)).toBeCloseTo(300 / 560);
+    expect(clampSplit(0.9, 0, 300, 260)).toBe(0.85);
+    expect(clampSplit(Number.NaN, 1000, 300, 260)).toBe(0.5);
+  });
+
+  it("reads the kept ratios", () => {
+    expect(parseSplits(null)).toEqual({ horizontal: 0.5, vertical: 0.5 });
+    expect(parseSplits('{"horizontal":0.4,"vertical":2}')).toEqual({ horizontal: 0.4, vertical: 0.5 });
+    expect(parseSplits("{")).toEqual({ horizontal: 0.5, vertical: 0.5 });
+  });
+});
+
+describe("strings", () => {
+  it("keeps Chinese and English in step", () => {
+    expect(keys(apiUxResources["en-US"]).sort()).toEqual(keys(apiUxResources["zh-CN"]).sort());
+  });
+});

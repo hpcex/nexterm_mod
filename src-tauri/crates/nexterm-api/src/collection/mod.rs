@@ -544,6 +544,49 @@ impl Collection {
         Ok(rel)
     }
 
+    /// A new request with the given content (an unsaved request saved for the first time, "save
+    /// as", a copy from another collection); returns its path. The file name comes from `name`
+    /// by Bruno's rules (unique in `parent`), `info.name` becomes `name`, `info.seq` the next one;
+    /// the kind is the content's `info.type`. `parent` must exist.
+    pub fn create_request_with(&self, parent: &str, name: &str, json: &Value) -> Result<String> {
+        self.ensure_writable()?;
+        let name = name.trim();
+        if name.is_empty() {
+            bail!("名称不能为空");
+        }
+        let parent = parent.trim_matches('/');
+        let dir = self.resolve(parent)?;
+        if !dir.is_dir() {
+            bail!("目标文件夹不存在：{parent}");
+        }
+        let mut json = if json.is_object() { json.clone() } else { Value::Object(serde_json::Map::new()) };
+        let kind = match json.pointer("/info/type").and_then(Value::as_str) {
+            Some("graphql") => ItemKind::Graphql,
+            Some("grpc") => ItemKind::Grpc,
+            Some("websocket") => ItemKind::Websocket,
+            _ => ItemKind::Http,
+        };
+        // The skeleton of the same kind gives the file name, `seq` and key order; the content
+        // replaces it (`write` merges: keys missing from the content go).
+        let rel = self.create_request(parent, name, kind)?;
+        let seq = self.read(&rel)?.node.at(&["info", "seq"]).and_then(Node::as_i64);
+        if !json.get("info").is_some_and(Value::is_object) {
+            json["info"] = serde_json::json!({});
+        }
+        json["info"]["name"] = Value::String(name.to_string());
+        if json["info"].get("type").and_then(Value::as_str).is_none() {
+            json["info"]["type"] = Value::String("http".into());
+        }
+        if let Some(seq) = seq {
+            json["info"]["seq"] = Value::from(seq);
+        }
+        if let Err(e) = self.write(&rel, &json, None) {
+            let _ = fs::remove_file(self.resolve(&rel)?);
+            return Err(e);
+        }
+        Ok(rel)
+    }
+
     /// A new folder; returns its path.
     pub fn create_folder(&self, parent: &str, name: &str) -> Result<String> {
         self.ensure_writable()?;

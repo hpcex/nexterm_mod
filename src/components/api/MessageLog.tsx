@@ -188,7 +188,7 @@ export const MessageLog: React.FC<MessageLogProps> = ({ log, onClear, emptyHint,
           </div>
         )}
         {names.length > 1 && (
-          <select className="text-input api-msg-names" value={name} onChange={(e) => setName(e.target.value)}>
+          <select className="text-input api-msg-names" value={name} title={name || t("api.msg.log.allNames")} onChange={(e) => setName(e.target.value)}>
             <option value="">{t("api.msg.log.allNames")}</option>
             {names.map((n) => (
               <option key={n} value={n}>
@@ -290,7 +290,7 @@ const LogRow = memo(function LogRow({ entry: e, open, onToggle, label }: { entry
         <span className="api-msg-icon">{icon}</span>
         <span className="api-msg-time">{formatClock(e.at)}</span>
         <span className="api-msg-kind">{label}</span>
-        {e.name && <span className={`api-badge api-msg-name ${e.name === "error" ? "api-badge-danger" : ""}`}>{e.name}</span>}
+        {e.name && <span className={`api-badge api-msg-name ${e.name === "error" ? "api-badge-danger" : ""}`} title={e.name}>{e.name}</span>}
         {e.eventId !== undefined && e.eventId !== "" && <span className="api-muted api-msg-id">#{e.eventId}</span>}
         {e.format === "binary" && <span className="api-badge">{t("api.msg.type.binary")}</span>}
         <span className="api-msg-preview" title={preview.length > 80 ? preview.slice(0, 2000) : undefined}>

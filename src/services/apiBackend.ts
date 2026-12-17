@@ -78,6 +78,8 @@ export const apiBackend = {
   move: (root: string, path: string, parent: string, index: number) => call<string>("api_move", { root, path, parent, index }),
   remove: (root: string, path: string) => call<void>("api_delete", { root, path }),
   duplicate: (root: string, path: string) => call<string>("api_duplicate", { root, path }),
+  /** Saves a request that is not in the collection yet (new / save as): `parent/<name>.yml` with `json`; returns its path. */
+  createWith: (root: string, parent: string, name: string, json: ApiJson) => call<string>("api_create_with", { root, parent, name, json }),
   envCreate: (root: string, name: string) => call<string>("api_env_create", { root, name }),
   envRename: (root: string, path: string, name: string) => call<string>("api_env_rename", { root, path, name }),
   envDelete: (root: string, path: string) => call<void>("api_env_delete", { root, path }),
@@ -108,7 +110,7 @@ export const apiBackend = {
   prepare: (args: ApiSendArgs) => call<{ request: ApiRequestView; unresolved: string[] }>("api_prepare", { args: { requestId: "", ...args } }),
   variables: (args: ApiSendArgs) => call<ApiScopeVars[]>("api_variables", { args: { requestId: "", ...args } }),
   /** OAuth 2 "Get access token" / "Refresh" / "Clear" for an auth form (`path`: the file it is in). */
-  oauth2: (instanceId: string, args: { root: string; path: string; environment?: string; auth: ApiJson; action: "fetch" | "refresh" | "clear" }) =>
+  oauth2: (instanceId: string, args: { root: string; path: string; item?: ApiJson; environment?: string; auth: ApiJson; action: "fetch" | "refresh" | "clear" }) =>
     call<Record<string, unknown> | null>("api_oauth2", { instanceId, args }),
   oauth2List: (root: string) => call<{ url: string; credentialsId: string; credentials: Record<string, unknown> }[]>("api_oauth2_list", { root }),
   /** A GraphQL schema by introspection (the `data` of the response: `{ __schema }`). */
@@ -182,9 +184,12 @@ export const apiBackend = {
   readFolder: (folder: string) => call<ImportFile[]>("api_read_folder", { folder }),
   /** Services, methods and example messages of `.proto` files (compiled by the backend). */
   protoDescribe: (files: ImportFile[]) => call<ApiProtoImport>("api_proto_describe", { files }),
-  /** Copies a request (`item`: its unsaved edits) into another collection; `keepFolders` recreates its folder path there. */
-  copyRequest: (root: string, path: string, item: ApiJson | undefined, target: { collectionId?: string; folder?: string }, parent: string, keepFolders: boolean) =>
-    call<{ root: string; path: string }>("api_copy_request", { root, path, item: item ?? null, target, parent, keepFolders }),
+  /**
+   * Copies a request (`item`: its unsaved edits) into another collection, named `name` (else as it
+   * is named); `keepFolders` recreates its folder path there.
+   */
+  copyRequest: (root: string, path: string, item: ApiJson | undefined, target: { collectionId?: string; folder?: string }, parent: string, keepFolders: boolean, name?: string) =>
+    call<{ root: string; path: string }>("api_copy_request", { root, path, item: item ?? null, target, parent, keepFolders, name: name ?? null }),
   /** Folders of a collection that is not open (copy target). */
   collectionFolders: (target: { collectionId?: string; folder?: string }) => call<string[]>("api_collection_folders", { target }),
   /** A GraphQL schema cached on this computer: `{ data, savedAt }` (`data`: introspection or `{ sdl }`). */

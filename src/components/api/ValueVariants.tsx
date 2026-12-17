@@ -39,7 +39,7 @@ export const ValueVariants: React.FC<{ value: unknown; onChange: (value: unknown
           }}
         />
       ) : (
-        <select className="api-kv-input api-variant-select" value={v.selected} title={t("api.more.variants.pick")} onChange={(e) => onChange(selectValueVariant(value, Number(e.target.value)))}>
+        <select className="api-kv-input api-variant-select" value={v.selected} title={`${v.titles[v.selected] ?? ""}\n${t("api.more.variants.pick")}`} onChange={(e) => onChange(selectValueVariant(value, Number(e.target.value)))}>
           {v.titles.map((title, i) => (
             <option key={i} value={i}>
               {title}

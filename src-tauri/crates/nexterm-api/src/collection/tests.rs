@@ -171,3 +171,35 @@ fn names() {
     assert!(valid_name("Create user"));
     assert!(!valid_name("a?"));
 }
+
+#[test]
+fn create_request_with_content() {
+    let (_d, c) = temp_collection();
+    let f = c.create_folder("", "Users").unwrap();
+    c.create_request(&f, "List", ItemKind::Http).unwrap();
+    // An unsaved request saved for the first time: its content, the chosen name, the next seq.
+    let doc = json!({
+        "info": { "name": "New Request", "type": "graphql", "seq": 1 },
+        "graphql": { "method": "POST", "url": "https://g/graphql", "body": { "query": "{ me { id } }" } },
+        "docs": "x"
+    });
+    let rel = c.create_request_with(&f, "Who am I?", &doc).unwrap();
+    assert_eq!(rel, format!("{f}/Who am I-.yml"));
+    let got = c.read(&rel).unwrap().node.to_json();
+    assert_eq!(got["info"]["name"], "Who am I?");
+    assert_eq!(got["info"]["type"], "graphql");
+    assert_eq!(got["info"]["seq"], 2);
+    assert_eq!(got["graphql"]["url"], "https://g/graphql");
+    assert_eq!(got["docs"], "x");
+    // The skeleton's keys the content does not have are gone (no default settings block).
+    assert!(got.get("settings").is_none());
+    // Bruno's key order.
+    assert!(text(&c, &rel).starts_with("info:\n  name: Who am I?\n  type: graphql\n  seq: 2\n\ngraphql:\n"));
+    // Same name again: a unique file; empty names and missing folders are refused.
+    assert_eq!(c.create_request_with(&f, "Who am I?", &doc).unwrap(), format!("{f}/Who am I- (2).yml"));
+    assert!(c.create_request_with(&f, "  ", &doc).is_err());
+    assert!(c.create_request_with("missing", "x", &doc).is_err());
+    // No content: an HTTP request.
+    let plain = c.create_request_with("", "Plain", &json!(null)).unwrap();
+    assert_eq!(c.read(&plain).unwrap().node.to_json()["info"]["type"], "http");
+}

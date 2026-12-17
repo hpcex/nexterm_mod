@@ -120,7 +120,7 @@ export const RoutePicker: React.FC<RoutePickerProps> = ({ session, sessions, ope
               {sorted.map((s) => {
                 const r2: ApiRoute = { kind: "via", sessionId: s.id };
                 return (
-                  <div key={s.id} className={`api-route-item ${isOn(r2) ? "on" : ""}`} onClick={() => pick(r2)} title={sshTarget(s)}>
+                  <div key={s.id} className={`api-route-item ${isOn(r2) ? "on" : ""}`} onClick={() => pick(r2)} title={`${viaName(s)}${s.group ? ` · ${s.group.split(">").join(" › ")}` : ""}\n${sshTarget(s)}`}>
                     <span className="api-route-check">{isOn(r2) && <Check size={12} />}</span>
                     <span className="api-route-name">
                       {viaName(s)}
@@ -164,7 +164,7 @@ export const RoutePicker: React.FC<RoutePickerProps> = ({ session, sessions, ope
                   const r2: ApiRoute = { kind: "node", id: n.id };
                   const online = nodeStatus[n.id]?.online ?? n.online;
                   return (
-                    <div key={n.id} className={`api-route-item ${isOn(r2) ? "on" : ""}`} onClick={() => pick(r2)}>
+                    <div key={n.id} className={`api-route-item ${isOn(r2) ? "on" : ""}`} onClick={() => pick(r2)} title={`${n.name || formatNodeId(n.id)} (${formatNodeId(n.id)})`}>
                       <span className="api-route-check">{isOn(r2) && <Check size={12} />}</span>
                       <span className="api-route-name">
                         {online ? "● " : "○ "}

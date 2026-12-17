@@ -8,10 +8,10 @@ import type { ApiVariable } from "../../types/api";
 import { sameJson } from "../../utils/apiJson";
 import type { KvRow } from "../../utils/apiKv";
 import { varValueText } from "../../utils/apiVars";
-import { useApiPane } from "./context";
+import { useApiPane, useTabActions } from "./context";
 import { VariablesTable } from "./HttpEditor";
 
-export const GlobalsTab: React.FC<{ visible: boolean; onDirty: (dirty: boolean) => void }> = ({ visible, onDirty }) => {
+export const GlobalsTab: React.FC<{ tabId: string; visible: boolean; onDirty: (dirty: boolean) => void }> = ({ tabId, visible, onDirty }) => {
   const { t } = useTranslation();
   const pane = useApiPane();
   const [base, setBase] = useState<ApiVariable[] | null>(null);
@@ -41,14 +41,17 @@ export const GlobalsTab: React.FC<{ visible: boolean; onDirty: (dirty: boolean) 
   const dirty = useMemo(() => base !== null && !sameJson(base, rows), [base, rows]);
   useEffect(() => onDirty(dirty), [dirty, onDirty]);
 
-  const save = async () => {
+  const save = async (): Promise<boolean> => {
     try {
       await apiBackend.setGlobals(rows.filter((r) => r.name.trim()) as unknown as ApiVariable[]);
       load();
+      return true;
     } catch (e) {
       pane.toast(String(e));
+      return false;
     }
   };
+  useTabActions(tabId, { save });
 
   const setRuntimeVars = async (next: Record<string, unknown>) => {
     try {
@@ -63,19 +66,12 @@ export const GlobalsTab: React.FC<{ visible: boolean; onDirty: (dirty: boolean) 
     <div
       className="api-page"
       style={{ display: visible ? "flex" : "none" }}
-      onKeyDownCapture={(e) => {
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
-          e.preventDefault();
-          e.stopPropagation();
-          void save();
-        }
-      }}
     >
       <div className="api-page-head">
         <span className="api-page-title">{t("api.globals.title")}</span>
         <span className="api-muted">{t("api.globals.hint")}</span>
         <span className="api-spacer" />
-        <button type="button" className="btn-primary btn-xs" disabled={!dirty} onClick={() => void save()} title="Ctrl+S">
+        <button type="button" className="btn-primary btn-xs" disabled={!dirty} onClick={() => void save()} title={`${t("api.url.save")} (Ctrl+S)`}>
           <Save size={12} /> {t("api.url.save")}
         </button>
       </div>

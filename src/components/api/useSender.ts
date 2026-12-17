@@ -15,7 +15,7 @@ import type { Json } from "../../utils/apiJson";
 import { applySendEvent, liveReconnect, liveSnapshot, liveStart, type LiveResponse } from "../../utils/apiLive";
 import { bodyKind, decodeText, formatBytes, headerValue } from "../../utils/apiResponse";
 import { reconnectDelay, shouldReconnect, SSE_MAX_FAILURES, withLastEventId } from "../../utils/apiSse";
-import { findNode } from "../../utils/apiTree";
+import { requestDisplayName } from "../../utils/apiUx";
 import { useApiPane } from "./context";
 import type { SseControls } from "./ResponseView";
 
@@ -111,7 +111,7 @@ export function useSender(tabId: string): Sender {
     async (args: Omit<ApiSendArgs, "requestId">, r: ApiSendResult, s: LiveResponse) => {
       const p = paneRef.current;
       if (!p.console) return;
-      const request = findNode(p.snapshot.tree, args.path)?.name || args.path.replace(/\.yml$/, "");
+      const request = requestDisplayName(p.snapshot.tree, args.path, args.item as Json | undefined);
       let responseBody = "";
       const ct = headerValue(r.summary.headers, "content-type");
       if (r.responseId && r.summary.bodySize > 0 && !s.sse && r.charset) {

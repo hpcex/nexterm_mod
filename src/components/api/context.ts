@@ -1,13 +1,21 @@
 // What every part of an API pane shares: the open collection, the selected environment, the
 // pane's host functions, and the variables the focused request sees (for `{{var}}` highlighting).
-import { createContext, useContext } from "react";
+import { createContext, useContext, useEffect, useRef } from "react";
 import type { ApiItemKind, ApiNextermSettings, ApiSnapshot } from "../../types/api";
 import type { ConfirmAnswer, ConfirmRequest } from "../ConfirmDialog";
 import { EMPTY_VAR_INDEX, type VarIndex } from "../../utils/apiVars";
 
 /** A tab the pane can open (requests, and the collection's own pages). */
 export type ApiTabRequest =
-  | { kind: "request"; path: string; itemKind: ApiItemKind }
+  | {
+      kind: "request";
+      path: string;
+      itemKind: ApiItemKind;
+      /** Not in the collection yet: the id of the unsaved draft (`path` is where it would go). */
+      draft?: string;
+      /** Bumped when the tab's request was just written to a new file (first save, save as). */
+      rev?: number;
+    }
   | { kind: "environments"; env?: string }
   | { kind: "globals" }
   | { kind: "cookies" }
@@ -41,7 +49,7 @@ export interface ApiPaneContextValue {
   routeLabel: string;
   /** "Generate code" for a request (`item`: its unsaved edits). */
   showCode: (path: string, item?: Record<string, unknown>) => void;
-  /** Response layout of request editors: response below or beside the request. */
+  /** Response layout of request editors (the preference; editors fall back to stacked when narrow). */
   layout: "vertical" | "horizontal";
   /** Scripts of the collection run (managed, or trusted by the user). */
   trusted: boolean;
@@ -61,13 +69,54 @@ export interface ApiPaneContextValue {
   showImport: (parent?: string) => void;
   /** The collection export dialog. */
   showExport: () => void;
-  /** "Save to another collection" for a request (`item`: its unsaved edits). */
-  showCopyTo?: (path: string, item?: Record<string, unknown>) => void;
+  /**
+   * The "Save request" / "Save as" dialog (name, folder, collection). `tabId`: the tab whose content
+   * it is (that tab then shows the new request); `doc`: the content (else the file at `path`).
+   * Resolves to whether it was saved.
+   */
+  saveRequest: (req: SaveRequestAsk) => Promise<boolean>;
+  /** A new, unsaved request tab of `kind` in folder `parent` (nothing is written until it is saved). */
+  newRequest: (kind: import("../../utils/apiUx").RequestKind, parent: string) => void;
+  /** A tab's actions: its keyboard shortcuts, and saving when it is closed. */
+  registerTab: (tabId: string, get: (() => TabActions) | null) => void;
   /** The pane's console (requests sent and script output, `ApiConsole.tsx`). */
   console?: import("../../utils/apiConsole").ConsoleStore;
 }
 
+/** What a tab does on the pane's shortcuts (Ctrl+Enter, Ctrl+S, Ctrl+Shift+S) and when it is closed with edits. */
+export interface TabActions {
+  send?: () => void;
+  /** Saves; resolves to whether it was saved. */
+  save?: () => Promise<boolean>;
+  saveAs?: () => void;
+}
+
+export interface SaveRequestAsk {
+  mode: "save" | "saveAs";
+  /** The tab whose content it is (absent: from the tree, no tab). */
+  tabId?: string;
+  kind: import("../../utils/apiUx").RequestKind;
+  /** The request on disk (save as of a saved request); for an unsaved one, its virtual path. */
+  path: string;
+  /** The content to write (with unsaved edits); absent: the file at `path`. */
+  doc?: Record<string, unknown>;
+}
+
 export const ApiPaneContext = createContext<ApiPaneContextValue | null>(null);
+
+/**
+ * Registers a tab's actions with its pane: the pane runs them on its keyboard shortcuts while the
+ * tab is the active one (wherever the focus is inside the pane), and `save` when the tab is closed.
+ */
+export function useTabActions(tabId: string, actions: TabActions): void {
+  const { registerTab } = useApiPane();
+  const ref = useRef(actions);
+  ref.current = actions;
+  useEffect(() => {
+    registerTab(tabId, () => ref.current);
+    return () => registerTab(tabId, null);
+  }, [tabId, registerTab]);
+}
 
 export function useApiPane(): ApiPaneContextValue {
   const v = useContext(ApiPaneContext);
@@ -95,6 +144,12 @@ export interface RequestEditorProps {
   visible: boolean;
   /** Unsaved changes: the tab shows a dot and closing it (or the pane) asks first. */
   onDirty: (dirty: boolean) => void;
+  /** Not in the collection yet: its draft (edited in memory, kept on this computer until saved). */
+  draft?: import("../../utils/apiUx").UnsavedDraft;
+  /** Every edit of an unsaved request (the pane keeps it). */
+  onDraftChange?: (doc: Record<string, unknown>) => void;
+  /** Bumped when the tab now shows a file just written with its content: the editor reads it again. */
+  rev?: number;
 }
 
 /** What the app gives API panes (`PaneExtras.apiHost`). */

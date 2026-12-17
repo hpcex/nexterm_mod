@@ -111,8 +111,8 @@ export function KvTable<R extends KvRow>({
             {!noToggle && <th className="api-kv-check" />}
             <th>{t("api.kv.name")}</th>
             <th>{t("api.kv.value")}</th>
-            {description && <th>{t("api.kv.description")}</th>}
-            {extraHeader !== undefined && <th>{extraHeader}</th>}
+            {description && <th className="api-kv-desc">{t("api.kv.description")}</th>}
+            {extraHeader !== undefined && <th className="api-kv-extra">{extraHeader}</th>}
             <th className="api-kv-del" />
           </tr>
         </thead>
@@ -189,7 +189,7 @@ export function KvTable<R extends KvRow>({
               <td className="api-kv-value">
                 <input className="api-kv-input" value="" placeholder={valuePlaceholder ?? t("api.kv.value")} onChange={(e) => add({ value: e.target.value } as Partial<R>, "value")} />
               </td>
-              {description && <td />}
+              {description && <td className="api-kv-desc" />}
               {extraHeader !== undefined && <td />}
               <td />
             </tr>

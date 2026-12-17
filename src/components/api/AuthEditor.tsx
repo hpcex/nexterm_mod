@@ -19,9 +19,11 @@ export interface AuthEditorProps {
   readOnly?: boolean;
   /** The file the auth is in (request, `folder.yml`, `opencollection.yml`): OAuth 2 gets token buttons. */
   filePath?: string;
+  /** The request with its unsaved edits (a new request has no file yet). */
+  fileItem?: Record<string, unknown>;
 }
 
-export const AuthEditor: React.FC<AuthEditorProps> = ({ auth, onChange, allowInherit, inherited, readOnly, filePath }) => {
+export const AuthEditor: React.FC<AuthEditorProps> = ({ auth, onChange, allowInherit, inherited, readOnly, filePath, fileItem }) => {
   const { t } = useTranslation();
   const kind = authKind(auth);
   const obj = isObject(auth) ? auth : {};
@@ -131,7 +133,7 @@ export const AuthEditor: React.FC<AuthEditorProps> = ({ auth, onChange, allowInh
         )
       )}
       {ntlmLogon && !windowsLogon && <div className="api-muted api-section-hint">{t("api.security.ntlm.emptyMeansLogon")}</div>}
-      {kind === "oauth2" && filePath !== undefined && <OAuth2Panel auth={obj} path={filePath} />}
+      {kind === "oauth2" && filePath !== undefined && <OAuth2Panel auth={obj} path={filePath} item={fileItem} />}
     </div>
   );
 };

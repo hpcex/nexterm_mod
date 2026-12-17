@@ -2,6 +2,8 @@
 // requests, environments and responses. Left: the collection tree; right: tabs (request
 // editors, environments, variables, cookies, collection / folder settings); top: environment and
 // route. The engine is the Rust crate `nexterm-api`; commands are in `services/apiBackend.ts`.
+// New requests open as unsaved tabs (kept on this computer, `utils/apiUx.ts`) and reach the
+// collection only when saved; Ctrl+Enter / Ctrl+S / Ctrl+Shift+S work anywhere in the pane.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -33,12 +35,30 @@ import type { ApiItemKind, ApiOpenInfo, ApiRoute, ApiRouteStatus, ApiSnapshot, A
 import type { PaneApi, PaneExtras } from "../TerminalPane";
 import type { ConfirmAnswer, ConfirmRequest } from "../ConfirmDialog";
 import { AiControlBanner } from "../AiControlBanner";
+import { useContextMenu, type MenuItem } from "../ContextMenu";
 import { TrustBanner } from "./TrustPanel";
 import { confirmAsk } from "../../utils/confirm";
 import { methodClass, routePatch } from "../../utils/apiSession";
-import { findNode, isInside, remapPath } from "../../utils/apiTree";
+import { allRequests, findNode, isInside, parentPath, remapPath } from "../../utils/apiTree";
 import { draftName, draftRequestJson, forwardLocalUrl } from "../../utils/apiPaneOps";
-import { ApiPaneContext, type ApiPaneContextValue, type ApiPaneHost, type ApiTabRequest } from "./context";
+import type { Json } from "../../utils/apiJson";
+import {
+  draftChanged,
+  draftsOf,
+  layoutPref,
+  makeDraft,
+  parseUnsavedStore,
+  putDraft,
+  removeDraft,
+  requestDisplayName,
+  restoreTabs,
+  shortcutOf,
+  UNSAVED_KEY,
+  virtualRequestPath,
+  type RequestKind,
+  type UnsavedDraft,
+} from "../../utils/apiUx";
+import { ApiPaneContext, type ApiPaneContextValue, type ApiPaneHost, type ApiTabRequest, type SaveRequestAsk, type TabActions } from "./context";
 import { ApiTree } from "./ApiTree";
 import { editorFor } from "./editors";
 import { EnvironmentsTab } from "./EnvironmentsTab";
@@ -59,7 +79,7 @@ import { RunnerTab } from "./RunnerTab";
 import { ImportDialog } from "./ImportDialog";
 import { ExportDialog } from "./ExportDialog";
 import { ForwardsMenu, type ApiForward } from "./ForwardsMenu";
-import { CopyToCollectionDialog } from "./CopyToCollectionDialog";
+import { SaveRequestDialog, type SaveDone } from "./SaveRequestDialog";
 import { MissingFolderActions } from "./MissingFolderActions";
 import { ApiConsole } from "./ApiConsole";
 import { createConsoleStore } from "../../utils/apiConsole";
@@ -104,12 +124,33 @@ function writeEntry(key: string, entry: string, value: unknown) {
 let seq = 0;
 const newId = () => `a${Date.now().toString(36)}${(seq++).toString(36)}`;
 
-/** The same tab (one per request / folder; one environments, variables, cookies, settings, history and runner tab). */
+/** Unsaved drafts shown by a pane of this window (another pane opening the collection leaves them). */
+const openDrafts = new Set<string>();
+
+/**
+ * The same tab (one per request / folder; one environments, variables, cookies, settings, history
+ * and runner tab). Unsaved requests are told apart by their draft, never by their path.
+ */
 function sameTab(a: ApiTabRequest, b: ApiTabRequest): boolean {
   if (a.kind !== b.kind) return false;
-  if (a.kind === "request" && b.kind === "request") return a.path === b.path;
+  if (a.kind === "request" && b.kind === "request") return a.draft || b.draft ? a.draft === b.draft : a.path === b.path;
   if (a.kind === "folder" && b.kind === "folder") return a.path === b.path;
   return true;
+}
+
+function readUnsaved() {
+  try {
+    return parseUnsavedStore(localStorage.getItem(UNSAVED_KEY));
+  } catch {
+    return {};
+  }
+}
+
+interface SaveDialogState extends SaveRequestAsk {
+  unsaved: boolean;
+  defaultName: string;
+  defaultParent: string;
+  resolve: (saved: boolean) => void;
 }
 
 /** Strips the backend's machine prefix (`folder_missing: ...`). */
@@ -136,14 +177,16 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
   const [dirty, setDirty] = useState<Record<string, boolean>>({});
   const [treeWidth, setTreeWidth] = useState(() => readJson<{ width?: number }>(TREE_KEY, {}).width ?? 260);
   const [treeHidden, setTreeHidden] = useState(() => readJson<{ hidden?: boolean }>(TREE_KEY, {}).hidden ?? false);
-  const [layout, setLayout] = useState<"vertical" | "horizontal">(() => (localStorage.getItem(LAYOUT_KEY) === "horizontal" ? "horizontal" : "vertical"));
+  // Request and response side by side unless the user chose them stacked (editors stack them anyway when narrow).
+  const [layout, setLayout] = useState<"vertical" | "horizontal">(() => layoutPref(localStorage.getItem(LAYOUT_KEY)));
   const [code, setCode] = useState<{ path: string; item?: Record<string, unknown> } | null>(null);
   const [trust, setTrust] = useState<ApiTrustState | null>(null);
   const [forwards, setForwards] = useState<ApiForward[]>([]);
   const [importAt, setImportAt] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
-  const [copyFrom, setCopyFrom] = useState<{ path: string; item?: Record<string, unknown> } | null>(null);
+  const [saveDlg, setSaveDlg] = useState<SaveDialogState | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const openMenu = useContextMenu();
   // The pane's console: requests sent and script output, in memory while the pane is open.
   const consoleStore = useRef(createConsoleStore()).current;
   const aiControl = extras.aiControls[paneId];
@@ -300,25 +343,163 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
       return [...list, { ...req, id }];
     });
   }, []);
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
+  const activeRef = useRef(active);
+  activeRef.current = active;
 
-  const closeTab = async (id: string) => {
-    const tab = tabs.find((x) => x.id === id);
-    if (!tab) return;
-    if (dirty[id]) {
-      const a = await ask({ title: t("confirm.closeTabTitle"), message: t("api.tabs.closeDirty", { name: tabTitle(tab) }), okLabel: t("closeGuard.discard"), danger: true });
-      if (!a.ok) return;
+  // ---- unsaved requests: in memory, kept on this computer (by collection root) until saved
+  const drafts = useRef(new Map<string, UnsavedDraft>());
+  const [, setDraftTick] = useState(0);
+  const changedDrafts = useRef(new Set<string>());
+  const droppedDrafts = useRef(new Set<string>());
+  /** Drafts too large to keep on this computer (they live in their tab only). */
+  const unkept = useRef(new Set<string>());
+  const flushTimer = useRef<number | undefined>(undefined);
+  const rootRef = useRef("");
+  rootRef.current = info?.root ?? "";
+  const toastRef = useRef(extras.onToast);
+  toastRef.current = extras.onToast;
+
+  const flushDrafts = useCallback(() => {
+    window.clearTimeout(flushTimer.current);
+    flushTimer.current = undefined;
+    const r = rootRef.current;
+    if (!r || (!changedDrafts.current.size && !droppedDrafts.current.size)) return;
+    let store = readUnsaved();
+    for (const id of droppedDrafts.current) store = removeDraft(store, r, id);
+    droppedDrafts.current.clear();
+    const notKept: string[] = [];
+    for (const id of changedDrafts.current) {
+      const d = drafts.current.get(id);
+      if (!d) continue;
+      const put = putDraft(store, r, d);
+      store = put.store;
+      if (put.kept) unkept.current.delete(id);
+      else if (!unkept.current.has(id)) {
+        unkept.current.add(id);
+        notKept.push(d.name);
+      }
     }
-    setTabs((list) => {
-      const i = list.findIndex((x) => x.id === id);
-      const next = list.filter((x) => x.id !== id);
-      if (active === id) setActive(next[Math.min(i, next.length - 1)]?.id ?? "");
-      return next;
-    });
-    setDirty((d) => {
-      const { [id]: _, ...rest } = d;
-      void _;
-      return rest;
-    });
+    changedDrafts.current.clear();
+    try {
+      localStorage.setItem(UNSAVED_KEY, JSON.stringify(store));
+    } catch {
+      /* full: the drafts stay in their tabs */
+    }
+    for (const name of notKept) toastRef.current(t("apiUx.unsaved.notKept", { name }));
+    setDraftTick((n) => n + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const scheduleFlush = useCallback(() => {
+    if (flushTimer.current === undefined) flushTimer.current = window.setTimeout(flushDrafts, 400);
+  }, [flushDrafts]);
+  // Nothing typed is lost when the window closes or the pane goes.
+  useEffect(() => {
+    window.addEventListener("pagehide", flushDrafts);
+    window.addEventListener("beforeunload", flushDrafts);
+    const shown = drafts.current;
+    return () => {
+      window.removeEventListener("pagehide", flushDrafts);
+      window.removeEventListener("beforeunload", flushDrafts);
+      flushDrafts();
+      for (const id of shown.keys()) openDrafts.delete(id);
+    };
+  }, [flushDrafts]);
+
+  const keepDraft = (d: UnsavedDraft) => {
+    drafts.current.set(d.id, d);
+    openDrafts.add(d.id);
+    changedDrafts.current.add(d.id);
+    scheduleFlush();
+  };
+  const discardDraft = useCallback(
+    (id: string) => {
+      if (!drafts.current.delete(id)) return;
+      openDrafts.delete(id);
+      unkept.current.delete(id);
+      changedDrafts.current.delete(id);
+      droppedDrafts.current.add(id);
+      flushDrafts();
+    },
+    [flushDrafts]
+  );
+  const draftSetters = useRef(new Map<string, (doc: Json) => void>());
+  const draftChangeFor = (id: string) => {
+    let f = draftSetters.current.get(id);
+    if (!f) {
+      f = (doc: Json) => {
+        const d = drafts.current.get(id);
+        if (!d || d.doc === doc) return;
+        drafts.current.set(id, { ...d, doc, updatedAt: Date.now() });
+        changedDrafts.current.add(id);
+        scheduleFlush();
+      };
+      draftSetters.current.set(id, f);
+    }
+    return f;
+  };
+
+  /** A new request: an unsaved tab in folder `parent` (nothing is written until it is saved). */
+  const createDraft = useCallback(
+    (kind: RequestKind, parent: string, opts?: { name?: string; doc?: (base: Json) => Json }) => {
+      const name = opts?.name?.trim() || t("api.tree.newRequestName");
+      const taken = [...(snapshotRef.current ? allRequests(snapshotRef.current.tree).map((n) => n.path) : []), ...[...drafts.current.values()].map((d) => d.path)];
+      let d = makeDraft(newId(), kind, parent, name, taken);
+      if (opts?.doc) d = { ...d, doc: opts.doc(d.base) };
+      keepDraft(d);
+      openTab({ kind: "request", path: d.path, itemKind: kind, draft: d.id });
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [openTab, t]
+  );
+  /** Takes the tab away (an unsaved request in it is dropped). */
+  const dropTab = useCallback(
+    (id: string) => {
+      const tab = tabsRef.current.find((x) => x.id === id);
+      setTabs((list) => {
+        const i = list.findIndex((x) => x.id === id);
+        const next = list.filter((x) => x.id !== id);
+        if (activeRef.current === id) setActive(next[Math.min(i, next.length - 1)]?.id ?? "");
+        return next;
+      });
+      setDirty((d) => {
+        const { [id]: _, ...rest } = d;
+        void _;
+        return rest;
+      });
+      if (tab?.kind === "request" && tab.draft) discardDraft(tab.draft);
+    },
+    [discardDraft]
+  );
+
+  /** Closes a tab, asking first when it has edits; resolves to whether it was closed. */
+  const closeTab = async (id: string): Promise<boolean> => {
+    const tab = tabs.find((x) => x.id === id);
+    if (!tab) return true;
+    const draft = tab.kind === "request" && tab.draft ? drafts.current.get(tab.draft) : undefined;
+    const changed = draft ? draftChanged(draft) : Boolean(dirty[id]);
+    if (changed) {
+      const save = tabActions.current.get(id)?.().save;
+      if (save && (draft || !snapshot?.readOnly)) {
+        // Save / Don't save / Cancel.
+        const a = await ask({
+          title: t("confirm.closeTabTitle"),
+          message: t(draft ? "apiUx.close.unsaved" : "apiUx.close.dirty", { name: tabTitle(tab) }),
+          okLabel: t("apiUx.close.save"),
+          extraLabel: t("apiUx.close.dontSave"),
+        });
+        if (!a.ok) return false;
+        if (!a.extra && !(await save())) return false;
+      } else {
+        const a = await ask({ title: t("confirm.closeTabTitle"), message: t("api.tabs.closeDirty", { name: tabTitle(tab) }), okLabel: t("closeGuard.discard"), danger: true });
+        if (!a.ok) return false;
+      }
+    }
+    dropTab(id);
+    return true;
   };
 
   const dirtySetters = useRef(new Map<string, (v: boolean) => void>());
@@ -331,49 +512,132 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
     return f;
   };
 
-  // Restore the open tabs of this collection (kept on this computer), then keep them saved.
+  // ---- tab actions: shortcuts anywhere in the pane, saving on close
+  const tabActions = useRef(new Map<string, () => TabActions>());
+  const registerTab = useCallback((id: string, get: (() => TabActions) | null) => {
+    if (get) tabActions.current.set(id, get);
+    else tabActions.current.delete(id);
+  }, []);
+  /** Runs the active tab's action for a shortcut; true when it was one. */
+  const runShortcut = (e: { key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean; target: EventTarget | null; preventDefault: () => void; stopPropagation: () => void }) => {
+    const which = shortcutOf(e);
+    if (!which) return false;
+    // Dialogs inside the pane keep their keys.
+    if (e.target instanceof Element && e.target.closest(".modal-backdrop")) return false;
+    const action = tabActions.current.get(activeRef.current)?.()[which];
+    if (!action) return false;
+    e.preventDefault();
+    e.stopPropagation();
+    void action();
+    return true;
+  };
+  const runShortcutRef = useRef(runShortcut);
+  runShortcutRef.current = runShortcut;
+  // Focus nowhere (a clicked button went away, the window was just activated): the active pane takes them.
+  useEffect(() => {
+    if (!isActive || !visible) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      const a = document.activeElement;
+      if (a && a !== document.body && a !== document.documentElement) return;
+      runShortcutRef.current(e);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isActive, visible]);
+
+  // ---- save / save as
+  const saveRequest = useCallback(
+    (req: SaveRequestAsk) =>
+      new Promise<boolean>((resolve) => {
+        const tab = req.tabId ? tabsRef.current.find((x) => x.id === req.tabId) : undefined;
+        const draft = tab?.kind === "request" && tab.draft ? drafts.current.get(tab.draft) : undefined;
+        const name = draft?.name ?? requestDisplayName(snapshotRef.current?.tree, req.path, req.doc as Json | undefined);
+        setSaveDlg((prev) => {
+          prev?.resolve(false);
+          return {
+            ...req,
+            doc: draft && !req.doc ? draft.doc : req.doc,
+            unsaved: Boolean(draft),
+            defaultName: draft || req.mode === "save" ? name : t("apiUx.save.copyName", { name }),
+            defaultParent: draft ? draft.parent : parentPath(req.path),
+            resolve,
+          };
+        });
+      }),
+    [t]
+  );
+  const finishSave = (dlg: SaveDialogState, done: SaveDone | null) => {
+    setSaveDlg(null);
+    if (!done) {
+      dlg.resolve(false);
+      return;
+    }
+    const tab = dlg.tabId ? tabsRef.current.find((x) => x.id === dlg.tabId) : undefined;
+    const draftId = tab?.kind === "request" ? tab.draft : undefined;
+    if (done.where === "here") {
+      if (tab?.kind === "request") {
+        // The tab now shows the new file (an unsaved request becomes a saved one; "save as" leaves the original as it is on disk).
+        setTabs((list) => list.map((x) => (x.id === tab.id && x.kind === "request" ? { ...x, path: done.path, draft: undefined, rev: (x.rev ?? 0) + 1 } : x)));
+        if (draftId) discardDraft(draftId);
+      } else {
+        openTab({ kind: "request", path: done.path, itemKind: dlg.kind });
+      }
+      extras.onToast(t("apiUx.save.saved", { path: done.path }));
+    } else {
+      // Saved into another collection: an unsaved request is done here; a saved one stays (unless it left the drafts).
+      if (tab && draftId) dropTab(tab.id);
+      else if (done.removedSource) onDeleted(dlg.path);
+      extras.onToast(t(done.removedSource ? "api.more.copy.moved" : "api.more.copy.done", { name: done.name, path: done.path }));
+    }
+    dlg.resolve(true);
+  };
+
+  // Restore the open tabs of this collection (kept on this computer) with its unsaved requests, then keep them saved.
   const restored = useRef(false);
   useEffect(() => {
     if (!info || !snapshot || restored.current) return;
     restored.current = true;
-    const saved = readJson<Record<string, { tabs: ApiTabRequest[]; active?: number }>>(TABS_KEY, {})[info.key];
-    if (!saved?.tabs?.length) return;
-    const ok = saved.tabs.filter((x) => (x.kind === "request" || x.kind === "folder" ? Boolean(findNode(snapshot.tree, x.path)) : true));
-    const withIds = ok.map((x) => ({ ...x, id: newId() }));
-    setTabs(withIds);
-    setActive(withIds[Math.min(saved.active ?? 0, withIds.length - 1)]?.id ?? "");
+    const saved = readJson<Record<string, { tabs: (ApiTabRequest & { draft?: string })[]; active?: number }>>(TABS_KEY, {})[info.key];
+    const kept = draftsOf(readUnsaved(), info.root).filter((d) => !openDrafts.has(d.id));
+    const list = restoreTabs(saved?.tabs ?? [], kept, (p) => Boolean(findNode(snapshot.tree, p)));
+    if (!list.length) return;
+    const withIds: PaneTab[] = list.map((x) => {
+      if (x.kind !== "draft") return { ...(x as ApiTabRequest), id: newId() };
+      let d = (x as { draft: UnsavedDraft }).draft;
+      // Its folder went while the app was closed: the collection's root.
+      if (d.parent && findNode(snapshot.tree, d.parent)?.kind !== "folder") {
+        const taken = allRequests(snapshot.tree).map((n) => n.path);
+        d = { ...d, parent: "", path: virtualRequestPath("", d.name, taken) };
+        changedDrafts.current.add(d.id);
+      }
+      drafts.current.set(d.id, d);
+      openDrafts.add(d.id);
+      return { kind: "request", path: d.path, itemKind: d.kind, draft: d.id, id: newId() };
+    });
+    setTabs((now) => [...withIds, ...now.filter((x) => !withIds.some((w) => sameTab(w, x)))]);
+    setActive((a) => a || (withIds[Math.min(saved?.active ?? 0, withIds.length - 1)]?.id ?? ""));
   }, [info, snapshot]);
   useEffect(() => {
     if (!info || !restored.current) return;
     writeEntry(TABS_KEY, info.key, {
-      tabs: tabs.map(({ id: _id, ...rest }) => (void _id, rest)),
+      tabs: tabs.map(({ id: _id, rev: _rev, ...rest }: PaneTab & { rev?: number }) => (void _id, void _rev, rest)),
       active: Math.max(0, tabs.findIndex((x) => x.id === active)),
     });
   }, [tabs, active, info]);
 
   // A request handed to this pane when it was opened (server monitor port, a URL in the
-  // terminal, quick connect...): created in the collection's root and opened.
+  // terminal, quick connect...): an unsaved tab in the collection's root.
   const draftDone = useRef(false);
   useEffect(() => {
-    if (!info || draftDone.current) return;
+    if (!info || !snapshot || draftDone.current) return;
     draftDone.current = true;
     const draft = takeApiDraft(leaf.session.id);
     if (!draft) return;
-    void (async () => {
-      try {
-        const kind = draftKind(draft);
-        const path = await apiBackend.create(info.root, "", draftName(draft, t("api.tree.newRequestName")), kind);
-        const file = await apiBackend.read(info.root, path);
-        await apiBackend.write(info.root, path, draftRequestJson(file.json, draft, kind), file.hash);
-        setSnapshot(await apiBackend.snapshot(info.root));
-        apiBackend.notifyChanged(info.root);
-        openTab({ kind: "request", path, itemKind: kind });
-      } catch (e) {
-        extras.onToast(t("api.draft.failed", { error: String(e) }));
-      }
-    })();
+    const kind = draftKind(draft);
+    createDraft(kind, "", { name: draftName(draft, t("api.tree.newRequestName")), doc: (base) => draftRequestJson(base, draft, kind) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [info]);
+  }, [info, snapshot]);
 
   const openInBrowser = useCallback(
     async (path: string, item?: Record<string, unknown>) => {
@@ -398,15 +662,43 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
     [root, environment, paneId, loadForwards]
   );
 
+  /** An unsaved request whose folder moved or went: it follows, or goes to the collection's root. */
+  const reparentDraft = (id: string, parent: string): string | null => {
+    const d = drafts.current.get(id);
+    if (!d) return null;
+    const taken = [...(snapshotRef.current ? allRequests(snapshotRef.current.tree).map((n) => n.path) : []), ...[...drafts.current.values()].filter((x) => x.id !== id).map((x) => x.path)];
+    const path = virtualRequestPath(parent, d.name, taken);
+    keepDraft({ ...d, parent, path });
+    return path;
+  };
   const onPathChanged = useCallback((from: string, to: string) => {
-    setTabs((list) => list.map((x) => (x.kind === "request" || x.kind === "folder" ? { ...x, path: remapPath(x.path, from, to) } : x)));
+    const folder = !from.endsWith(".yml");
+    setTabs((list) =>
+      list.map((x) => {
+        if (x.kind === "request" && x.draft) {
+          const d = drafts.current.get(x.draft);
+          if (!folder || !d || !isInside(d.parent, from)) return x;
+          return { ...x, path: reparentDraft(d.id, remapPath(d.parent, from, to)) ?? x.path };
+        }
+        return x.kind === "request" || x.kind === "folder" ? { ...x, path: remapPath(x.path, from, to) } : x;
+      })
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const onDeleted = useCallback((path: string) => {
     setTabs((list) => {
-      const next = list.filter((x) => !((x.kind === "request" || x.kind === "folder") && isInside(x.path, path)));
+      const next = list
+        .map((x) => {
+          if (!(x.kind === "request" && x.draft)) return x;
+          const d = drafts.current.get(x.draft);
+          if (!d || !d.parent || !isInside(d.parent, path)) return x;
+          return { ...x, path: reparentDraft(d.id, "") ?? x.path };
+        })
+        .filter((x) => !((x.kind === "request" && !x.draft) || x.kind === "folder") || !isInside(x.path, path));
       setActive((a) => (next.some((x) => x.id === a) ? a : next[next.length - 1]?.id ?? ""));
       return next;
     });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const copyCommand = useCallback(
@@ -475,6 +767,8 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
     }
   };
 
+  const closeTabRef = useRef(closeTab);
+  closeTabRef.current = closeTab;
   const runInTerminalRef = useRef(runInTerminal);
   runInTerminalRef.current = runInTerminal;
   const routeLabel = routeStatus ? routeDescText(t, routeStatus.desc, host?.sessions ?? [], sshPanes) : "";
@@ -511,19 +805,11 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
   saveRequestRuleRef.current = saveRequestRule;
   const forwardRuleBlocked = ruleBlocked ? t(`apiLinks.forward.blocked.${ruleBlocked}`) : undefined;
 
-  const newRequest = async () => {
-    try {
-      const path = await apiBackend.create(root, "", t("api.tree.newRequestName"), "http");
-      await refresh();
-      apiBackend.notifyChanged(root);
-      openTab({ kind: "request", path, itemKind: "http" });
-    } catch (e) {
-      extras.onToast(String(e));
-    }
-  };
+  const newRequest = () => createDraft("http", "");
 
-  // Unsaved edits: closing the pane (or the window) asks first, like database panes.
-  const anyDirty = Object.values(dirty).some(Boolean);
+  // Unsaved edits: closing the pane (or the window) asks first, like database panes. Unsaved new
+  // requests are kept on this computer, so they do not ask (unless too large to keep).
+  const anyDirty = tabs.some((x) => dirty[x.id] && !(x.kind === "request" && x.draft && !unkept.current.has(x.draft)));
   useEffect(() => {
     setDbPaneDirty(paneId, anyDirty ? "edits" : null);
     return () => setDbPaneDirty(paneId, null);
@@ -601,17 +887,20 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
             openInBrowser: (path, item) => void openInBrowser(path, item),
             showImport: (parent) => setImportAt(parent ?? ""),
             showExport: () => setExporting(true),
-            showCopyTo: (path, item) => setCopyFrom({ path, item }),
+            saveRequest,
+            newRequest: (kind, parent) => createDraft(kind, parent),
+            registerTab,
             console: consoleStore,
           }
         : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [info, snapshot, settings, environment, diskVersion, ask, refresh, openTab, routeLabel, layout, trust, openInBrowser, copyCommand, runInTerminalLabel, forwardRuleBlocked]
+    [info, snapshot, settings, environment, diskVersion, ask, refresh, openTab, routeLabel, layout, trust, openInBrowser, copyCommand, runInTerminalLabel, forwardRuleBlocked, saveRequest, createDraft, registerTab]
   );
 
   const tabTitle = (tab: ApiTabRequest): string => {
     switch (tab.kind) {
       case "request":
+        if (tab.draft) return drafts.current.get(tab.draft)?.name ?? tab.path;
         return (snapshot && findNode(snapshot.tree, tab.path)?.name) || tab.path.split("/").pop()?.replace(/\.yml$/, "") || tab.path;
       case "folder":
         return (snapshot && findNode(snapshot.tree, tab.path)?.name) || tab.path;
@@ -632,9 +921,11 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
   const tabIcon = (tab: ApiTabRequest) => {
     switch (tab.kind) {
       case "request": {
-        const node = snapshot ? findNode(snapshot.tree, tab.path) : null;
-        const label = tab.itemKind === "http" ? (node?.method ?? "GET").toUpperCase() : tab.itemKind === "graphql" ? "GQL" : tab.itemKind === "grpc" ? "gRPC" : tab.itemKind === "websocket" ? "WS" : "?";
-        return <span className={`api-tab-method api-m-${tab.itemKind === "http" ? methodClass(node?.method) : tab.itemKind}`}>{label}</span>;
+        const draftDoc = tab.draft ? drafts.current.get(tab.draft)?.doc : undefined;
+        const method = draftDoc ? (draftDoc.http as Json | undefined)?.method : snapshot ? findNode(snapshot.tree, tab.path)?.method : undefined;
+        const m = typeof method === "string" && method ? method : undefined;
+        const label = tab.itemKind === "http" ? (m ?? "GET").toUpperCase() : tab.itemKind === "graphql" ? "GQL" : tab.itemKind === "grpc" ? "gRPC" : tab.itemKind === "websocket" ? "WS" : "?";
+        return <span className={`api-tab-method api-m-${tab.itemKind === "http" ? methodClass(m) : tab.itemKind}`}>{label}</span>;
       }
       case "environments":
         return <Layers size={12} />;
@@ -652,7 +943,31 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
   };
 
   const activeTab = tabs.find((x) => x.id === active);
-  const activePath = activeTab?.kind === "request" ? activeTab.path : null;
+  // An unsaved request is not in the tree.
+  const activePath = activeTab?.kind === "request" && !activeTab.draft ? activeTab.path : null;
+
+  /** The tab's menu: save, save as, close. */
+  const tabMenu = (e: React.MouseEvent, tab: PaneTab) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setActive(tab.id);
+    const actions = tabActions.current.get(tab.id)?.();
+    const items: MenuItem[] = [];
+    if (actions?.save) {
+      const isDraft = tab.kind === "request" && Boolean(tab.draft);
+      items.push({ label: isDraft ? t("apiUx.save.saveNew") : t("api.url.save"), shortcut: "Ctrl+S", disabled: !isDraft && (!dirty[tab.id] || Boolean(snapshot?.readOnly)), onClick: () => void actions.save?.() });
+    }
+    if (actions?.saveAs) items.push({ label: t("apiUx.save.saveAs"), shortcut: "Ctrl+Shift+S", onClick: () => actions.saveAs?.() });
+    if (tab.kind === "request" && !tab.draft) items.push({ label: t("api.tree.copyPath"), onClick: () => void backend.writeClipboard(tab.path) });
+    if (items.length) items.push({ type: "separator" });
+    items.push({ label: t("apiUx.tabs.close"), onClick: () => void closeTab(tab.id) });
+    if (tabs.length > 1) items.push({ label: t("apiUx.tabs.closeOthers"), onClick: () => void closeMany(tabs.filter((x) => x.id !== tab.id).map((x) => x.id)) });
+    openMenu(e, items);
+  };
+  /** Closes tabs one by one (each asks about its own edits; a cancel stops). */
+  const closeMany = async (ids: string[]) => {
+    for (const id of ids) if (!(await closeTabRef.current(id))) return;
+  };
   const protectedEnvs = new Set(settings.protectedEnvironments ?? []);
   const envColor = snapshot?.environments.find((e) => e.name === environment)?.color;
   const failed = leaf.status === "error" || Boolean(error);
@@ -664,6 +979,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
       className={`db-pane api-pane ${aiControl?.mode === "active" ? "pane-ai-held" : ""}`}
       tabIndex={-1}
       onMouseDown={() => onActivate(paneId)}
+      onKeyDownCapture={(e) => void runShortcut(e)}
       data-active={isActive || undefined}
       style={{ display: visible ? "flex" : "none" }}
     >
@@ -704,7 +1020,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
             <button type="button" className="btn-ghost btn-xs" title={treeHidden ? t("api.toolbar.showTree") : t("api.toolbar.hideTree")} onClick={() => setTreeHidden((h) => !h)}>
               {treeHidden ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
             </button>
-            <span className="api-coll-name" title={info!.root}>
+            <span className="api-coll-name" title={`${snapshot!.name}\n${info!.root}`}>
               {snapshot!.name}
             </span>
             {info!.drafts && <span className="api-badge">{t("api.toolbar.drafts")}</span>}
@@ -713,7 +1029,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
             <select
               className={`text-input api-env-select ${protectedEnvs.has(environment) ? "protected" : ""}`}
               value={environment}
-              title={protectedEnvs.has(environment) ? t("api.env.protectedHint") : t("api.toolbar.environment")}
+              title={`${environment || t("api.toolbar.noEnvironment")}\n${protectedEnvs.has(environment) ? t("api.env.protectedHint") : t("api.toolbar.environment")}`}
               style={envColor ? { borderLeft: `3px solid ${envColor}` } : undefined}
               onChange={(e) => setEnvironment(e.target.value)}
             >
@@ -770,7 +1086,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
             <button
               type="button"
               className="btn-ghost btn-xs"
-              title={layout === "vertical" ? t("api.toolbar.layoutSide") : t("api.toolbar.layoutStack")}
+              title={`${layout === "vertical" ? t("api.toolbar.layoutSide") : t("api.toolbar.layoutStack")}\n${t("apiUx.layout.narrow")}`}
               onClick={() =>
                 setLayout((l) => {
                   const next = l === "vertical" ? "horizontal" : "vertical";
@@ -800,24 +1116,35 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
             )}
             <div className="db-main">
               <div className="db-tabs">
-                {tabs.map((tab) => (
+                {tabs.map((tab) => {
+                  const unsaved = tab.kind === "request" && Boolean(tab.draft);
+                  return (
                   <div
                     key={tab.id}
-                    className={`db-tab ${tab.id === active ? "active" : ""}`}
+                    className={`db-tab ${tab.id === active ? "active" : ""} ${unsaved ? "api-tab-unsaved" : ""}`}
                     onClick={() => setActive(tab.id)}
                     onAuxClick={(e) => e.button === 1 && void closeTab(tab.id)}
-                    title={tab.kind === "request" || tab.kind === "folder" ? tab.path : tabTitle(tab)}
+                    onContextMenu={(e) => tabMenu(e, tab)}
+                    title={
+                      unsaved
+                        ? `${tabTitle(tab)}\n${t("apiUx.unsaved.tabHint")}`
+                        : tab.kind === "request" || tab.kind === "folder"
+                          ? `${tabTitle(tab)}\n${tab.path}`
+                          : tabTitle(tab)
+                    }
                   >
                     {tabIcon(tab)}
                     <span className="db-tab-title">{tabTitle(tab)}</span>
+                    {unsaved && !dirty[tab.id] && <span className="api-tab-new">{t("apiUx.unsaved.badge")}</span>}
                     {dirty[tab.id] && <span className="db-tab-dirty">●</span>}
-                    <button type="button" className="db-tab-close" onClick={(e) => (e.stopPropagation(), void closeTab(tab.id))}>
+                    <button type="button" className="db-tab-close" title={t("apiUx.tabs.close")} onClick={(e) => (e.stopPropagation(), void closeTab(tab.id))}>
                       <X size={11} />
                     </button>
                   </div>
-                ))}
+                  );
+                })}
                 {!snapshot!.readOnly && (
-                  <button type="button" className="btn-ghost btn-xs db-tab-new" title={t("api.tree.newHttp")} onClick={() => void newRequest()}>
+                  <button type="button" className="btn-ghost btn-xs db-tab-new" title={t("api.tree.newHttp")} onClick={() => newRequest()}>
                     <Plus size={13} />
                   </button>
                 )}
@@ -827,7 +1154,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
                   <div className="db-placeholder api-placeholder">
                     <span>{t("api.tabs.empty")}</span>
                     {!snapshot!.readOnly && (
-                      <button type="button" className="btn-primary btn-sm" onClick={() => void newRequest()}>
+                      <button type="button" className="btn-primary btn-sm" onClick={() => newRequest()}>
                         <Plus size={12} /> {t("api.tree.newHttp")}
                       </button>
                     )}
@@ -846,18 +1173,31 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
                           </div>
                         ) : null;
                       }
-                      return <Editor key={tab.id} tabId={tab.id} path={tab.path} kind={tab.itemKind} visible={shown} onDirty={dirtyFor(tab.id)} />;
+                      const draft = tab.draft ? drafts.current.get(tab.draft) : undefined;
+                      return (
+                        <Editor
+                          key={tab.id}
+                          tabId={tab.id}
+                          path={tab.path}
+                          kind={tab.itemKind}
+                          visible={shown}
+                          onDirty={dirtyFor(tab.id)}
+                          draft={draft}
+                          onDraftChange={draft ? draftChangeFor(draft.id) : undefined}
+                          rev={tab.rev}
+                        />
+                      );
                     }
                     case "environments":
-                      return <EnvironmentsTab key={tab.id} visible={shown} initialEnv={tab.env} onDirty={dirtyFor(tab.id)} />;
+                      return <EnvironmentsTab key={tab.id} tabId={tab.id} visible={shown} initialEnv={tab.env} onDirty={dirtyFor(tab.id)} />;
                     case "globals":
-                      return <GlobalsTab key={tab.id} visible={shown} onDirty={dirtyFor(tab.id)} />;
+                      return <GlobalsTab key={tab.id} tabId={tab.id} visible={shown} onDirty={dirtyFor(tab.id)} />;
                     case "cookies":
                       return <CookiesTab key={tab.id} visible={shown} />;
                     case "collection":
-                      return <FolderSettingsTab key={tab.id} mode="collection" visible={shown} onDirty={dirtyFor(tab.id)} />;
+                      return <FolderSettingsTab key={tab.id} mode="collection" tabId={tab.id} visible={shown} onDirty={dirtyFor(tab.id)} />;
                     case "folder":
-                      return <FolderSettingsTab key={tab.id} mode="folder" path={tab.path} visible={shown} onDirty={dirtyFor(tab.id)} />;
+                      return <FolderSettingsTab key={tab.id} mode="folder" path={tab.path} tabId={tab.id} visible={shown} onDirty={dirtyFor(tab.id)} />;
                     case "history":
                       return <HistoryTab key={tab.id} visible={shown} />;
                     case "runner":
@@ -871,14 +1211,18 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
           {code && <CodeDialog path={code.path} item={code.item} onClose={() => setCode(null)} />}
           {importAt !== null && <ImportDialog parent={importAt} onClose={() => setImportAt(null)} onOpenCollection={host?.onOpenCollection} />}
           {exporting && <ExportDialog onClose={() => setExporting(false)} />}
-          {copyFrom && (
-            <CopyToCollectionDialog
-              path={copyFrom.path}
-              item={copyFrom.item}
+          {saveDlg && (
+            <SaveRequestDialog
+              key={`${saveDlg.tabId ?? ""}:${saveDlg.path}:${saveDlg.mode}`}
+              mode={saveDlg.mode}
+              path={saveDlg.path}
+              doc={saveDlg.doc as Json | undefined}
+              unsaved={saveDlg.unsaved}
+              defaultName={saveDlg.defaultName}
+              defaultParent={saveDlg.defaultParent}
               drafts={info!.drafts}
-              onClose={() => setCopyFrom(null)}
               onOpenCollection={host?.onOpenCollection}
-              onRemoved={onDeleted}
+              onDone={(done) => finishSave(saveDlg, done)}
             />
           )}
         </ApiPaneContext.Provider>

@@ -157,7 +157,7 @@ const ConsoleRow = memo(function ConsoleRow({ entry: e, open, onToggle, levelLab
         <span className="api-console-src" title={t(`api.paneConsole.${e.source}`)}>
           {e.source === "network" ? <Globe size={11} /> : <SquareTerminal size={11} />}
         </span>
-        {e.request && <span className="api-console-req">{e.request}</span>}
+        {e.request && <span className="api-console-req" title={e.request}>{e.request}</span>}
         <span className="api-console-title">{open ? e.title.split("\n")[0] : e.title.replace(/\s+/g, " ")}</span>
         <button
           type="button"

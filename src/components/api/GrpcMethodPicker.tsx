@@ -109,7 +109,7 @@ export const GrpcMethodPicker: React.FC<GrpcMethodPickerProps> = ({ method, desc
               {desc && !groups.length && <div className="api-route-empty">{methodCount(desc) ? t("api.grpc.noMatch") : t("api.grpc.noMethods")}</div>}
               {groups.map((g) => (
                 <React.Fragment key={g.name}>
-                  <div className="api-grpc-service" title={desc?.services.find((s) => s.name === g.name)?.description}>
+                  <div className="api-grpc-service" title={[g.name, desc?.services.find((s) => s.name === g.name)?.description].filter(Boolean).join("\n")}>
                     {g.name}
                   </div>
                   {g.methods.map((m) => {

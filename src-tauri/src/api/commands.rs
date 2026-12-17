@@ -631,6 +631,9 @@ pub struct OAuth2Args {
     pub path: String,
     #[serde(default)]
     pub environment: Option<String>,
+    /// Unsaved edits of the request at `path` (an unsaved request has no file yet).
+    #[serde(default)]
+    pub item: Option<Value>,
     /// The OAuth 2 auth object as in the file (variables not yet replaced).
     pub auth: Value,
     /// `fetch`, `refresh` or `clear`.
@@ -644,7 +647,7 @@ pub async fn api_oauth2(app: AppHandle, ctx: State<'_, AppContext>, instance_id:
     let s = ctx.apis.by_root(&args.root).map_err(err)?;
     let (base, _) = base_scopes(&s, args.environment.as_deref());
     let scopes = if args.path.ends_with(".yml") && !args.path.ends_with(nexterm_api::collection::FOLDER_FILE) && args.path != nexterm_api::collection::ROOT_FILE {
-        run::item_context(&s.collection, &args.path, None).map(|c| nexterm_api::prepare::scopes(&c, &base)).unwrap_or(base)
+        run::item_context(&s.collection, &args.path, args.item.clone()).map(|c| nexterm_api::prepare::scopes(&c, &base)).unwrap_or(base)
     } else {
         base
     };

@@ -17,13 +17,13 @@ import { dotEnvOutside } from "../../utils/apiTrust";
 import { typedValue, VALUE_TYPES, withTypedValue } from "../../utils/apiDoc";
 import { isObject, list, setIn, setList, str, type Json } from "../../utils/apiJson";
 import { useContextMenu } from "../ContextMenu";
-import { VarIndexContext, useApiPane } from "./context";
+import { VarIndexContext, useApiPane, useTabActions } from "./context";
 import { ConflictBanner } from "./HttpEditor";
 import { useApiDocument } from "./useApiDocument";
 import { useRequestVars } from "./useRequestVars";
 import { VarInput } from "./VarInput";
 
-export const EnvironmentsTab: React.FC<{ visible: boolean; initialEnv?: string; onDirty: (dirty: boolean) => void }> = ({ visible, initialEnv, onDirty }) => {
+export const EnvironmentsTab: React.FC<{ tabId: string; visible: boolean; initialEnv?: string; onDirty: (dirty: boolean) => void }> = ({ tabId, visible, initialEnv, onDirty }) => {
   const { t } = useTranslation();
   const pane = useApiPane();
   const openMenu = useContextMenu();
@@ -163,7 +163,7 @@ export const EnvironmentsTab: React.FC<{ visible: boolean; initialEnv?: string; 
         )}
         {!envs.length && !creating && <div className="api-empty-hint">{t("api.env.none")}</div>}
       </div>
-      <div className="api-env-main">{env ? <EnvFile key={env.path} env={env} onDirty={setDirty} /> : <div className="api-empty-hint">{t("api.env.pick")}</div>}</div>
+      <div className="api-env-main">{env ? <EnvFile key={env.path} tabId={tabId} env={env} onDirty={setDirty} /> : <div className="api-empty-hint">{t("api.env.pick")}</div>}</div>
     </div>
   );
 };
@@ -175,7 +175,7 @@ interface EnvRow extends Json {
   disabled?: boolean;
 }
 
-const EnvFile: React.FC<{ env: ApiEnvSummary; onDirty: (dirty: boolean) => void }> = ({ env, onDirty }) => {
+const EnvFile: React.FC<{ tabId: string; env: ApiEnvSummary; onDirty: (dirty: boolean) => void }> = ({ tabId, env, onDirty }) => {
   const { t } = useTranslation();
   const pane = useApiPane();
   const [secrets, setSecrets] = useState<Record<string, string>>({});
@@ -263,9 +263,9 @@ const EnvFile: React.FC<{ env: ApiEnvSummary; onDirty: (dirty: boolean) => void 
     setRow(i, { ...row, name });
   };
 
-  const save = async () => {
-    if (ro) return;
-    if (d.dirty && !(await d.save())) return;
+  const save = async (): Promise<boolean> => {
+    if (ro) return false;
+    if (d.dirty && !(await d.save())) return false;
     try {
       for (const [name, value] of Object.entries(pending)) {
         if (name.trim()) await apiBackend.setSecret(pane.root, envName, name, value === null || value === "" ? null : value);
@@ -277,10 +277,13 @@ const EnvFile: React.FC<{ env: ApiEnvSummary; onDirty: (dirty: boolean) => void 
       setPendingRefs({});
       loadSecrets();
       loadRefs();
+      return true;
     } catch (e) {
       pane.toast(String(e));
+      return false;
     }
   };
+  useTabActions(tabId, { save });
 
   const toggleProtected = async (on: boolean) => {
     const list0 = (pane.settings.protectedEnvironments ?? []).filter((n) => n !== env.name);
@@ -299,16 +302,7 @@ const EnvFile: React.FC<{ env: ApiEnvSummary; onDirty: (dirty: boolean) => void 
   if (!d.doc) return d.error ? <pre className="api-raw">{d.error}</pre> : null;
   return (
     <VarIndexContext.Provider value={vars}>
-      <div
-        className="api-env-file"
-        onKeyDownCapture={(e) => {
-          if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
-            e.preventDefault();
-            e.stopPropagation();
-            void save();
-          }
-        }}
-      >
+      <div className="api-env-file">
         {d.conflict && <ConflictBanner kind={d.conflict} onReload={() => void d.reload()} onKeep={d.keepMine} onOverwrite={() => void d.save(true)} />}
         <div className="api-env-head">
           <span className="api-env-title">{envName}</span>
@@ -336,7 +330,7 @@ const EnvFile: React.FC<{ env: ApiEnvSummary; onDirty: (dirty: boolean) => void 
             <span className={isProtected ? "api-danger" : ""}>{t("api.env.protected")}</span>
           </label>
           <span className="api-spacer" />
-          <button type="button" className="btn-primary btn-xs" disabled={ro || !dirty} onClick={() => void save()} title="Ctrl+S">
+          <button type="button" className="btn-primary btn-xs" disabled={ro || !dirty} onClick={() => void save()} title={`${t("api.url.save")} (Ctrl+S)`}>
             <Save size={12} /> {t("api.url.save")}
           </button>
         </div>

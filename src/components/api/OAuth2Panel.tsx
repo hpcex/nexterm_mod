@@ -14,7 +14,7 @@ import { useApiPane, useVarIndex } from "./context";
 
 type Token = { url: string; credentialsId: string; credentials: Record<string, unknown> };
 
-export const OAuth2Panel: React.FC<{ auth: Json; path: string }> = ({ auth, path }) => {
+export const OAuth2Panel: React.FC<{ auth: Json; path: string; item?: Json }> = ({ auth, path, item }) => {
   const { t } = useTranslation();
   const pane = useApiPane();
   const vars = useVarIndex();
@@ -46,7 +46,7 @@ export const OAuth2Panel: React.FC<{ auth: Json; path: string }> = ({ auth, path
     setBusy(action);
     setError("");
     try {
-      await apiBackend.oauth2(pane.paneId, { root: pane.root, path, environment: pane.environment || undefined, auth, action });
+      await apiBackend.oauth2(pane.paneId, { root: pane.root, path, item, environment: pane.environment || undefined, auth, action });
       if (action !== "clear") pane.toast(t("api.oauth.got"));
     } catch (e) {
       setError(String(e));

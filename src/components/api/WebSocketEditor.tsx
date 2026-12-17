@@ -1,11 +1,11 @@
 // The WebSocket request editor (OpenCollection `info.type: websocket`): URL bar with connect /
 // disconnect / ping, the message composer with saved messages, Headers, Auth, Vars, Settings
 // (connect timeout, automatic ping) and Docs; on the other side the message log and the
-// handshake. Ctrl+Enter connects (and sends once connected), Ctrl+S saves. The connection
-// belongs to the tab: closing it (or the pane) closes the connection.
+// handshake. Ctrl+Enter connects (and sends once connected), Ctrl+S saves, Ctrl+Shift+S saves as.
+// The connection belongs to the tab: closing it (or the pane) closes the connection.
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Copy, Loader2, Lock, Plug, Radio, RotateCw, Save, Send, ShieldAlert, Square, TerminalSquare, Unplug } from "lucide-react";
+import { AlertTriangle, Copy, CopyPlus, Loader2, Lock, Plug, Radio, RotateCw, Save, Send, ShieldAlert, Square, TerminalSquare, Unplug } from "lucide-react";
 import { apiBackend } from "../../services/apiBackend";
 import type { ApiWsConnectInfo, ApiWsEvent } from "../../types/api";
 import { authKind } from "../../utils/apiAuth";
@@ -15,16 +15,16 @@ import { logEntry, selectedMessage, type MessageVariant } from "../../utils/apiM
 import { formatMs } from "../../utils/apiResponse";
 import { wsCloseName, wsEventEntry, wsPayload, wsVariantsFromFile, wsVariantsToFile } from "../../utils/apiWs";
 import { wsClosedEntry, wsFailedEntry, wsOpenEntry } from "../../utils/apiConsole";
-import { findNode } from "../../utils/apiTree";
+import { requestDisplayName } from "../../utils/apiUx";
 import { AuthEditor } from "./AuthEditor";
 import { VarIndexContext, useApiPane, type RequestEditorProps } from "./context";
 import { DocsEditor } from "./DocsEditor";
-import { ConflictBanner, useSplitter, VariablesTable } from "./HttpEditor";
+import { ConflictBanner, VariablesTable } from "./HttpEditor";
 import { KvTable } from "./KvTable";
 import { MessageComposer } from "./MessageComposer";
 import { MessageLog, useMessageLog } from "./MessageLog";
 import { MsSetting, PairList, TagsSetting, useInheritedAuth, useProtectedConfirm } from "./MessageShared";
-import { useApiDocument } from "./useApiDocument";
+import { useRequestActions, useRequestDocument, useRequestSplit } from "./useRequestEditor";
 import { useRequestVars } from "./useRequestVars";
 import { VarInput } from "./VarInput";
 import { routeText } from "../../utils/apiRoute";
@@ -50,21 +50,19 @@ interface Conn {
   closedAt?: number;
 }
 
-export const WebSocketEditor: React.FC<RequestEditorProps> = ({ path, visible, onDirty }) => {
+export const WebSocketEditor: React.FC<RequestEditorProps> = (props) => {
+  const { path, visible } = props;
   const { t } = useTranslation();
   const pane = useApiPane();
-  const d = useApiDocument(path, onDirty);
+  const d = useRequestDocument(props);
   const vars = useRequestVars(path, d.doc);
   const [sub, setSub] = useState<SubTab>("message");
   const [respTab, setRespTab] = useState<RespTab>("messages");
-  const [split, setSplit] = useState(0.5);
   const [conn, setConn] = useState<Conn>({ phase: "idle" });
   const [binError, setBinError] = useState<string | null>(null);
   const { log, push, clear, skipped } = useMessageLog();
   const confirmProtected = useProtectedConfirm();
-  const box = useRef<HTMLDivElement>(null);
-  const horizontal = pane.layout === "horizontal";
-  const startDrag = useSplitter(box, horizontal, setSplit);
+  const split = useRequestSplit();
   const ro = pane.readOnly;
 
   // The current connection: events of older ones (and of one given up while connecting) are dropped.
@@ -108,7 +106,7 @@ export const WebSocketEditor: React.FC<RequestEditorProps> = ({ path, visible, o
   const busy = conn.phase === "connecting" || conn.phase === "closing";
 
   // The pane's console gets the handshake, failures and the close.
-  const requestName = () => findNode(pane.snapshot.tree, path)?.name || path;
+  const requestName = () => requestDisplayName(pane.snapshot.tree, path, d.doc);
   const connUrl = useRef("");
   const onEvent = useCallback(
     (g: number, ev: ApiWsEvent) => {
@@ -214,19 +212,10 @@ export const WebSocketEditor: React.FC<RequestEditorProps> = ({ path, visible, o
     }
   };
 
-  const keyDown = (e: React.KeyboardEvent) => {
-    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
-    if (e.key.toLowerCase() === "s" && !e.shiftKey) {
-      e.preventDefault();
-      e.stopPropagation();
-      if (!ro) void d.save();
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      e.stopPropagation();
-      if (open) void send();
-      else void connect();
-    }
-  };
+  const actions = useRequestActions(props, d, () => {
+    if (open) void send();
+    else void connect();
+  });
 
   if (d.error && !d.doc) {
     return (
@@ -261,7 +250,7 @@ export const WebSocketEditor: React.FC<RequestEditorProps> = ({ path, visible, o
 
   return (
     <VarIndexContext.Provider value={vars}>
-      <div className="api-editor" style={{ display: visible ? "flex" : "none" }} onKeyDownCapture={keyDown}>
+      <div className="api-editor" style={{ display: visible ? "flex" : "none" }}>
         {d.conflict && <ConflictBanner kind={d.conflict} onReload={() => void d.reload()} onKeep={d.keepMine} onOverwrite={() => void d.save(true)} />}
         <div className="api-urlbar">
           <span className="api-stream-proto api-m-websocket">WS</span>
@@ -275,15 +264,18 @@ export const WebSocketEditor: React.FC<RequestEditorProps> = ({ path, visible, o
               <Unplug size={12} /> {t("api.ws.disconnect")}
             </button>
           ) : (
-            <button type="button" className="btn-primary btn-sm api-send" onClick={() => void connect()} title="Ctrl+Enter">
+            <button type="button" className="btn-primary btn-sm api-send" onClick={() => void connect()} title={`${t("api.ws.connect")} (Ctrl+Enter)`}>
               <Plug size={12} /> {t("api.ws.connect")}
             </button>
           )}
           <button type="button" className="btn-ghost btn-sm" title={t("api.ws.pingHint")} disabled={!open} onClick={() => void ping()}>
             <Radio size={13} />
           </button>
-          <button type="button" className="btn-ghost btn-sm" title={`${t("api.url.save")} (Ctrl+S)`} disabled={ro || !d.dirty} onClick={() => void d.save()}>
+          <button type="button" className="btn-ghost btn-sm" title={`${actions.unsaved ? t("apiUx.save.saveNew") : t("api.url.save")} (Ctrl+S)`} disabled={!actions.canSave} onClick={() => void actions.save()}>
             <Save size={13} />
+          </button>
+          <button type="button" className="btn-ghost btn-sm" title={`${t("apiUx.save.saveAs")} (Ctrl+Shift+S)`} onClick={actions.saveAs}>
+            <CopyPlus size={13} />
           </button>
           <button type="button" className="btn-ghost btn-sm" title={t("apiLinks.command.copyWebsocat")} onClick={() => pane.copyCommand(path, "websocket", d.doc ?? undefined)}>
             <Copy size={13} />
@@ -292,8 +284,8 @@ export const WebSocketEditor: React.FC<RequestEditorProps> = ({ path, visible, o
             <TerminalSquare size={13} />
           </button>
         </div>
-        <div ref={box} className={`api-split ${horizontal ? "horizontal" : "vertical"}`}>
-          <div className="api-req" style={{ flexBasis: `${split * 100}%` }}>
+        <div ref={split.boxRef} className={`api-split ${split.horizontal ? "horizontal" : "vertical"}`}>
+          <div className="api-req" style={split.reqStyle}>
             <div className="api-subtabs">
               {subTabs.map(([k, label, n]) => (
                 <button key={k} type="button" className={`api-subtab ${sub === k ? "active" : ""}`} onClick={() => setSub(k)}>
@@ -313,7 +305,7 @@ export const WebSocketEditor: React.FC<RequestEditorProps> = ({ path, visible, o
                   onBinaryError={setBinError}
                   placeholder={t("api.ws.messagePlaceholder")}
                   actions={
-                    <button type="button" className="btn-primary btn-xs" disabled={!open} title={open ? "Ctrl+Enter" : t("api.ws.notConnected")} onClick={() => void send()}>
+                    <button type="button" className="btn-primary btn-xs" disabled={!open} title={open ? `${t("api.ws.send")} (Ctrl+Enter)` : t("api.ws.notConnected")} onClick={() => void send()}>
                       <Send size={12} /> {t("api.ws.send")}
                     </button>
                   }
@@ -358,7 +350,7 @@ export const WebSocketEditor: React.FC<RequestEditorProps> = ({ path, visible, o
               {sub === "docs" && <DocsEditor value={str(doc.docs)} onChange={(text) => update((x) => setIn(x, ["docs"], text.trim() ? text : undefined))} readOnly={ro} />}
             </div>
           </div>
-          <div className="api-splitter" onMouseDown={startDrag} />
+          <div className="api-splitter" onMouseDown={split.startDrag} />
           <div className="api-resp-pane">
             <div className="api-resp">
               <div className="api-resp-bar">
