@@ -1,9 +1,10 @@
 // Settings of the collection (`opencollection.yml` + Nexterm's `nexterm.json`) and of a folder
 // (`<folder>/folder.yml`): request defaults (headers, auth, variables, scripts) inherited by the
-// requests inside, docs; for the collection also client certificates and TLS.
+// requests inside, docs; for the collection also client certificates, TLS and the .proto files
+// of gRPC requests.
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FileSearch, Plus, Save, ShieldAlert, Trash2 } from "lucide-react";
+import { FileSearch, FolderSearch, Plus, Save, ShieldAlert, Trash2 } from "lucide-react";
 import { apiBackend } from "../../services/apiBackend";
 import { backend } from "../../services/backend";
 import { authKind, inheritedAuth, type AuthKind, type AuthLevel } from "../../utils/apiAuth";
@@ -20,7 +21,7 @@ import { ScriptsEditor } from "./ScriptsEditor";
 import { useApiDocument } from "./useApiDocument";
 import { useRequestVars } from "./useRequestVars";
 
-type Section = "overview" | "headers" | "auth" | "vars" | "scripts" | "certs" | "tls" | "docs";
+type Section = "overview" | "headers" | "auth" | "vars" | "scripts" | "certs" | "tls" | "grpc" | "docs";
 
 export interface FolderSettingsTabProps {
   /** The collection's settings, or a folder's. */
@@ -68,8 +69,11 @@ export const FolderSettingsTab: React.FC<FolderSettingsTabProps> = ({ mode, path
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [folder, section, authNow, path, pane.diskVersion]);
 
-  const sections: Section[] = folder ? ["overview", "headers", "auth", "vars", "scripts", "docs"] : ["overview", "headers", "auth", "vars", "scripts", "certs", "tls", "docs"];
+  const sections: Section[] = folder ? ["overview", "headers", "auth", "vars", "scripts", "docs"] : ["overview", "headers", "auth", "vars", "scripts", "certs", "tls", "grpc", "docs"];
   const certs = list(getIn(doc, ["config", "clientCertificates"]));
+  const protoFiles = list(getIn(doc, ["config", "protobuf", "protoFiles"]));
+  const importPaths = list(getIn(doc, ["config", "protobuf", "importPaths"]));
+  const setProto = (key: "protoFiles" | "importPaths", next: Json[]) => d.setDoc((x) => setList(x, ["config", "protobuf", key], next));
   const setCerts = (next: Json[]) => d.setDoc((x) => setList(x, ["config", "clientCertificates"], next));
   const settings = pane.settings;
 
@@ -219,6 +223,45 @@ export const FolderSettingsTab: React.FC<FolderSettingsTabProps> = ({ mode, path
                   <Plus size={12} /> {t("api.certs.add")}
                 </button>
               )}
+            </div>
+          )}
+          {section === "grpc" && (
+            <div className="api-scroll api-settings">
+              <div className="api-muted api-section-hint">{t("api.collection.protoHint")}</div>
+              {(
+                [
+                  ["protoFiles", protoFiles, t("api.collection.protoFiles"), false],
+                  ["importPaths", importPaths, t("api.collection.importPaths"), true],
+                ] as const
+              ).map(([key, rows, title, dir]) => (
+                <React.Fragment key={key}>
+                  <div className="api-section-title">{title}</div>
+                  {rows.map((r, i) => (
+                    <div key={i} className={`api-form-row ${r.disabled ? "disabled" : ""}`}>
+                      <input type="checkbox" disabled={ro} checked={r.disabled !== true} onChange={(e) => setProto(key, rows.map((x, j) => (j === i ? { ...x, disabled: e.target.checked ? undefined : true } : x)))} />
+                      <input className="text-input" readOnly={ro} value={str(r.path)} onChange={(e) => setProto(key, rows.map((x, j) => (j === i ? { ...x, path: e.target.value } : x)))} />
+                      {!ro && (
+                        <button type="button" className="btn-ghost btn-xs" onClick={() => setProto(key, rows.filter((_, j) => j !== i))}>
+                          <Trash2 size={12} />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  {!ro && (
+                    <button
+                      type="button"
+                      className="btn-ghost btn-xs"
+                      onClick={() =>
+                        void (dir ? backend.pickDirectory(title).then((p) => (p ? collectionRelative(pane.root, p) : null)) : pick(title)).then(
+                          (p) => p && setProto(key, [...rows, dir ? { path: p } : { type: "file", path: p }])
+                        )
+                      }
+                    >
+                      {dir ? <FolderSearch size={12} /> : <Plus size={12} />} {dir ? t("api.collection.addImportPath") : t("api.collection.addProto")}
+                    </button>
+                  )}
+                </React.Fragment>
+              ))}
             </div>
           )}
           {section === "tls" && (
