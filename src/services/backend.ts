@@ -1497,9 +1497,9 @@ export const backend = {
     return listen<{ requestId: string }>("mcp-open-request-done", (e) => handler(e.payload.requestId));
   },
 
-  async mcpOpenRespond(requestId: string, result: AiOpenResult): Promise<void> {
-    if (!isTauriRuntime()) return;
-    await invoke("mcp_open_respond", { requestId, result });
+  async mcpOpenRespond(requestId: string, result: AiOpenResult): Promise<boolean> {
+    if (!isTauriRuntime()) return false;
+    return invoke<boolean>("mcp_open_respond", { requestId, result });
   },
 
   /** The agent closes a pane it opened (MCP close_pane). */

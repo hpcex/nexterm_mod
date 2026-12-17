@@ -640,11 +640,9 @@ export const App: React.FC = () => {
     activeTabId: leaf.paneId,
   });
 
-  /** Open a session as a new tab in a group (default: the active group). */
-  /** `reuseFrom`: an SSH pane whose connection the new tab opens a channel on. */
-  /** Returns the new tab's pane id. */
-  const openSessionInNewTab = useCallback((session: SessionConfig, groupId?: string, reuseFrom?: string): string => {
-    const leaf = { ...makeLeafFromSession(session), ...(reuseFrom ? { reuseFrom } : {}) };
+  /** Insert a prepared tab in a group (default: the active group). */
+  const insertSessionTab = useCallback((leaf: TerminalLeafNode, groupId?: string) => {
+    noteSessionUse(leaf.session);
     setWs((prev) => {
       if (!prev.root) {
         const group = makeGroup(leaf);
@@ -662,8 +660,14 @@ export const App: React.FC = () => {
         activeGroupId: target.id,
       };
     });
-    return leaf.paneId;
   }, []);
+
+  /** `reuseFrom`: an SSH pane whose connection the new tab opens a channel on. */
+  const openSessionInNewTab = useCallback((session: SessionConfig, groupId?: string, reuseFrom?: string): string => {
+    const leaf = { ...makeLeaf(session), ...(reuseFrom ? { reuseFrom } : {}) };
+    insertSessionTab(leaf, groupId);
+    return leaf.paneId;
+  }, [insertSessionTab]);
 
   /** Open a session in a new split group beside the active group. */
   const openSessionInSplit = useCallback(
@@ -738,20 +742,24 @@ export const App: React.FC = () => {
     });
   }, []);
 
-  const openLinkedTerminal = (link: RdpTerminalLink) => {
+  const prepareLinkedTerminal = (link: RdpTerminalLink) => {
     const root = wsRef.current.root;
     const shell = terminalForDesktop(root, link);
     if (!shell || linkedTab(root, link.pane)) return null;
-    const child = { ...makeLeafFromSession(shell), rdpLink: link };
+    return { ...makeLeaf(shell), rdpLink: link };
+  };
+  const insertLinkedTerminal = (child: TerminalLeafNode) => {
+    noteSessionUse(child.session);
     setWs((prev) => insertLinkedTab(prev, child));
-    return child;
   };
 
   const openPowerShellTab = async (pane: string) => {
     const existing = linkedTab(wsRef.current.root, pane);
     if (existing) return activatePane(existing.paneId);
     const link = await backend.rdpTerminalLink(pane);
-    if (!openLinkedTerminal(link)) throw new Error(t("desktop.shell.unavailable"));
+    const child = prepareLinkedTerminal(link);
+    if (!child) throw new Error(t("desktop.shell.unavailable"));
+    insertLinkedTerminal(child);
   };
 
   /** Close tabs (terminals). Emptied groups disappear from the layout. */
@@ -2377,18 +2385,19 @@ export const App: React.FC = () => {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const answerAiOpen = (req: AiOpenRequest, accept: boolean) => {
+  const answerAiOpen = async (req: AiOpenRequest, accept: boolean) => {
     setAiOpenRequests((prev) => prev.filter((r) => r.requestId !== req.requestId));
     if (!accept) {
-      void backend.mcpOpenRespond(req.requestId, { accept: false });
+      await backend.mcpOpenRespond(req.requestId, { accept: false });
       return;
     }
     if (req.rdpLink) {
       const existing = linkedTab(wsRef.current.root, req.rdpLink.pane);
-      const child = !existing && openLinkedTerminal(req.rdpLink);
-      void backend.mcpOpenRespond(req.requestId, child
+      const child = !existing && prepareLinkedTerminal(req.rdpLink);
+      const current = await backend.mcpOpenRespond(req.requestId, child
         ? { accept: true, pane: child.paneId, title: tabTitle(child) }
         : { accept: true, error: t(existing ? "desktop.shell.alreadyOpen" : "desktop.shell.unavailable") });
+      if (current && child) insertLinkedTerminal(child);
       return;
     }
     const session = req.sessionId
@@ -2399,18 +2408,24 @@ export const App: React.FC = () => {
     if (!session) {
       const error = req.sessionId ? t("ai.openMissing", { name: req.label }) : t("ai.openUnparsed", { target: req.target ?? "" });
       setToast(error);
-      void backend.mcpOpenRespond(req.requestId, { accept: true, error });
+      await backend.mcpOpenRespond(req.requestId, { accept: true, error });
       return;
     }
-    const pane = openSessionInNewTab(session);
+    // Occluded WebViews can receive a stale request after the backend has
+    // cancelled it. Commit the pane id before opening any connection.
+    const next = makeLeaf(session);
     // Same rule as the pane's own login prompt: no connection until the user types these
     // (an RDP pane with NLA asks for its credentials before connecting, too).
     const needsLogin =
       (session.protocol === "ssh" && (!session.username.trim() || (session.authType === "password" && !hasSavedLogin(session)))) ||
       missingDesktopCredentials(session) !== null;
-    void backend.mcpOpenRespond(req.requestId, { accept: true, pane, needsLogin, title: session.label });
+    if (await backend.mcpOpenRespond(req.requestId, { accept: true, pane: next.paneId, needsLogin, title: session.label })) {
+      insertSessionTab(next);
+    }
   };
-  answerAiOpenRef.current = answerAiOpen;
+  answerAiOpenRef.current = (req, accept) => {
+    void answerAiOpen(req, accept).catch((err) => setToast(backendErrorText(err)));
+  };
 
   // A phone closes a tab (locked ones are skipped; the phone already asked).
   useEffect(() => {
@@ -3995,7 +4010,7 @@ export const App: React.FC = () => {
           })()}
           allowLabel={t("ai.openAllow")}
           more={aiOpenRequests.length - 1}
-          onAnswer={(accept) => answerAiOpen(aiOpenRequests[0], accept)}
+          onAnswer={(accept) => answerAiOpenRef.current(aiOpenRequests[0], accept)}
         />
       )}
 

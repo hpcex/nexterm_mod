@@ -301,12 +301,12 @@ fn alert_user(app: &AppHandle, title: String, body: String, tag: String) {
     }
 }
 
-/// The main window answered an open_session request (accepted: the tab is open now and the
-/// agent holds it).
-pub fn respond_open(request_id: &str, result: OpenResult) {
+/// Commit a proposed pane before the main window creates it. A WebView can
+/// deliver the original open event long after open_session has timed out.
+pub fn respond_open(request_id: &str, result: OpenResult) -> bool {
     let accepted = {
         let mut r = lock(registry());
-        let Some(req) = r.open_requests.remove(request_id) else { return };
+        let Some(req) = r.open_requests.remove(request_id) else { return false };
         let accepted = result.accept && result.error.is_none();
         let pane = result.pane.clone().filter(|_| accepted);
         if let Some(pane) = &pane {
@@ -323,6 +323,7 @@ pub fn respond_open(request_id: &str, result: OpenResult) {
         set_control(&pane, Some(ControlMode::Active), &title);
     }
     emit_open_done(request_id);
+    true
 }
 
 fn emit_open_done(request_id: &str) {
@@ -1447,7 +1448,7 @@ fn open_session(app: &AppHandle, ctx: &crate::AppContext, args: &Value, reason: 
             let cancelled = lock(registry()).open_requests.remove(&request.request_id).is_some();
             if cancelled {
                 emit_open_done(&request.request_id);
-                return Err(format!("用户在 {} 秒内没有回应，打开请求已取消。", wait.as_secs()));
+                return Err(format!("{} 秒内未收到窗口确认，打开请求已取消。", wait.as_secs()));
             }
             // Answered just now.
             continue;
@@ -2201,12 +2202,17 @@ mod tests {
         respond_open("o1", answer(false, None));
         assert!(lock(registry()).open_results.remove("o1").is_some_and(|r| !r.accept));
         put("o2");
-        respond_open("o2", answer(true, Some("t-open-pane")));
+        assert!(respond_open("o2", answer(true, Some("t-open-pane"))));
         assert!(control_error("t-open-pane").is_none());
         assert!(lock(registry()).opened.contains("t-open-pane"));
         // A second answer to the same request is ignored.
-        respond_open("o2", answer(true, Some("t-other")));
+        assert!(!respond_open("o2", answer(true, Some("t-other"))));
         assert!(control_error("t-other").is_some());
+        put("timed-out");
+        lock(registry()).open_requests.remove("timed-out");
+        assert!(!respond_open("timed-out", answer(true, Some("t-late"))));
+        assert!(!lock(registry()).opened.contains("t-late"));
+        assert!(control_error("t-late").is_some());
         forget("t-open-pane");
         assert!(!lock(registry()).opened.contains("t-open-pane"));
         lock(registry()).open_results.clear();

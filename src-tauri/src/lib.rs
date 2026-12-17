@@ -1818,10 +1818,10 @@ fn mcp_pending_requests() -> Vec<mcp::ControlRequest> {
     mcp::pending_requests()
 }
 
-/// The main window answered an agent's open_session (and opened the tab if allowed).
+/// Only create the proposed tab if the agent's open_session request is still pending.
 #[tauri::command]
-fn mcp_open_respond(request_id: String, result: mcp::OpenResult) {
-    mcp::respond_open(&request_id, result);
+fn mcp_open_respond(request_id: String, result: mcp::OpenResult) -> bool {
+    mcp::respond_open(&request_id, result)
 }
 
 /// The user allowed / refused an agent's request_control.
