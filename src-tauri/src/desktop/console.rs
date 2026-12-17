@@ -355,7 +355,7 @@ impl Projection {
             .as_ref()
             .filter(|p| p.live())
             .map(|p| p.id)
-            .ok_or_else(|| "请在远程桌面中挂载启动盘并启动 PowerShell".into())
+            .ok_or_else(|| "请先在 RDP 工具栏点击「启动终端通道」".into())
     }
 
     pub(crate) fn attached(&self) -> bool {

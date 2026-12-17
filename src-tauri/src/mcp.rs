@@ -50,7 +50,7 @@ const INSTRUCTIONS: &str = "Nexterm 支持终端、数据库和 RDP / VNC 远程
 普通 shell 命令用 run_command（有 Shell 集成时返回输出和退出码）；vim、top、REPL、密码提示等交互程序用 send_keys + read_screen；\
 长时间运行的命令用 wait_for 继续等待；更早的输出（已滚出屏幕和回滚区）用 search_history 搜索、read_history 读取。SSH、Windows 节点 PowerShell / CMD 和文件窗格可以用 list_files 浏览服务器目录，用 upload_file / download_file 在本机和服务器之间传输文件或文件夹（节点使用原生文件通道，SSH 使用 SFTP 或 SCP），不要用 cat、base64 或 heredoc 经终端传文件。完成后用 release_control 把窗格还给用户。\
 数据库窗格（protocol 为 database）不能读屏或输入：同样先 request_control，再用 db_list_objects 浏览库表、db_describe 查看表结构、db_query 执行 SQL（MongoDB 是 runCommand 文档，Redis 是一行命令）。\
-RDP 的 linkedTerminal 是 RDP 会话中运行的 PowerShell 终端的独立标签，需单独申请控制。consoleReady 为 true 时可仅传 rdp_pane 给 open_session；需由用户在 RDP 工具栏挂载启动盘。终端支持完整的交互和原生命令输出。\
+RDP 的 linkedTerminal 是 RDP 会话中运行的 PowerShell 终端的独立标签，需单独申请控制。consoleReady 为 true 时可仅传 rdp_pane 给 open_session；需由用户在 RDP 工具栏启动终端通道。终端支持完整的交互和原生命令输出。\
 远程桌面窗格（protocol 为 rdp / vnc）同样先 request_control，再用 desktop_screenshot 查看画面、desktop_action 点击、输入和按键：\
 坐标一律使用最近一次全屏截图的坐标（region 截图只用来看清细节，不改变坐标）；desktop_action 默认在动作后附带新截图，不需要每步再单独截图；\
 能用快捷键（如 super+r、ctrl+l、alt+F4）就不要靠找按钮点击；登录界面、UAC 提示、Ctrl+Alt+Del 安全桌面等交给用户处理。\
@@ -462,7 +462,7 @@ fn tool_defs() -> Value {
                 "type": "object",
                 "properties": {
                     "session": { "type": "string", "description": "已保存会话的名称或 id" },
-                    "rdp_pane": { "type": "string", "description": "仅传已连接并已挂载启动盘的 RDP 窗格 id，须用户确认，与 session、target 互斥。已有关联终端时用 request_control 申请其独立权限。" },
+                    "rdp_pane": { "type": "string", "description": "仅传已连接且已启动终端通道的 RDP 窗格 id，须用户确认，与 session、target 互斥。已有关联终端时用 request_control 申请其独立权限。" },
                     "target": { "type": "string", "description": "快速连接地址" },
                     "reason": { "type": "string", "description": "向用户说明要做什么，显示在确认弹窗里" },
                     "timeout_sec": { "type": "integer", "minimum": 1, "maximum": 600, "description": "最长等待用户确认的秒数，默认 50" }
@@ -1030,7 +1030,7 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
     if let Some(link) = &rt.rdp_link {
         // Recheck the login and console after taking control, immediately before input.
         if matches!(name, "run_command" | "send_keys") && !ctx.desktops.linked_parent(link)?.projection.ready() {
-            return Err("远端 PowerShell 已断开，请从 RDP 工具栏重新挂载启动盘".into());
+            return Err("远端 PowerShell 已断开，请从 RDP 工具栏重新启动终端通道".into());
         }
     }
 
