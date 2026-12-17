@@ -30,7 +30,7 @@ import { draftKind, takeApiDraft } from "../../services/apiDrafts";
 import { backend } from "../../services/backend";
 import { setDbPaneDirty } from "../../services/dbPanes";
 import type { TerminalLeafNode } from "../../types/domain";
-import type { ApiOpenInfo, ApiRoute, ApiSnapshot, ApiTrustState } from "../../types/api";
+import type { ApiItemKind, ApiOpenInfo, ApiRoute, ApiRouteStatus, ApiSnapshot, ApiTrustState } from "../../types/api";
 import type { PaneApi, PaneExtras } from "../TerminalPane";
 import type { ConfirmAnswer, ConfirmRequest } from "../ConfirmDialog";
 import { AiControlBanner } from "../AiControlBanner";
@@ -47,7 +47,13 @@ import { CookiesTab } from "./CookiesTab";
 import { FolderSettingsTab } from "./FolderSettingsTab";
 import { CodeDialog } from "./CodeDialog";
 import { RoutePicker } from "./RoutePicker";
-import { snippet } from "./exportAdapter";
+import { apiLinks } from "../../services/apiLinks";
+import { useNodeStore } from "../../services/nodes";
+import { forwardRule, hasForwardRule, routeDescText, routeSsh, ruleBlocker, urlTarget } from "../../utils/apiRoute";
+import { terminalPlan, terminalSession } from "../../utils/apiTerminal";
+import { viaName } from "../../utils/viaSession";
+import { formatNodeId } from "../../utils/nodes";
+import { copyCommandText, requestUrl, terminalCommandText } from "./commandAdapter";
 import { HistoryTab } from "./HistoryTab";
 import { RunnerTab } from "./RunnerTab";
 import { ImportDialog } from "./ImportDialog";
@@ -118,8 +124,9 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
   const [error, setError] = useState("");
   const [diskVersion, setDiskVersion] = useState(0);
   const [environment, setEnvironmentState] = useState("");
-  const [route, setRouteState] = useState<ApiRoute>({ kind: "session" });
-  const [routeLabel, setRouteLabel] = useState("");
+  // A draft opened from an unsaved SSH pane starts out through that pane.
+  const [route, setRouteState] = useState<ApiRoute>(() => (session.api?.pane ? { kind: "pane", paneId: session.api.pane } : { kind: "session" }));
+  const [routeStatus, setRouteStatus] = useState<ApiRouteStatus | null>(null);
   const [tabs, setTabs] = useState<PaneTab[]>([]);
   const [active, setActive] = useState("");
   const [dirty, setDirty] = useState<Record<string, boolean>>({});
@@ -155,9 +162,9 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
         const stored = readJson<Record<string, string>>(ENV_KEY, {})[i.key];
         const wanted = stored ?? leaf.session.api?.environment ?? "";
         setEnvironmentState(i.snapshot.environments.some((e) => e.name === wanted) ? wanted : "");
-        // A route chosen before a reconnect stays; the label says what the route is.
-        const label = await apiBackend.setRoute(paneId, routeRef.current).catch(() => "");
-        if (alive) setRouteLabel(label);
+        // A route chosen before a reconnect stays; the status says what the route is.
+        const status = await apiBackend.setRoute(paneId, routeRef.current).catch(() => null);
+        if (alive) setRouteStatus(status);
       })
       .catch((e) => alive && setError(String(e)));
     return () => {
@@ -177,7 +184,12 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
     const before = JSON.parse(firstSession.current) as typeof session;
     firstSession.current = sessionJson;
     if ((before.api?.folder ?? "") !== (session.api?.folder ?? "") || (before.api?.collectionId ?? "") !== (session.api?.collectionId ?? "")) onReconnectPane(paneId);
-    else void apiBackend.updateSession(paneId, session).catch(() => undefined);
+    else
+      void apiBackend
+        .updateSession(paneId, session)
+        .then(() => apiLinks.routeStatus(paneId))
+        .then((s) => s && setRouteStatus(s))
+        .catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionJson]);
 
@@ -242,9 +254,15 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
     if (info) writeEntry(ENV_KEY, info.key, name);
   };
 
+  // The route logs in, connects or fails as requests use it.
+  useEffect(() => {
+    const un = apiLinks.onRouteState((id, status) => id === paneId && setRouteStatus(status));
+    return () => void un.then((f) => f());
+  }, [paneId]);
+
   const changeRoute = async (r: ApiRoute) => {
     try {
-      setRouteLabel(await apiBackend.setRoute(paneId, r));
+      setRouteStatus(await apiBackend.setRoute(paneId, r));
       setRouteState(r);
     } catch (e) {
       extras.onToast(String(e));
@@ -383,11 +401,11 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
     });
   }, []);
 
-  const copyCurl = useCallback(
-    async (path: string) => {
+  const copyCommand = useCallback(
+    async (path: string, kind: ApiItemKind, item?: Record<string, unknown>) => {
       try {
-        const p = await apiBackend.prepare({ root, path, environment: environment || undefined });
-        await backend.writeClipboard(await snippet("curl", p.request));
+        const p = await copyCommandText(kind, { root, path, item, environment: environment || undefined });
+        await backend.writeClipboard(p.text);
         extras.onToast(p.unresolved.length ? t("api.code.copiedUnresolved", { names: p.unresolved.join(", ") }) : t("api.code.copied"));
       } catch (e) {
         extras.onToast(String(e));
@@ -396,6 +414,94 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [root, environment]
   );
+
+  // ---- the SSH session the route goes through: "run in terminal", "save as port forwarding rule"
+  const { nodes: nodeList, status: nodeStatus } = useNodeStore();
+  const sshPanes = host?.sshPanes ?? [];
+  const viaSsh = routeSsh(route, session, host?.sessions ?? [], sshPanes);
+  const plan = terminalPlan(viaSsh, (id) => nodeStatus[id]?.hello?.os);
+  const nodeName = (id: string) => nodeList.find((n) => n.id === id)?.name || formatNodeId(id);
+  const runInTerminalLabel =
+    plan.where === "pane"
+      ? t("apiLinks.terminal.runPane", { name: viaSsh.kind === "pane" ? viaSsh.pane.name : viaName(plan.session) })
+      : plan.where === "session"
+        ? t("apiLinks.terminal.runSession", { name: viaName(plan.session) })
+        : plan.where === "node"
+          ? t("apiLinks.terminal.runNode", { name: nodeName(plan.node) })
+          : t("apiLinks.terminal.runLocal");
+
+  const runInTerminal = async (path: string, kind: ApiItemKind, item?: Record<string, unknown>) => {
+    if (!host?.openTerminal) return;
+    try {
+      const env = environment || undefined;
+      const p = await terminalCommandText(kind, { root, path, item, environment: env }, plan.shell, plan.where === "local");
+      // Secret values would show on screen, in the scrollback, the log and the shell history.
+      const masked = await apiLinks.maskSecrets(root, env, p.text).catch(() => ({ masked: p.text, names: [] as string[] }));
+      if (masked.names.length) {
+        const a = await ask({
+          title: t("apiLinks.terminal.secretTitle"),
+          message: t("apiLinks.terminal.secretMsg", { names: masked.names.join(", ") }),
+          detail: masked.masked,
+          okLabel: t("apiLinks.terminal.secretRun"),
+          extraLabel: t("apiLinks.terminal.secretCopy"),
+          danger: true,
+        });
+        // The extra answer ("copy with placeholders") comes as ok + extra.
+        if (a.extra) {
+          await backend.writeClipboard(masked.masked);
+          extras.onToast(t("apiLinks.terminal.maskedCopied"));
+          return;
+        }
+        if (!a.ok) return;
+      }
+      const name = (snapshot && findNode(snapshot.tree, path)?.name) || path.split("/").pop()?.replace(/\.yml$/, "") || "API";
+      host.openTerminal(terminalSession(plan, p.text, `apiterm-${newId()}`, name), plan.where === "pane" ? plan.paneId : undefined);
+      const notes = [
+        p.unresolved.length ? t("apiLinks.terminal.unresolved", { names: p.unresolved.join(", ") }) : t("apiLinks.terminal.started"),
+        plan.where === "local" && plan.note ? t(plan.note === "jump" ? "apiLinks.terminal.noteJump" : "apiLinks.terminal.noteProxy") : "",
+        p.droppedProto ? t("apiLinks.terminal.protoRemote") : "",
+      ];
+      extras.onToast(notes.filter(Boolean).join("\n"));
+    } catch (e) {
+      extras.onToast(String(e));
+    }
+  };
+
+  const runInTerminalRef = useRef(runInTerminal);
+  runInTerminalRef.current = runInTerminal;
+  const routeLabel = routeStatus ? routeDescText(t, routeStatus.desc, host?.sessions ?? [], sshPanes) : "";
+
+  /** Keeps a forward's target as a local forwarding rule of the route's SSH session. */
+  const ruleBlocked = ruleBlocker(viaSsh);
+  const saveForwardRule = async (target: string) => {
+    if (viaSsh.kind !== "session" || !host) return;
+    const s = viaSsh.session;
+    const rule = forwardRule(target);
+    if (!rule) return;
+    if (hasForwardRule(s.tunnels, rule)) {
+      extras.onToast(t("apiLinks.forward.ruleExists", { name: viaName(s), target }));
+      return;
+    }
+    if (await host.onSaveSession(s.id, { tunnels: [...(s.tunnels ?? []), rule] })) {
+      extras.onToast(t("apiLinks.forward.ruleSaved", { name: viaName(s), target, port: rule.listenPort }));
+    }
+  };
+  const saveRequestRule = async (path: string, kind: ApiItemKind, item?: Record<string, unknown>) => {
+    try {
+      const url = await requestUrl(kind, { root, path, item, environment: environment || undefined });
+      const target = urlTarget(url);
+      if (!target) {
+        extras.onToast(t("apiLinks.forward.noTarget", { url }));
+        return;
+      }
+      await saveForwardRule(target);
+    } catch (e) {
+      extras.onToast(String(e));
+    }
+  };
+  const saveRequestRuleRef = useRef(saveRequestRule);
+  saveRequestRuleRef.current = saveRequestRule;
+  const forwardRuleBlocked = ruleBlocked ? t(`apiLinks.forward.blocked.${ruleBlocked}`) : undefined;
 
   const newRequest = async () => {
     try {
@@ -477,6 +583,11 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
             openTab,
             routeLabel,
             showCode: (path, item) => setCode({ path, item }),
+            copyCommand: (path, kind, item) => void copyCommand(path, kind, item),
+            runInTerminal: (path, kind, item) => void runInTerminalRef.current(path, kind, item),
+            runInTerminalLabel,
+            saveForwardRule: (path, kind, item) => void saveRequestRuleRef.current(path, kind, item),
+            forwardRuleBlocked,
             layout,
             trusted: info.managed || trust?.trusted !== false,
             openInBrowser: (path, item) => void openInBrowser(path, item),
@@ -485,7 +596,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
           }
         : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [info, snapshot, settings, environment, diskVersion, ask, refresh, openTab, routeLabel, layout, trust, openInBrowser]
+    [info, snapshot, settings, environment, diskVersion, ask, refresh, openTab, routeLabel, layout, trust, openInBrowser, copyCommand, runInTerminalLabel, forwardRuleBlocked]
   );
 
   const tabTitle = (tab: ApiTabRequest): string => {
@@ -598,13 +709,20 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
               session={session}
               sessions={host?.sessions ?? []}
               openSessionIds={host?.openSessionIds ?? []}
+              sshPanes={sshPanes}
               route={route}
-              label={routeLabel}
+              status={routeStatus}
               onChange={(r) => void changeRoute(r)}
               onSave={host && extras.isSavedSession(session.id) ? () => void saveRoute() : undefined}
             />
             <span className="api-spacer" />
-            <ForwardsMenu forwards={forwards} onChanged={loadForwards} toast={extras.onToast} />
+            <ForwardsMenu
+              forwards={forwards}
+              onChanged={loadForwards}
+              toast={extras.onToast}
+              onSaveRule={(f) => void saveForwardRule(f.target)}
+              saveRuleBlocked={forwardRuleBlocked}
+            />
             <button type="button" className="btn-ghost btn-xs" title={t("api.toolbar.runnerHint")} onClick={() => openTab({ kind: "runner" })}>
               <Play size={13} /> <span className="api-toolbar-label">{t("api.toolbar.runner")}</span>
             </button>
@@ -665,7 +783,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
             {!treeHidden && (
               <>
                 <div className="db-side api-side" style={{ width: treeWidth }}>
-                  <ApiTree activePath={activePath} onPathChanged={onPathChanged} onDeleted={onDeleted} onCopyCurl={(p) => void copyCurl(p)} />
+                  <ApiTree activePath={activePath} onPathChanged={onPathChanged} onDeleted={onDeleted} />
                 </div>
                 <div className="db-vsplit" onMouseDown={startDrag} />
               </>

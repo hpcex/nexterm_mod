@@ -2847,6 +2847,15 @@ html.ctxmenu-host #root {
   font-size: 10px;
   color: var(--accent);
 }
+/* API forwards ("open in browser" of an API pane through this session) */
+.fwd-api { background: #c084fc; }
+.fwd-source {
+  font-size: 10px;
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .fwd-count {
   font-family: var(--font-mono);
   font-size: 11px;

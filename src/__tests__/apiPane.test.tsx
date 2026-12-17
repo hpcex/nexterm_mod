@@ -61,6 +61,10 @@ function ctx(): ApiPaneContextValue {
     openInBrowser: vi.fn(),
     showImport: vi.fn(),
     showExport: vi.fn(),
+    copyCommand: vi.fn(),
+    runInTerminal: vi.fn(),
+    runInTerminalLabel: "Run in terminal",
+    saveForwardRule: vi.fn(),
   };
 }
 
@@ -110,7 +114,7 @@ describe("api pane parts", () => {
   });
 
   it("renders the tree with methods, tags and unsupported items", () => {
-    const html = render(<ApiTree activePath="create.yml" onPathChanged={vi.fn()} onDeleted={vi.fn()} onCopyCurl={vi.fn()} />);
+    const html = render(<ApiTree activePath="create.yml" onPathChanged={vi.fn()} onDeleted={vi.fn()} />);
     expect(html).toContain("Create order");
     expect(html).toContain("api-m-post");
     expect(html).toContain("smoke");

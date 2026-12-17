@@ -9,7 +9,7 @@ import { actionForCombo, comboFromEvent, resolveKeymap } from "./utils/actions";
 import { terminalBus } from "./services/terminalBus";
 import { parseQuickConnectInput } from "./utils/quickConnect";
 import { apiQuickInput } from "./utils/apiLinks";
-import { makeServiceLinks } from "./services/serviceLinks";
+import { apiSessionVia, makeServiceLinks } from "./services/serviceLinks";
 import {
   activeLeafOf,
   allGroups,
@@ -2655,6 +2655,11 @@ export const App: React.FC = () => {
       openSessionIds: allLeaves(ws.root)
         .filter((l) => l.session.protocol === "ssh" && l.status === "connected")
         .map((l) => l.session.id),
+      sshPanes: allLeaves(ws.root)
+        .filter((l) => l.session.protocol === "ssh" && l.status === "connected")
+        .map((l) => ({ paneId: l.paneId, name: tabTitle(l), session: l.session })),
+      // "Run in terminal": a new tab (on an SSH pane's connection with `reuseFrom`).
+      openTerminal: (session, reuseFrom) => void openSessionInNewTab(session, undefined, reuseFrom),
       ask,
       onSaveSession: (sessionId, patch) => {
         const current = sessionsRef.current;
@@ -3314,6 +3319,7 @@ export const App: React.FC = () => {
           })
         }
         onDebugApi={(s) => serviceLinks.openApiDraft({ url: "http://127.0.0.1/" }, { id: s.id, name: viaName(s) })}
+        onNewApiSession={(s) => setSessionModalState({ open: true, editing: apiSessionVia(uid("api"), s), isNew: true })}
         onCreateSession={() =>
           setSessionModalState({ open: true, editing: null })
         }

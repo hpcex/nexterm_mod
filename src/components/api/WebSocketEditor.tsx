@@ -5,7 +5,7 @@
 // belongs to the tab: closing it (or the pane) closes the connection.
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Loader2, Lock, Plug, Radio, RotateCw, Save, Send, ShieldAlert, Square, Unplug } from "lucide-react";
+import { AlertTriangle, Copy, Loader2, Lock, Plug, Radio, RotateCw, Save, Send, ShieldAlert, Square, TerminalSquare, Unplug } from "lucide-react";
 import { apiBackend } from "../../services/apiBackend";
 import type { ApiWsConnectInfo, ApiWsEvent } from "../../types/api";
 import { authKind } from "../../utils/apiAuth";
@@ -25,6 +25,7 @@ import { MsSetting, PairList, TagsSetting, useInheritedAuth, useProtectedConfirm
 import { useApiDocument } from "./useApiDocument";
 import { useRequestVars } from "./useRequestVars";
 import { VarInput } from "./VarInput";
+import { routeText } from "../../utils/apiRoute";
 import "../../styles/api-streams.css";
 
 type SubTab = "message" | "headers" | "auth" | "vars" | "settings" | "docs";
@@ -269,6 +270,12 @@ export const WebSocketEditor: React.FC<RequestEditorProps> = ({ path, visible, o
           <button type="button" className="btn-ghost btn-sm" title={`${t("api.url.save")} (Ctrl+S)`} disabled={ro || !d.dirty} onClick={() => void d.save()}>
             <Save size={13} />
           </button>
+          <button type="button" className="btn-ghost btn-sm" title={t("apiLinks.command.copyWebsocat")} onClick={() => pane.copyCommand(path, "websocket", d.doc ?? undefined)}>
+            <Copy size={13} />
+          </button>
+          <button type="button" className="btn-ghost btn-sm" title={pane.runInTerminalLabel} onClick={() => pane.runInTerminal(path, "websocket", d.doc ?? undefined)}>
+            <TerminalSquare size={13} />
+          </button>
         </div>
         <div ref={box} className={`api-split ${horizontal ? "horizontal" : "vertical"}`}>
           <div className="api-req" style={{ flexBasis: `${split * 100}%` }}>
@@ -415,7 +422,7 @@ const WsHandshake: React.FC<{ info?: ApiWsConnectInfo }> = ({ info }) => {
         <span>{t("api.ws.handshake.subprotocol")}</span>
         <span>{info.subprotocol || t("api.msg.none")}</span>
         <span>{t("api.ws.handshake.route")}</span>
-        <span>{info.route || "—"}</span>
+        <span>{routeText(t, info.route) || "—"}</span>
         <span>{t("api.ws.handshake.connectTime")}</span>
         <span>{formatMs(info.connectMs)}</span>
       </div>

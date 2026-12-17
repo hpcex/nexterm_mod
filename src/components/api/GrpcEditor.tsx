@@ -8,7 +8,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CompletionSource } from "@codemirror/autocomplete";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, FolderOpen, ListOrdered, Loader2, Lock, Play, RotateCw, Save, Send, ShieldAlert, Square, StopCircle, Wand2, X } from "lucide-react";
+import { AlertTriangle, Copy, FolderOpen, ListOrdered, Loader2, Lock, Play, RotateCw, Save, Send, ShieldAlert, Square, StopCircle, TerminalSquare, Wand2, X } from "lucide-react";
 import { apiBackend } from "../../services/apiBackend";
 import { backend } from "../../services/backend";
 import type { ApiGrpcDescription, ApiGrpcEvent, ApiGrpcMethod, ApiGrpcMethodKind, ApiTlsInfo } from "../../types/api";
@@ -45,6 +45,7 @@ import { MsSetting, PairList, TagsSetting, useInheritedAuth, useProtectedConfirm
 import { useApiDocument } from "./useApiDocument";
 import { useRequestVars } from "./useRequestVars";
 import { VarInput } from "./VarInput";
+import { routeText } from "../../utils/apiRoute";
 import "../../styles/api-streams.css";
 
 type SubTab = "message" | "metadata" | "auth" | "vars" | "settings" | "docs";
@@ -252,7 +253,7 @@ export const GrpcEditor: React.FC<RequestEditorProps> = ({ path, visible, onDirt
   const onEvent = useCallback(
     (g: number, ev: ApiGrpcEvent) => {
       if (g !== gen.current) return;
-      const entry = grpcEventEntry(ev);
+      const entry = grpcEventEntry(ev, (r) => routeText(t, r));
       switch (ev.type) {
         case "connected":
           setCall((c) => ({ ...c, connect: connectRows(ev) }));
@@ -477,6 +478,12 @@ export const GrpcEditor: React.FC<RequestEditorProps> = ({ path, visible, onDirt
           <button type="button" className="btn-ghost btn-sm" title={`${t("api.url.save")} (Ctrl+S)`} disabled={ro || !d.dirty} onClick={() => void d.save()}>
             <Save size={13} />
           </button>
+          <button type="button" className="btn-ghost btn-sm" title={t("apiLinks.command.copyGrpcurl")} onClick={() => pane.copyCommand(path, "grpc", d.doc ?? undefined)}>
+            <Copy size={13} />
+          </button>
+          <button type="button" className="btn-ghost btn-sm" title={pane.runInTerminalLabel} onClick={() => pane.runInTerminal(path, "grpc", d.doc ?? undefined)}>
+            <TerminalSquare size={13} />
+          </button>
         </div>
         <div ref={box} className={`api-split ${horizontal ? "horizontal" : "vertical"}`}>
           <div className="api-req" style={{ flexBasis: `${split * 100}%` }}>
@@ -671,7 +678,7 @@ const GrpcCallInfo: React.FC<{ call: Call }> = ({ call }) => {
         <span>{t("api.grpc.info.method")}</span>
         <span className="mono api-break">{call.method}</span>
         <span>{t("api.grpc.info.route")}</span>
-        <span>{c?.route || "—"}</span>
+        <span>{routeText(t, c?.route) || "—"}</span>
         <span>{t("api.grpc.info.remote")}</span>
         <span className="mono">{c?.remote || "—"}</span>
         {c?.dnsMs !== undefined && (

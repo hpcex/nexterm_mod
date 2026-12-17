@@ -320,7 +320,7 @@ impl RemoteFs for S3Fs {
         "s3"
     }
 
-    fn route(&self) -> Option<String> {
+    fn route(&self) -> Option<crate::via::ViaRoute> {
         self.http.route.clone()
     }
 

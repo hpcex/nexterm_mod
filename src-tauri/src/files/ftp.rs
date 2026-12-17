@@ -569,7 +569,7 @@ impl RemoteFs for FtpFs {
         "ftp"
     }
 
-    fn route(&self) -> Option<String> {
+    fn route(&self) -> Option<crate::via::ViaRoute> {
         self.inner.dialer.via_route()
     }
 

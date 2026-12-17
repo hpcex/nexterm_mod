@@ -189,6 +189,12 @@ impl via::Env for ViaSessions {
     fn pane(&self, id: &str) -> Option<(String, crate::ssh_conn::SshLink)> {
         self.0.state::<AppContext>().connections.ssh_of_session(id)
     }
+
+    fn pane_by_instance(&self, instance_id: &str) -> Option<(String, crate::ssh_conn::SshLink)> {
+        let ctx = self.0.state::<AppContext>();
+        let link = ctx.ssh_link(instance_id).ok().filter(|l| !l.is_closed())?;
+        Some((ctx.connections.pane_label(instance_id).unwrap_or_default(), link))
+    }
 }
 
 fn log_dir(settings: &AppSettings) -> PathBuf {
@@ -2702,6 +2708,10 @@ pub fn run() {
             api::streams::api_forward_start,
             api::streams::api_forward_list,
             api::streams::api_forward_stop,
+            api::streams::api_forward_list_ssh,
+            api::links::api_prepare_command,
+            api::links::api_mask_secrets,
+            api::links::api_route_status,
             files_disconnect,
             transfer_enqueue,
             transfer_list,

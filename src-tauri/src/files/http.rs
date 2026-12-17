@@ -23,7 +23,7 @@ pub struct Http {
     forwarded: bool,
     _forward: Option<Listener>,
     /// The saved SSH session gone through (`Dialer::via_route`).
-    pub route: Option<String>,
+    pub route: Option<crate::via::ViaRoute>,
 }
 
 pub fn is_ip(host: &str) -> bool {

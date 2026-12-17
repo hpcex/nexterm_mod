@@ -76,6 +76,19 @@ export interface ApiConfig {
   folder?: string;
   /** Environment selected when the session opens. */
   environment?: string;
+  /**
+   * A quick draft opened from an SSH pane whose session is not saved: the pane its requests go
+   * through at first (the API pane starts with the route `{ kind: "pane", paneId }`).
+   */
+  pane?: string;
+}
+
+/** How a connection through a saved SSH session was reached (Rust `via::ViaRoute`). */
+export interface ViaRoute {
+  /** The session's name. */
+  name: string;
+  /** The SSH pane whose connection is borrowed; absent: a background login. */
+  pane?: string;
 }
 
 /** Panes that are not terminals: no input, no broadcast, no screen to mirror or share. */

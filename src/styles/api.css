@@ -2320,3 +2320,16 @@ select.api-kv-input {
 .api-gql-doc-field.deprecated .api-gql-field {
   text-decoration: line-through;
 }
+
+/* ---------- route state ---------- */
+.api-route-state {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.api-route-btn.failed .api-route-state {
+  color: var(--danger, #e5534b);
+}
+.api-route-name svg {
+  vertical-align: -1px;
+}

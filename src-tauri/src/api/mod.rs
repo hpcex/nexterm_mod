@@ -10,6 +10,7 @@
 pub mod cli;
 pub mod commands;
 pub mod history;
+pub mod links;
 pub mod oauth;
 pub mod route;
 pub mod store;
@@ -34,7 +35,7 @@ use crate::app_paths::data_dir;
 use crate::manager::TerminalSink;
 use crate::models::SessionConfig;
 
-pub use route::Route;
+pub use route::{Route, RouteDesc};
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -142,7 +143,41 @@ struct Pane {
     session: SessionConfig,
     route: Route,
     connector: Option<Arc<dyn Connector>>,
+    /// Bumped when the route or the session changes: a connector set up for the old one is not kept.
+    route_epoch: u64,
+    status: RouteStatus,
     running: HashMap<String, CancellationToken>,
+}
+
+/// What a pane's route is and how far it got (the "经由" picker; `api-route-state` events).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RouteStatus {
+    pub desc: RouteDesc,
+    /// `idle` (not set up yet), `connecting` (logging in to the jump host / the session gone
+    /// through), `connected` or `failed`.
+    pub state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl RouteStatus {
+    fn idle(desc: RouteDesc) -> Self {
+        Self { desc, state: "idle", error: None }
+    }
+}
+
+/// The SSH connection a pane's route goes through, for the port forward panel of that SSH pane.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RouteSsh {
+    /// Through this saved SSH session.
+    pub session: Option<String>,
+    /// Through this SSH pane.
+    pub pane: Option<String>,
+}
+
+fn emit_status(sink: &Arc<dyn TerminalSink>, instance_id: &str, status: &RouteStatus) {
+    sink.emit_event("api-route-state", serde_json::json!({ "instanceId": instance_id, "status": status }));
 }
 
 /// A response kept for the viewer (bodies are fetched separately, possibly in pieces).
@@ -252,7 +287,15 @@ impl ApiManager {
         *lock(&state.signature) = signature(&root);
         lock(&self.panes).insert(
             instance_id.to_string(),
-            Pane { root: root.clone(), session, route: Route::Session, connector: None, running: HashMap::new() },
+            Pane {
+                root: root.clone(),
+                status: RouteStatus::idle(route::describe(&session)),
+                session,
+                route: Route::Session,
+                connector: None,
+                route_epoch: 0,
+                running: HashMap::new(),
+            },
         );
         Ok(OpenInfo { root: root.to_string_lossy().into_owned(), key, managed, drafts, snapshot })
     }
@@ -346,12 +389,14 @@ impl ApiManager {
         *lock(&state.signature) = signature(state.collection.root());
     }
 
-    pub fn set_route(&self, instance_id: &str, route: Route) -> Result<String> {
+    pub fn set_route(&self, instance_id: &str, route: Route) -> Result<RouteStatus> {
         let mut panes = lock(&self.panes);
         let pane = panes.get_mut(instance_id).ok_or_else(|| anyhow!("窗格未打开"))?;
         pane.route = route;
         pane.connector = None;
-        Ok(route::describe(&route::routed_session(&pane.session, &pane.route)))
+        pane.route_epoch += 1;
+        pane.status = RouteStatus::idle(route::describe_route(&pane.session, &pane.route));
+        Ok(pane.status.clone())
     }
 
     /// Replaces the session (edited in the session editor while the pane is open).
@@ -359,38 +404,90 @@ impl ApiManager {
         if let Some(p) = lock(&self.panes).get_mut(instance_id) {
             p.session = session;
             p.connector = None;
+            p.route_epoch += 1;
+            p.status = RouteStatus::idle(route::describe_route(&p.session, &p.route));
         }
     }
 
-    /// The pane's connector, set up on first use.
+    pub fn route_status(&self, instance_id: &str) -> Option<RouteStatus> {
+        lock(&self.panes).get(instance_id).map(|p| p.status.clone())
+    }
+
+    /// The SSH session or pane the pane's route goes through, if any.
+    pub fn route_ssh(&self, instance_id: &str) -> RouteSsh {
+        let panes = lock(&self.panes);
+        let Some(p) = panes.get(instance_id) else { return RouteSsh::default() };
+        match &p.route {
+            Route::Pane { pane_id } => RouteSsh { session: None, pane: Some(pane_id.clone()) },
+            Route::Via { session_id } => RouteSsh { session: Some(session_id.clone()), pane: None },
+            Route::Session => RouteSsh { session: p.session.via_session().map(str::to_string), pane: None },
+            Route::Direct | Route::Node { .. } => RouteSsh::default(),
+        }
+    }
+
+    fn set_status(&self, instance_id: &str, epoch: u64, status: RouteStatus, sink: &Arc<dyn TerminalSink>) {
+        {
+            let mut panes = lock(&self.panes);
+            let Some(p) = panes.get_mut(instance_id).filter(|p| p.route_epoch == epoch) else { return };
+            if p.status == status {
+                return;
+            }
+            p.status = status.clone();
+        }
+        emit_status(sink, instance_id, &status);
+    }
+
+    /// The pane's connector, set up on first use. The pane's route status follows (and the
+    /// windows hear of it: `api-route-state`).
     pub async fn connector(&self, instance_id: &str, sink: Arc<dyn TerminalSink>) -> Result<Arc<dyn Connector>> {
-        let (session, root, explicit_direct) = {
+        let (route, session, root, epoch, desc) = {
             let panes = lock(&self.panes);
             let pane = panes.get(instance_id).ok_or_else(|| anyhow!("窗格未打开"))?;
             if let Some(c) = &pane.connector {
-                return Ok(Arc::clone(c));
+                let (c, epoch) = (Arc::clone(c), pane.route_epoch);
+                drop(panes);
+                // Through a saved session the connection can change (its pane closed).
+                self.set_status(instance_id, epoch, RouteStatus { desc: RouteDesc::of(&*c), state: "connected", error: None }, &sink);
+                return Ok(c);
             }
-            (route::routed_session(&pane.session, &pane.route), pane.root.clone(), pane.route == Route::Direct)
+            (pane.route.clone(), route::routed_session(&pane.session, &pane.route), pane.root.clone(), pane.route_epoch, pane.status.desc.clone())
         };
+        self.set_status(instance_id, epoch, RouteStatus { desc: desc.clone(), state: "connecting", error: None }, &sink);
+        match self.make_connector(instance_id, &route, &session, &root, sink.clone()).await {
+            Ok(c) => {
+                if let Some(p) = lock(&self.panes).get_mut(instance_id).filter(|p| p.route_epoch == epoch) {
+                    p.connector = Some(Arc::clone(&c));
+                }
+                self.set_status(instance_id, epoch, RouteStatus { desc: RouteDesc::of(&*c), state: "connected", error: None }, &sink);
+                Ok(c)
+            }
+            Err(e) => {
+                self.set_status(instance_id, epoch, RouteStatus { desc, state: "failed", error: Some(format!("{e:#}")) }, &sink);
+                Err(e)
+            }
+        }
+    }
+
+    async fn make_connector(&self, instance_id: &str, route: &Route, session: &SessionConfig, root: &Path, sink: Arc<dyn TerminalSink>) -> Result<Arc<dyn Connector>> {
+        if let Route::Pane { pane_id } = route {
+            return Ok(Arc::new(route::PaneConnector::new(pane_id)?));
+        }
+        let explicit_direct = *route == Route::Direct;
         // A session that goes direct uses the collection file's proxy, when the collection is
         // trusted (a cloned repository must not send requests through a proxy of its choosing).
-        let collection_proxy = if !explicit_direct && !route::uses_route(&session) {
+        let collection_proxy = if !explicit_direct && !route::uses_route(session) {
             lock(&self.collections)
-                .get(&root)
+                .get(root)
                 .filter(|s| trust::trusted(&s.key))
                 .and_then(|s| s.collection.read(nexterm_api::collection::ROOT_FILE).ok())
                 .and_then(|f| route::collection_proxy(&f.node.to_json()))
         } else {
             None
         };
-        let c: Arc<dyn Connector> = match collection_proxy {
+        Ok(match collection_proxy {
             Some((proxy, bypass)) => Arc::new(route::CollectionProxyConnector { proxy, bypass }),
-            None => route::connector_for(instance_id, &session, sink).await?,
-        };
-        if let Some(p) = lock(&self.panes).get_mut(instance_id) {
-            p.connector = Some(Arc::clone(&c));
-        }
-        Ok(c)
+            None => route::connector_for(instance_id, session, sink).await?,
+        })
     }
 
     /// Forget a connector that failed (the next request sets up a new one).

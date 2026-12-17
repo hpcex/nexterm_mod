@@ -370,9 +370,9 @@ impl SshShared {
     }
 
     /// The saved SSH session this connection goes through (`via.rs`), to show in the pane.
-    pub fn via_route(&self) -> Option<String> {
+    pub fn via_route(&self) -> Option<crate::via::ViaRoute> {
         match &self._jump {
-            Some(FirstHop::Via(via)) => Some(via.route().to_string()),
+            Some(FirstHop::Via(via)) => Some(via.route().clone()),
             _ => None,
         }
     }

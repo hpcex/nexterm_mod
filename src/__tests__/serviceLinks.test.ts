@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { TFunction } from "i18next";
 import type { SessionConfig } from "../types/domain";
 import { takeApiDraft } from "../services/apiDrafts";
-import { apiDraftSession, apiTabLabel, makeServiceLinks, paneViaOf, viaTargetSession } from "../services/serviceLinks";
+import { apiDraftSession, apiRouteOf, apiTabLabel, makeServiceLinks, paneViaOf, viaTargetSession } from "../services/serviceLinks";
 
 const t = ((key: string, o?: Record<string, unknown>) =>
   key === "apiLink.tabVia" ? `${o?.base} (via ${o?.name})` : `${key}${o ? JSON.stringify(o) : ""}`) as unknown as TFunction;
@@ -24,16 +24,19 @@ describe("paneViaOf", () => {
   const saved = [ssh("s1", "prod-bastion"), { ...ssh("d1"), protocol: "database" as const }];
 
   it("names the saved SSH session of a pane", () => {
-    expect(paneViaOf(ssh("s1"), saved)).toEqual({ kind: "ok", via: { id: "s1", name: "prod-bastion" } });
+    expect(paneViaOf(ssh("s1"), saved, "p1")).toEqual({ kind: "ok", via: { id: "s1", name: "prod-bastion" } });
   });
 
-  it("is unsaved for a quick SSH connection", () => {
-    expect(paneViaOf(ssh("quick-1"), saved)).toEqual({ kind: "unsaved" });
+  it("is the pane itself for a quick SSH connection", () => {
+    expect(paneViaOf(ssh("quick-1"), saved, "p2")).toEqual({ kind: "unsaved", pane: { paneId: "p2", name: "prod" } });
+    expect(apiRouteOf(paneViaOf(ssh("quick-1"), saved, "p2"))).toEqual({ paneId: "p2", name: "prod" });
+    expect(apiRouteOf(paneViaOf(ssh("s1"), saved, "p1"))).toEqual({ id: "s1", name: "prod-bastion" });
+    expect(apiRouteOf({ kind: "none" })).toBeNull();
   });
 
   it("is none for other panes", () => {
-    expect(paneViaOf({ ...ssh("d1"), protocol: "adb" }, saved)).toEqual({ kind: "none" });
-    expect(paneViaOf(null, saved)).toEqual({ kind: "none" });
+    expect(paneViaOf({ ...ssh("d1"), protocol: "adb" }, saved, "p3")).toEqual({ kind: "none" });
+    expect(paneViaOf(null, saved, "p4")).toEqual({ kind: "none" });
   });
 });
 
@@ -53,6 +56,13 @@ describe("session builders", () => {
     const n = apiDraftSession(t, "api-2", { url: "http://10.0.0.5/" }, null, "1234567890");
     expect(n.node).toBe("1234567890");
     expect(n.via).toBeUndefined();
+  });
+
+  it("builds an API draft session through an open SSH pane of a quick connection", () => {
+    const s = apiDraftSession(t, "api-3", { url: "http://localhost:3000/" }, { paneId: "pane-9", name: "root@10.0.0.9" }, "1234567890");
+    expect(s).toMatchObject({ id: "api-3", protocol: "api", api: { pane: "pane-9" }, label: "API · localhost:3000 (via root@10.0.0.9)" });
+    expect(s.via).toBeUndefined();
+    expect(s.node).toBeUndefined();
   });
 
   it("builds an unsaved database session through a session", () => {
@@ -119,7 +129,7 @@ describe("makeServiceLinks", () => {
   it("resolves the pane's session", () => {
     const { links } = setup();
     expect(links.paneVia("pane-1")).toEqual({ kind: "ok", via: { id: "s1", name: "prod" } });
-    expect(links.paneVia("pane-2")).toEqual({ kind: "unsaved" });
+    expect(links.paneVia("pane-2")).toMatchObject({ kind: "unsaved", pane: { paneId: "pane-2" } });
     expect(links.paneVia("nope")).toEqual({ kind: "none" });
   });
 

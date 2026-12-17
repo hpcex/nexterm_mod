@@ -442,10 +442,18 @@ struct Forward {
     instance_id: String,
     target: String,
     port: u16,
+    /// The SSH session / pane the route goes through (the forward shows in that pane's port
+    /// forward panel too).
+    ssh: super::RouteSsh,
+    /// The accept loop; the connections it accepted are its own tasks and end with it.
     task: tauri::async_runtime::JoinHandle<()>,
 }
 
 static FORWARDS: LazyLock<Mutex<HashMap<String, Forward>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn forwards() -> std::sync::MutexGuard<'static, HashMap<String, Forward>> {
+    FORWARDS.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -457,6 +465,37 @@ pub struct ForwardInfo {
     /// The URL with its host replaced by the local port.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub local_url: Option<String>,
+    /// The API pane it belongs to (in an SSH pane's list).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pane_id: Option<String>,
+    /// That pane's session label.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+/// Accepts on `listener` and connects each client to `host:port` through `connector`. The
+/// connections live in a `JoinSet` owned by this future: aborting it (stopping the forward,
+/// closing the pane) ends them too, not only the accept loop.
+async fn serve_forward(listener: tokio::net::TcpListener, connector: Arc<dyn nexterm_api::net::Connector>, host: String, port: u16) {
+    let mut conns = tokio::task::JoinSet::new();
+    loop {
+        tokio::select! {
+            accepted = listener.accept() => {
+                let Ok((mut sock, _)) = accepted else { break };
+                let connector = Arc::clone(&connector);
+                let host = host.clone();
+                conns.spawn(async move {
+                    if let Ok(d) = connector.dial(&host, port).await {
+                        let mut remote = d.stream;
+                        let _ = sock.set_nodelay(true);
+                        let _ = tokio::io::copy_bidirectional(&mut sock, &mut remote).await;
+                    }
+                });
+            }
+            // Reap finished connections so the set does not grow.
+            Some(_) = conns.join_next(), if !conns.is_empty() => {}
+        }
+    }
 }
 
 /// Forwards 127.0.0.1:<random port> to the URL's host and port through the pane's route
@@ -470,53 +509,106 @@ pub async fn api_forward_start(app: AppHandle, ctx: State<'_, AppContext>, insta
     let connector = ctx.apis.connector(&instance_id, sink).await.map_err(|e| format!("无法建立网络路由：{e:#}"))?;
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.map_err(|e| format!("无法监听本地端口：{e}"))?;
     let local_port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    let (h, p) = (host.clone(), port);
-    let task = tauri::async_runtime::spawn(async move {
-        while let Ok((mut sock, _)) = listener.accept().await {
-            let connector = Arc::clone(&connector);
-            let h = h.clone();
-            tokio::spawn(async move {
-                if let Ok(d) = connector.dial(&h, p).await {
-                    let mut remote = d.stream;
-                    let _ = sock.set_nodelay(true);
-                    let _ = tokio::io::copy_bidirectional(&mut sock, &mut remote).await;
-                }
-            });
-        }
-    });
+    let task = tauri::async_runtime::spawn(serve_forward(listener, connector, host.clone(), port));
     let id = uuid::Uuid::new_v4().simple().to_string();
     let target = format!("{host}:{port}");
     let mut local = parsed.clone();
     let _ = local.set_host(Some("127.0.0.1"));
     let _ = local.set_port(Some(local_port));
-    FORWARDS.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), Forward { instance_id, target: target.clone(), port: local_port, task });
-    Ok(ForwardInfo { id, target, local_port, local_url: Some(local.to_string()) })
+    let ssh = ctx.apis.route_ssh(&instance_id);
+    forwards().insert(id.clone(), Forward { instance_id, target: target.clone(), port: local_port, ssh, task });
+    Ok(ForwardInfo { id, target, local_port, local_url: Some(local.to_string()), pane_id: None, source: None })
 }
 
 #[tauri::command]
 pub fn api_forward_list(instance_id: String) -> Vec<ForwardInfo> {
-    FORWARDS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+    forwards()
         .iter()
         .filter(|(_, f)| f.instance_id == instance_id)
-        .map(|(id, f)| ForwardInfo { id: id.clone(), target: f.target.clone(), local_port: f.port, local_url: None })
+        .map(|(id, f)| ForwardInfo { id: id.clone(), target: f.target.clone(), local_port: f.port, local_url: None, pane_id: None, source: None })
         .collect()
+}
+
+/// The forwards of API panes whose route goes through the SSH pane `instance_id` (or its saved
+/// session `session_id`), for that pane's port forward panel.
+#[tauri::command]
+pub fn api_forward_list_ssh(ctx: State<'_, AppContext>, instance_id: String, session_id: Option<String>) -> Vec<ForwardInfo> {
+    let session_id = session_id.filter(|s| !s.trim().is_empty());
+    let mut list: Vec<ForwardInfo> = forwards()
+        .iter()
+        .filter(|(_, f)| f.ssh.pane.as_deref() == Some(instance_id.as_str()) || (session_id.is_some() && f.ssh.session == session_id))
+        .map(|(id, f)| ForwardInfo {
+            id: id.clone(),
+            target: f.target.clone(),
+            local_port: f.port,
+            local_url: None,
+            pane_id: Some(f.instance_id.clone()),
+            source: None,
+        })
+        .collect();
+    for f in &mut list {
+        f.source = f.pane_id.as_deref().and_then(|p| ctx.apis.pane_session(p)).map(|s| s.label);
+    }
+    list.sort_by_key(|f| f.local_port);
+    list
 }
 
 #[tauri::command]
 pub fn api_forward_stop(id: String) {
-    if let Some(f) = FORWARDS.lock().unwrap_or_else(|e| e.into_inner()).remove(&id) {
+    if let Some(f) = forwards().remove(&id) {
         f.task.abort();
     }
 }
 
 fn stop_pane_forwards(instance_id: &str) {
-    let mut map = FORWARDS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut map = forwards();
     let ids: Vec<String> = map.iter().filter(|(_, f)| f.instance_id == instance_id).map(|(k, _)| k.clone()).collect();
     for id in ids {
         if let Some(f) = map.remove(&id) {
             f.task.abort();
         }
+    }
+}
+
+#[cfg(test)]
+mod forward_tests {
+    use super::*;
+    use nexterm_api::net::{Connector, DirectConnector};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// Stopping a forward ends the connections it already made, not only new ones.
+    #[tokio::test]
+    async fn stopping_a_forward_closes_its_open_connections() {
+        // An echo server standing in for the remote service.
+        let server = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let server_port = server.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = server.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 64];
+                    while let Ok(n) = s.read(&mut buf).await {
+                        if n == 0 || s.write_all(&buf[..n]).await.is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let local = listener.local_addr().unwrap().port();
+        let connector: Arc<dyn Connector> = Arc::new(DirectConnector::default());
+        let task = tokio::spawn(serve_forward(listener, connector, "127.0.0.1".into(), server_port));
+
+        let mut client = tokio::net::TcpStream::connect(("127.0.0.1", local)).await.unwrap();
+        client.write_all(b"ping").await.unwrap();
+        let mut buf = [0u8; 4];
+        client.read_exact(&mut buf).await.unwrap();
+        assert_eq!(&buf, b"ping");
+
+        task.abort();
+        let _ = task.await;
+        // The established connection is closed: reading ends (EOF or reset) instead of hanging.
+        let read = tokio::time::timeout(Duration::from_secs(5), client.read(&mut buf)).await.expect("the connection stayed open");
+        assert!(matches!(read, Ok(0) | Err(_)));
     }
 }
