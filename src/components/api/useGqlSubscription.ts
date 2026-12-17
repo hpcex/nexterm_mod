@@ -33,6 +33,8 @@ export function useGqlSubscription(): GqlSubscription {
   const [startedAt, setStartedAt] = useState(0);
   const [ended, setEnded] = useState("");
   const conn = useRef<string | null>(null);
+  // The handshake in progress, so stopping cancels it.
+  const connecting = useRef<string | null>(null);
   const gen = useRef(0);
   const buffer = useRef<LiveEvent[]>([]);
   const frame = useRef(0);
@@ -58,10 +60,13 @@ export function useGqlSubscription(): GqlSubscription {
   );
 
   const close = useCallback((id: string | null) => {
+    const c = connecting.current;
+    connecting.current = null;
+    if (c) void apiBackend.cancel(pane.paneId, c).catch(() => undefined);
     if (!id) return;
     void apiBackend.wsSend(id, "json", completeMessage(SUB_ID)).catch(() => undefined);
     void apiBackend.wsClose(id, 1000, "").catch(() => undefined);
-  }, []);
+  }, [pane.paneId]);
 
   useEffect(
     () => () => {
@@ -125,8 +130,11 @@ export function useGqlSubscription(): GqlSubscription {
             return;
         }
       };
+      const connectId = `gql-${g}-${Date.now().toString(36)}`;
+      connecting.current = connectId;
       try {
-        const r = await apiBackend.wsConnect(pane.paneId, { root: pane.root, path, item: subscriptionItem(doc), environment: pane.environment || undefined }, onEvent);
+        const r = await apiBackend.wsConnect(pane.paneId, { root: pane.root, path, item: subscriptionItem(doc), environment: pane.environment || undefined, connectId }, onEvent);
+        if (connecting.current === connectId) connecting.current = null;
         if (g !== gen.current) {
           void apiBackend.wsClose(r.id, 1000, "").catch(() => undefined);
           return;
@@ -135,6 +143,7 @@ export function useGqlSubscription(): GqlSubscription {
         if (r.info.subprotocol && r.info.subprotocol !== "graphql-transport-ws") push("error", `subprotocol: ${r.info.subprotocol}`);
         await apiBackend.wsSend(r.id, "json", connectionInit());
       } catch (e) {
+        if (connecting.current === connectId) connecting.current = null;
         if (g !== gen.current) return;
         setEnded(String(e));
         setState("closed");

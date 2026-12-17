@@ -228,6 +228,8 @@ export interface ApiSendArgs {
   item?: ApiJson;
   environment?: string;
   requestId?: string;
+  /** gRPC / WebSocket: `cancel(instanceId, connectId)` gives up the call while it is being set up. */
+  connectId?: string;
 }
 
 export interface ApiVariable {
@@ -323,6 +325,12 @@ export type ApiGrpcEvent =
   | { type: "message"; json: unknown; size: number }
   | ({ type: "trailers" } & ApiGrpcStatus)
   | { type: "error"; message: string };
+
+/** What a gRPC / WebSocket send put on the wire: `{{var}}` filled in (base64 for binary frames). */
+export interface ApiSent {
+  text: string;
+  size: number;
+}
 
 export interface ApiWsConnectInfo {
   url: string;

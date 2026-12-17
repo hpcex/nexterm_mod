@@ -99,15 +99,24 @@ export const GrpcEditor: React.FC<RequestEditorProps> = ({ path, visible, onDirt
   /** The call that got its final event (trailers / error). */
   const endedGen = useRef(-1);
   const mounted = useRef(true);
+  // The start in progress, so giving up cancels the connection being made.
+  const connecting = useRef<string | undefined>(undefined);
+  const abandonStart = () => {
+    const c = connecting.current;
+    connecting.current = undefined;
+    if (c) void apiBackend.cancel(pane.paneId, c).catch(() => undefined);
+  };
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
       gen.current++;
+      abandonStart();
       const id = callId.current;
       callId.current = undefined;
       if (id) void apiBackend.grpcCancel(id).catch(() => undefined);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const doc = d.doc ?? {};
@@ -252,8 +261,8 @@ export const GrpcEditor: React.FC<RequestEditorProps> = ({ path, visible, onDirt
   /** Sends one message of the call; false when it failed (logged). */
   const sendText = async (id: string, g: number, text: string): Promise<boolean> => {
     try {
-      const size = await apiBackend.grpcSend(id, text);
-      if (g === gen.current) push(logEntry({ kind: "sent", format: "text", text, size }));
+      const sent = await apiBackend.grpcSend(id, text);
+      if (g === gen.current) push(logEntry({ kind: "sent", format: "text", text: sent.text, size: sent.size }));
       return true;
     } catch (e) {
       if (g === gen.current) push(logEntry({ kind: "error", text: String(e) }), true);
@@ -288,13 +297,17 @@ export const GrpcEditor: React.FC<RequestEditorProps> = ({ path, visible, onDirt
     }
     const isStream = clientStreams(callKind);
     let id: string;
+    const connectId = `grpc-${g}-${Date.now().toString(36)}`;
+    connecting.current = connectId;
     try {
-      id = (await apiBackend.grpcStart(pane.paneId, args(), (ev) => onEvent(g, ev))).id;
+      id = (await apiBackend.grpcStart(pane.paneId, { ...args(), connectId }, (ev) => onEvent(g, ev))).id;
     } catch (e) {
       if (g !== gen.current) return;
       setCall((c) => ({ ...c, phase: "done", error: String(e), endedAt: Date.now() }));
       push(logEntry({ kind: "error", text: String(e) }), true);
       return;
+    } finally {
+      if (connecting.current === connectId) connecting.current = undefined;
     }
     if (g !== gen.current || !mounted.current) {
       void apiBackend.grpcCancel(id).catch(() => undefined);
@@ -342,8 +355,9 @@ export const GrpcEditor: React.FC<RequestEditorProps> = ({ path, visible, onDirt
 
   const cancel = () => {
     if (call.phase === "starting") {
-      // Nothing to cancel yet: the pending start cancels what it gets.
+      // Gives up the connection being made (a start that still gets through is cancelled).
       gen.current++;
+      abandonStart();
       setCall((c) => ({ ...c, phase: "done", error: t("api.grpc.cancelled"), endedAt: Date.now() }));
       return;
     }

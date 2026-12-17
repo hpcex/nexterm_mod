@@ -68,6 +68,22 @@ pub struct StreamArgs {
     pub item: Option<Value>,
     #[serde(default)]
     pub environment: Option<String>,
+    /// Lets `api_cancel(instance_id, connect_id)` give up a call / connection still being set up.
+    #[serde(default)]
+    pub connect_id: Option<String>,
+}
+
+/// Runs the setup of a call or connection; `api_cancel` with the args' `connect_id` abandons it
+/// (dropping the half-open connection) instead of leaving it to finish in the background.
+async fn cancellable<T>(ctx: &AppContext, instance_id: &str, args: &StreamArgs, fut: impl std::future::Future<Output = Result<T, String>>) -> Result<T, String> {
+    let Some(cid) = args.connect_id.as_deref() else { return fut.await };
+    let token = ctx.apis.start(instance_id, cid);
+    let r = tokio::select! {
+        r = fut => r,
+        _ = token.cancelled() => Err("已取消".into()),
+    };
+    ctx.apis.finish(instance_id, cid);
+    r
 }
 
 /// Variables, interpolated block of the request, and the headers its auth adds.
@@ -236,28 +252,10 @@ pub struct StreamStarted {
 /// `events`. Messages are sent with `api_grpc_send`.
 #[tauri::command]
 pub async fn api_grpc_start(app: AppHandle, ctx: State<'_, AppContext>, instance_id: String, args: StreamArgs, events: Channel<Value>) -> Result<StreamStarted, String> {
-    let r = resolve(&app, &ctx, &args, "grpc").await?;
-    let url = r.block.get("url").and_then(Value::as_str).unwrap_or("").to_string();
-    let method = r.block.get("method").and_then(Value::as_str).unwrap_or("").to_string();
-    if method.trim().is_empty() {
-        return Err("请先选择方法".into());
-    }
-    let target = GrpcTarget::parse(&url).map_err(|e| format!("{e:#}"))?;
-    let pool = match pool_of(&instance_id, &args.path) {
-        Some(p) => p,
-        None => {
-            api_grpc_describe(app.clone(), ctx.clone(), instance_id.clone(), StreamArgs { root: args.root.clone(), path: args.path.clone(), item: args.item.clone(), environment: args.environment.clone() }, None).await?;
-            pool_of(&instance_id, &args.path).ok_or("无法获取服务描述")?
-        }
-    };
-    let sink: Arc<dyn TerminalSink> = Arc::new(TauriSink { app: app.clone() });
-    let connector = ctx.apis.connector(&instance_id, sink).await.map_err(|e| format!("无法建立网络路由：{e:#}"))?;
-    let timeout = r.settings.get("timeout").and_then(Value::as_u64).filter(|t| *t > 0).map(Duration::from_millis);
-    let opts = CallOptions { tls: tls_options(&ctx, &r, &target.host, args.environment.as_deref())?, deadline: timeout, ..Default::default() };
-    let call = grpc::start_call(connector, &target, &pool, &method, r.headers.clone(), opts).await.map_err(|e| format!("{e:#}"))?;
+    let (call, vars) = cancellable(&ctx, &instance_id, &args, grpc_open(&app, ctx.clone(), &instance_id, &args)).await?;
     let (sender, mut stream) = call.split();
     let id = uuid::Uuid::new_v4().simple().to_string();
-    streams().insert(id.clone(), Entry { instance_id: instance_id.clone(), handle: Handle::Grpc { sender, vars: r.vars } });
+    streams().insert(id.clone(), Entry { instance_id: instance_id.clone(), handle: Handle::Grpc { sender, vars } });
     let done_id = id.clone();
     tauri::async_runtime::spawn(async move {
         while let Some(ev) = stream.next().await {
@@ -271,6 +269,31 @@ pub async fn api_grpc_start(app: AppHandle, ctx: State<'_, AppContext>, instance
     Ok(StreamStarted { id })
 }
 
+/// Resolves the request and opens the call: the call and the variables later messages use.
+async fn grpc_open(app: &AppHandle, ctx: State<'_, AppContext>, instance_id: &str, args: &StreamArgs) -> Result<(grpc::GrpcCall, Value), String> {
+    let r = resolve(app, &ctx, args, "grpc").await?;
+    let url = r.block.get("url").and_then(Value::as_str).unwrap_or("").to_string();
+    let method = r.block.get("method").and_then(Value::as_str).unwrap_or("").to_string();
+    if method.trim().is_empty() {
+        return Err("请先选择方法".into());
+    }
+    let target = GrpcTarget::parse(&url).map_err(|e| format!("{e:#}"))?;
+    let pool = match pool_of(instance_id, &args.path) {
+        Some(p) => p,
+        None => {
+            let describe = StreamArgs { root: args.root.clone(), path: args.path.clone(), item: args.item.clone(), environment: args.environment.clone(), connect_id: None };
+            api_grpc_describe(app.clone(), ctx.clone(), instance_id.to_string(), describe, None).await?;
+            pool_of(instance_id, &args.path).ok_or("无法获取服务描述")?
+        }
+    };
+    let sink: Arc<dyn TerminalSink> = Arc::new(TauriSink { app: app.clone() });
+    let connector = ctx.apis.connector(instance_id, sink).await.map_err(|e| format!("无法建立网络路由：{e:#}"))?;
+    let timeout = r.settings.get("timeout").and_then(Value::as_u64).filter(|t| *t > 0).map(Duration::from_millis);
+    let opts = CallOptions { tls: tls_options(&ctx, &r, &target.host, args.environment.as_deref())?, deadline: timeout, ..Default::default() };
+    let call = grpc::start_call(connector, &target, &pool, &method, r.headers.clone(), opts).await.map_err(|e| format!("{e:#}"))?;
+    Ok((call, r.vars))
+}
+
 fn grpc_sender(id: &str) -> Result<(CallSender, Value), String> {
     match streams().get(id).map(|e| &e.handle) {
         Some(Handle::Grpc { sender, vars }) => Ok((sender.clone(), vars.clone())),
@@ -278,11 +301,20 @@ fn grpc_sender(id: &str) -> Result<(CallSender, Value), String> {
     }
 }
 
+/// What a send actually put on the wire: the message after `{{var}}` substitution (base64 for
+/// binary WebSocket frames) and its size in bytes, so the message log shows the filled-in values.
+#[derive(Serialize)]
+pub struct Sent {
+    pub text: String,
+    pub size: usize,
+}
+
 #[tauri::command]
-pub async fn api_grpc_send(id: String, message: String) -> Result<usize, String> {
+pub async fn api_grpc_send(id: String, message: String) -> Result<Sent, String> {
     let (sender, vars) = grpc_sender(&id)?;
     let text = Interpolator::from_value(vars).interpolate_json(&message);
-    sender.send(&text).await.map_err(|e| format!("{e:#}"))
+    let size = sender.send(&text).await.map_err(|e| format!("{e:#}"))?;
+    Ok(Sent { text, size })
 }
 
 #[tauri::command]
@@ -310,11 +342,31 @@ pub struct WsStarted {
 
 #[tauri::command]
 pub async fn api_ws_connect(app: AppHandle, ctx: State<'_, AppContext>, instance_id: String, args: StreamArgs, events: Channel<Value>) -> Result<WsStarted, String> {
-    let r = resolve(&app, &ctx, &args, "websocket").await?;
+    let (conn, vars) = cancellable(&ctx, &instance_id, &args, ws_open(&app, &ctx, &instance_id, &args)).await?;
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let ws::WsConnection { info, sender, events: mut incoming } = conn;
+    streams().insert(id.clone(), Entry { instance_id, handle: Handle::Ws { sender, vars } });
+    let done_id = id.clone();
+    tauri::async_runtime::spawn(async move {
+        while let Some(ev) = incoming.recv().await {
+            let last = matches!(ev, ws::WsEvent::Closed { .. });
+            if events.send(serde_json::to_value(&ev).unwrap_or(Value::Null)).is_err() || last {
+                break;
+            }
+        }
+        streams().remove(&done_id);
+    });
+    Ok(WsStarted { id, info })
+}
+
+/// Resolves the request and completes the handshake: the connection and the variables later
+/// messages use.
+async fn ws_open(app: &AppHandle, ctx: &AppContext, instance_id: &str, args: &StreamArgs) -> Result<(ws::WsConnection, Value), String> {
+    let r = resolve(app, ctx, args, "websocket").await?;
     let url = r.block.get("url").and_then(Value::as_str).unwrap_or("").to_string();
     let parsed = ws::normalize_url(&url).map_err(|e| format!("{e:#}"))?;
     let host = parsed.host_str().unwrap_or("").to_string();
-    let tls = tls_options(&ctx, &r, &host, args.environment.as_deref())?;
+    let tls = tls_options(ctx, &r, &host, args.environment.as_deref())?;
     let ms = |k: &str| r.settings.get(k).and_then(Value::as_u64).filter(|t| *t > 0).map(Duration::from_millis);
     let mut headers = r.headers.clone();
     // Sec-WebSocket-Protocol from the headers table becomes the offered subprotocols.
@@ -333,22 +385,9 @@ pub async fn api_ws_connect(app: AppHandle, ctx: State<'_, AppContext>, instance
     }
     let opts = WsOptions { headers, subprotocols, insecure: tls.insecure, roots: tls.roots, identities, timeout: ms("timeout").or(Some(Duration::from_secs(30))), keepalive: ms("keepAliveInterval") };
     let sink: Arc<dyn TerminalSink> = Arc::new(TauriSink { app: app.clone() });
-    let connector = ctx.apis.connector(&instance_id, sink).await.map_err(|e| format!("无法建立网络路由：{e:#}"))?;
+    let connector = ctx.apis.connector(instance_id, sink).await.map_err(|e| format!("无法建立网络路由：{e:#}"))?;
     let conn = ws::connect(connector, parsed.as_str(), opts).await.map_err(|e| format!("{e:#}"))?;
-    let id = uuid::Uuid::new_v4().simple().to_string();
-    let ws::WsConnection { info, sender, events: mut incoming } = conn;
-    streams().insert(id.clone(), Entry { instance_id, handle: Handle::Ws { sender, vars: r.vars } });
-    let done_id = id.clone();
-    tauri::async_runtime::spawn(async move {
-        while let Some(ev) = incoming.recv().await {
-            let last = matches!(ev, ws::WsEvent::Closed { .. });
-            if events.send(serde_json::to_value(&ev).unwrap_or(Value::Null)).is_err() || last {
-                break;
-            }
-        }
-        streams().remove(&done_id);
-    });
-    Ok(WsStarted { id, info })
+    Ok((conn, r.vars))
 }
 
 fn ws_sender(id: &str) -> Result<(WsSender, Value), String> {
@@ -361,18 +400,23 @@ fn ws_sender(id: &str) -> Result<(WsSender, Value), String> {
 /// `kind`: text, json, xml (interpolated as text, JSON-escaping dynamic values for json) or
 /// binary (`data` is base64).
 #[tauri::command]
-pub fn api_ws_send(id: String, kind: String, data: String) -> Result<(), String> {
+pub fn api_ws_send(id: String, kind: String, data: String) -> Result<Sent, String> {
     use base64::Engine;
     let (sender, vars) = ws_sender(&id)?;
     let mut interp = Interpolator::from_value(vars);
-    match kind.as_str() {
+    let text = match kind.as_str() {
         "binary" => {
-            let bytes = base64::engine::general_purpose::STANDARD.decode(data.trim()).map_err(|_| "二进制消息不是合法的 base64".to_string())?;
-            sender.send_binary(bytes).map_err(|e| format!("{e:#}"))
+            let text = data.trim().to_string();
+            let bytes = base64::engine::general_purpose::STANDARD.decode(&text).map_err(|_| "二进制消息不是合法的 base64".to_string())?;
+            let size = bytes.len();
+            sender.send_binary(bytes).map_err(|e| format!("{e:#}"))?;
+            return Ok(Sent { text, size });
         }
-        "json" => sender.send_text(&interp.interpolate_json(&data)).map_err(|e| format!("{e:#}")),
-        _ => sender.send_text(&interp.interpolate(&data)).map_err(|e| format!("{e:#}")),
-    }
+        "json" => interp.interpolate_json(&data),
+        _ => interp.interpolate(&data),
+    };
+    sender.send_text(&text).map_err(|e| format!("{e:#}"))?;
+    Ok(Sent { size: text.len(), text })
 }
 
 #[tauri::command]

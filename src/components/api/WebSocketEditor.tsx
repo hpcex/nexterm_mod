@@ -69,15 +69,24 @@ export const WebSocketEditor: React.FC<RequestEditorProps> = ({ path, visible, o
   const connId = useRef<string | undefined>(undefined);
   const closedGen = useRef(-1);
   const mounted = useRef(true);
+  // The handshake in progress, so giving up cancels it.
+  const connecting = useRef<string | undefined>(undefined);
+  const abandonConnect = () => {
+    const c = connecting.current;
+    connecting.current = undefined;
+    if (c) void apiBackend.cancel(pane.paneId, c).catch(() => undefined);
+  };
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
       gen.current++;
+      abandonConnect();
       const id = connId.current;
       connId.current = undefined;
       if (id) void apiBackend.wsClose(id, 1001, "").catch(() => undefined);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const doc = d.doc ?? {};
@@ -118,8 +127,10 @@ export const WebSocketEditor: React.FC<RequestEditorProps> = ({ path, visible, o
     if (!(await confirmProtected(t("api.ws.protectedMessage", { env: pane.environment }), t("api.ws.connect")))) return;
     const g = ++gen.current;
     setConn({ phase: "connecting" });
+    const connectId = `ws-${g}-${Date.now().toString(36)}`;
+    connecting.current = connectId;
     try {
-      const r = await apiBackend.wsConnect(pane.paneId, { root: pane.root, path, item: d.doc, environment: pane.environment || undefined }, (ev) => onEvent(g, ev));
+      const r = await apiBackend.wsConnect(pane.paneId, { root: pane.root, path, item: d.doc, environment: pane.environment || undefined, connectId }, (ev) => onEvent(g, ev));
       if (g !== gen.current || !mounted.current) {
         // Given up while connecting (or the tab closed).
         void apiBackend.wsClose(r.id, 1000, "").catch(() => undefined);
@@ -133,13 +144,16 @@ export const WebSocketEditor: React.FC<RequestEditorProps> = ({ path, visible, o
       if (g !== gen.current) return;
       setConn({ phase: "failed", error: String(e) });
       push(logEntry({ kind: "error", text: String(e) }), true);
+    } finally {
+      if (connecting.current === connectId) connecting.current = undefined;
     }
   };
 
   const disconnect = () => {
     if (conn.phase === "connecting") {
-      // The pending connect closes what it gets.
+      // Gives up the handshake (a connection that still gets through is closed).
       gen.current++;
+      abandonConnect();
       setConn({ phase: "idle" });
       return;
     }
@@ -166,8 +180,8 @@ export const WebSocketEditor: React.FC<RequestEditorProps> = ({ path, visible, o
       return;
     }
     try {
-      await apiBackend.wsSend(id, p.kind, p.data);
-      push(logEntry({ kind: "sent", format: p.kind === "binary" ? "binary" : "text", text: p.data, size: p.size }));
+      const sent = await apiBackend.wsSend(id, p.kind, p.data);
+      push(logEntry({ kind: "sent", format: p.kind === "binary" ? "binary" : "text", text: sent.text, size: sent.size }));
     } catch (e) {
       push(logEntry({ kind: "error", text: String(e) }), true);
     }
