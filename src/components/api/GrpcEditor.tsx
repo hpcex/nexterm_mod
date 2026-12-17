@@ -58,6 +58,7 @@ import { useRequestActions, useRequestDocument, useRequestSplit } from "./useReq
 import { useRequestVars } from "./useRequestVars";
 import { VarInput } from "./VarInput";
 import { RequestProxySettings } from "./RequestProxySettings";
+import { requestSettingsArg } from "../../utils/apiUx";
 import { routeText } from "../../utils/apiRoute";
 import "../../styles/api-streams.css";
 
@@ -189,7 +190,9 @@ export const GrpcEditor: React.FC<RequestEditorProps> = (props) => {
       return isObject(n.settings) && !Object.keys(n.settings).length ? setIn(n, ["settings"], undefined) : n;
     });
   const inherited = useInheritedAuth(sub === "auth", grpc.auth, path);
-  const args = () => ({ root: pane.root, path, item: d.doc ?? undefined, environment: pane.environment || undefined });
+  // An unsaved request's own proxy goes with every command (else nexterm.json's by path).
+  const own = requestSettingsArg(props.draft);
+  const args = () => ({ root: pane.root, path, item: d.doc ?? undefined, environment: pane.environment || undefined, requestSettings: own });
   const docRef = useRef(d.doc);
   docRef.current = d.doc;
 
@@ -202,7 +205,7 @@ export const GrpcEditor: React.FC<RequestEditorProps> = (props) => {
     setDescribing(true);
     setDescError("");
     try {
-      const r = await apiBackend.grpcDescribe(pane.paneId, { root: pane.root, path, item: docRef.current, environment: pane.environment || undefined }, src);
+      const r = await apiBackend.grpcDescribe(pane.paneId, { root: pane.root, path, item: docRef.current, environment: pane.environment || undefined, requestSettings: own }, src);
       if (seq === describeSeq.current && mounted.current) setDesc(r);
       return r;
     } catch (e) {
@@ -505,10 +508,10 @@ export const GrpcEditor: React.FC<RequestEditorProps> = (props) => {
           <button type="button" className="btn-ghost btn-sm" title={`${t("apiUx.save.saveAs")} (Ctrl+Shift+S)`} onClick={actions.saveAs}>
             <CopyPlus size={13} />
           </button>
-          <button type="button" className="btn-ghost btn-sm" title={t("apiLinks.command.copyGrpcurl")} onClick={() => pane.copyCommand(path, "grpc", d.doc ?? undefined)}>
+          <button type="button" className="btn-ghost btn-sm" title={t("apiLinks.command.copyGrpcurl")} onClick={() => pane.copyCommand(path, "grpc", d.doc ?? undefined, own)}>
             <Copy size={13} />
           </button>
-          <button type="button" className="btn-ghost btn-sm" title={pane.runInTerminalLabel} onClick={() => pane.runInTerminal(path, "grpc", d.doc ?? undefined)}>
+          <button type="button" className="btn-ghost btn-sm" title={pane.runInTerminalLabel} onClick={() => pane.runInTerminal(path, "grpc", d.doc ?? undefined, own)}>
             <TerminalSquare size={13} />
           </button>
         </div>
@@ -633,7 +636,7 @@ export const GrpcEditor: React.FC<RequestEditorProps> = (props) => {
                     </div>
                   </div>
                   <TagsSetting tags={tags} readOnly={ro} onChange={(next) => update((x) => setList(x, ["info", "tags"], next))} />
-                  <RequestProxySettings path={path} readOnly={ro} unsaved={actions.unsaved} />
+                  <RequestProxySettings path={path} readOnly={ro} draft={props.draft} />
                 </div>
               )}
               {sub === "docs" && <DocsEditor value={str(doc.docs)} onChange={(text) => update((x) => setIn(x, ["docs"], text.trim() ? text : undefined))} readOnly={ro} />}

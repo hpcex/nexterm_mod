@@ -8,13 +8,17 @@ import { bashQuote, cmdQuote } from "./apiExport/snippets";
 
 export type RequestProxyMode = "inherit" | "direct" | "custom";
 
-/** The request's setting in the `requestProxies` map; null: inherit (no entry or an unknown one). */
-export function requestProxyOf(map: unknown, path: string): ApiRequestProxy | null {
-  const v = isObject(map) ? map[path] : undefined;
+/** A proxy setting as stored (an entry of `requestProxies`, an unsaved request's own); null: inherit (none or an unknown one). */
+export function parseRequestProxy(v: unknown): ApiRequestProxy | null {
   if (!isObject(v)) return null;
   if (v.mode === "direct") return { mode: "direct" };
   if (v.mode === "custom") return { mode: "custom", config: isObject(v.config) ? (v.config as ApiProxyConnection) : {} };
   return null;
+}
+
+/** The request's setting in the `requestProxies` map; null: inherit (no entry or an unknown one). */
+export function requestProxyOf(map: unknown, path: string): ApiRequestProxy | null {
+  return parseRequestProxy(isObject(map) ? map[path] : undefined);
 }
 
 export function requestProxyMode(map: unknown, path: string): RequestProxyMode {

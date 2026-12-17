@@ -408,6 +408,45 @@ async fn a_request_is_sent_through_its_own_proxy() {
 }
 
 #[tokio::test]
+async fn settings_given_with_the_request_win_over_nexterm_json() {
+    use crate::collection::{Collection, ItemKind, RequestSettings};
+    use crate::run::{item_context, run_http, RunInput, ScriptSetup};
+    let server = http_server().await;
+    let (proxy_port, seen) = connect_proxy(server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let c = Collection::create(dir.path().join("c"), "T").unwrap();
+    // nexterm.json has "no proxy" for the path (a saved request there, say).
+    let rel = c.create_request("", "r", ItemKind::Http).unwrap();
+    c.write(&rel, &json!({ "http": { "url": format!("http://127.0.0.1:{server}/ping") } }), None).unwrap();
+    let mut s = c.settings();
+    s.extra.insert(REQUEST_PROXIES.into(), json!({ rel.clone(): { "mode": "direct" } }));
+    c.save_settings(&s).unwrap();
+    let send = |own: Option<RequestSettings>| {
+        let mut client = ClientConfig::new(Arc::new(crate::net::DirectConnector::default()));
+        client.request_proxy = RequestProxyPolicy::Apply;
+        let script = ScriptSetup { path: rel.clone(), request_settings: own, ..Default::default() };
+        run_http(RunInput { ctx: item_context(&c, &rel, None).unwrap(), scopes: Scopes::default(), client, auth: Default::default(), script })
+    };
+    let route_of = |out: &crate::run::RunOutput| serde_json::from_str::<Value>(&out.summary.timeline[0].route).unwrap();
+    // None given: nexterm.json's.
+    let out = send(None).await;
+    assert_eq!(out.summary.status, Some(200), "{:?}", out.summary.error);
+    assert_eq!(route_of(&out)["kind"], "noProxy");
+    assert!(seen.lock().unwrap().is_empty());
+    // Given with the request (an unsaved request's own): those, not nexterm.json's.
+    let own = RequestSettings { proxy: Some(json!({ "mode": "custom", "config": { "protocol": "http", "hostname": "127.0.0.1", "port": proxy_port } })), insecure_tls: None };
+    let out = send(Some(own)).await;
+    assert_eq!(out.summary.status, Some(200), "{:?}", out.summary.error);
+    assert_eq!(seen.lock().unwrap().clone(), [format!("127.0.0.1:{server}")]);
+    assert_eq!(route_of(&out), json!({ "kind": "requestProxy", "type": "http", "host": "127.0.0.1", "port": proxy_port }));
+    // Given as inherit: neither its proxy nor nexterm.json's "no proxy".
+    let out = send(Some(RequestSettings::default())).await;
+    assert_eq!(out.summary.status, Some(200), "{:?}", out.summary.error);
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    assert_eq!(out.summary.timeline[0].route, crate::net::DirectConnector::default().describe());
+}
+
+#[tokio::test]
 async fn a_pre_request_script_may_set_the_proxy_variables() {
     use crate::collection::{Collection, ItemKind};
     use crate::run::{item_context, run_http, RunInput, ScriptSetup};

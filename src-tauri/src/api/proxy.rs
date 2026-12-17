@@ -4,10 +4,15 @@
 //! from the editors, server reflection, their token requests, "open in browser"), what
 //! "inherit" means for a pane (shown in the request's settings), and a request's proxy for "copy
 //! as command" / "run in terminal".
+//!
+//! An unsaved request has no entry in `nexterm.json` yet: the pane sends its own settings with
+//! each command (`requestSettings` of the args), and they win over `nexterm.json` for that call
+//! ([`own_settings`]); the trust rules are the same.
 
 use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
+use nexterm_api::collection::RequestSettings;
 use nexterm_api::net::Connector;
 use nexterm_api::proxy::{self, ProxySpec, RequestProxy, RequestProxyPolicy};
 use nexterm_api::vars::{Interpolator, Scopes};
@@ -28,12 +33,17 @@ pub fn policy(state: &CollectionState) -> RequestProxyPolicy {
     }
 }
 
-/// The pane's connector with the proxy setting of the request at `path` applied (variables from
-/// `scopes`, the request's).
-pub async fn request_connector(apis: &ApiManager, instance_id: &str, sink: Arc<dyn TerminalSink>, state: &CollectionState, path: &str, scopes: &Scopes) -> Result<Arc<dyn Connector>> {
+/// A request's own settings: `given` with the call (an unsaved request's, which `nexterm.json`
+/// does not have yet), else `nexterm.json`'s for `path`.
+pub fn own_settings(state: &CollectionState, path: &str, given: Option<&RequestSettings>) -> RequestSettings {
+    given.cloned().unwrap_or_else(|| RequestSettings::of_path(state.collection.root(), path))
+}
+
+/// The pane's connector with a request's own proxy setting (`own`, see [`own_settings`]) applied
+/// (variables from `scopes`, the request's).
+pub async fn request_connector(apis: &ApiManager, instance_id: &str, sink: Arc<dyn TerminalSink>, state: &CollectionState, own: &RequestSettings, scopes: &Scopes) -> Result<Arc<dyn Connector>> {
     let base = apis.connector(instance_id, sink).await.map_err(|e| anyhow!("无法建立网络路由：{e:#}"))?;
-    let setting = proxy::request_proxy(state.collection.root(), path);
-    proxy::request_connector(&base, &setting, policy(state), scopes)
+    proxy::request_connector(&base, &own.proxy(), policy(state), scopes)
 }
 
 /// A request's proxy for its command line (`--proxy` for curl ...).
@@ -64,10 +74,11 @@ impl From<ProxySpec> for CommandProxy {
     }
 }
 
-/// The proxy setting of the request at `path` as a command takes it, and variables it uses that
-/// are not defined. Its own proxy only for a trusted collection; a broken setting gives none.
-pub fn command_proxy(state: &CollectionState, path: &str, scopes: &Scopes) -> (Option<CommandProxy>, Vec<String>) {
-    match proxy::request_proxy(state.collection.root(), path) {
+/// A request's proxy setting (`own`, see [`own_settings`]) as a command takes it, and variables
+/// it uses that are not defined. Its own proxy only for a trusted collection; a broken setting
+/// gives none.
+pub fn command_proxy(state: &CollectionState, own: &RequestSettings, scopes: &Scopes) -> (Option<CommandProxy>, Vec<String>) {
+    match own.proxy() {
         RequestProxy::Inherit => (None, Vec::new()),
         RequestProxy::Direct => (Some(CommandProxy::Direct), Vec::new()),
         RequestProxy::Custom(_) if policy(state) != RequestProxyPolicy::Apply => (None, Vec::new()),
@@ -112,9 +123,10 @@ mod tests {
         let trusted = state("id:test");
         let mut scopes = Scopes::default();
         scopes.runtime.insert("ph".into(), json!("p.corp"));
-        assert_eq!(command_proxy(&trusted, "a.yml", &scopes), (Some(CommandProxy::Direct), vec![]));
-        assert_eq!(command_proxy(&trusted, "other.yml", &scopes), (None, vec![]));
-        let (p, missing) = command_proxy(&trusted, "b.yml", &scopes);
+        let by_path = |s: &CollectionState, p: &str| command_proxy(s, &own_settings(s, p, None), &scopes);
+        assert_eq!(by_path(&trusted, "a.yml"), (Some(CommandProxy::Direct), vec![]));
+        assert_eq!(by_path(&trusted, "other.yml"), (None, vec![]));
+        let (p, missing) = by_path(&trusted, "b.yml");
         assert_eq!(missing, ["pw"]);
         let v = serde_json::to_value(p.unwrap()).unwrap();
         assert_eq!(v["mode"], "custom");
@@ -122,8 +134,38 @@ mod tests {
         assert_eq!(v["bypass"], json!(["localhost"]));
         // Not trusted: its own proxy is not used, so the command has none.
         let untrusted = state("path:c:/somewhere");
-        assert_eq!(command_proxy(&untrusted, "b.yml", &scopes), (None, vec![]));
-        assert_eq!(command_proxy(&untrusted, "a.yml", &scopes).0, Some(CommandProxy::Direct));
+        assert_eq!(by_path(&untrusted, "b.yml"), (None, vec![]));
+        assert_eq!(by_path(&untrusted, "a.yml").0, Some(CommandProxy::Direct));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_given_with_a_call_win_over_nexterm_json() {
+        let dir = std::env::temp_dir().join(format!("nexterm-api-own-{}", uuid::Uuid::new_v4().simple()));
+        nexterm_api::collection::Collection::create(&dir, "c").unwrap();
+        std::fs::write(dir.join("nexterm.json"), json!({ "requestProxies": { "a.yml": { "mode": "direct" } }, "insecureTlsRequests": { "a.yml": true } }).to_string()).unwrap();
+        let state = CollectionState {
+            key: "id:test".into(),
+            collection: nexterm_api::collection::Collection::open(&dir).unwrap(),
+            runtime_vars: Default::default(),
+            env_overrides: Default::default(),
+            cookies: Default::default(),
+            signature: std::sync::Mutex::new(0),
+        };
+        // None given: nexterm.json's for the path.
+        let saved = own_settings(&state, "a.yml", None);
+        assert_eq!(saved.proxy(), RequestProxy::Direct);
+        assert_eq!(saved.insecure_tls, Some(true));
+        // Given (an unsaved request at a path nexterm.json happens to have): only what was given.
+        let given = RequestSettings { proxy: Some(json!({ "mode": "custom", "config": { "protocol": "http", "hostname": "draft.proxy", "port": 3128 } })), insecure_tls: None };
+        let own = own_settings(&state, "a.yml", Some(&given));
+        assert_eq!(own, given);
+        let (p, _) = command_proxy(&state, &own, &Scopes::default());
+        assert_eq!(serde_json::to_value(p.unwrap()).unwrap()["url"], "http://draft.proxy:3128");
+        // Inherit given: no proxy option, even though nexterm.json says "no proxy" for the path.
+        let inherit = own_settings(&state, "a.yml", Some(&RequestSettings::default()));
+        assert_eq!(command_proxy(&state, &inherit, &Scopes::default()), (None, vec![]));
+        assert_eq!(inherit.insecure_tls, None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

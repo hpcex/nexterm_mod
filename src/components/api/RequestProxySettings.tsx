@@ -1,14 +1,16 @@
 // A request's own proxy (`nexterm.json` `requestProxies`, `utils/apiProxy.ts`): the "Proxy"
 // section of a request's Settings tab (HTTP, GraphQL, gRPC, WebSocket), and the small mark of
-// requests that have one on their tab and tree row. Saved to nexterm.json at once (like the
-// request's certificate check), not with the request file.
+// requests that have one on their tab and tree row. A saved request's is saved to nexterm.json
+// at once (like its certificate check), not with the request file; an unsaved request keeps its
+// own with its draft until its first save writes it there.
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Unplug, Waypoints } from "lucide-react";
 import { apiBackend } from "../../services/apiBackend";
-import type { ApiNextermSettings, ApiRequestProxy, ApiRouteDesc } from "../../types/api";
+import type { ApiRequestProxy, ApiRouteDesc } from "../../types/api";
 import { PROXY_PROTOCOLS } from "../../utils/apiMore";
 import { connectionForm, connectionFromForm, connectionProblems, plainPassword, requestProxyOf, withRequestProxy, type ConnectionForm, type RequestProxyMode } from "../../utils/apiProxy";
+import { withDraftProxy, type UnsavedDraft } from "../../utils/apiUx";
 import { routeDescText } from "../../utils/apiRoute";
 import { useApiPane } from "./context";
 import "../../styles/api-proxy.css";
@@ -16,14 +18,14 @@ import "../../styles/api-proxy.css";
 const VAR_EXAMPLE = "{{proxyPassword}}";
 
 /**
- * `unsaved`: a new request not saved yet. Its proxy is kept in `nexterm.json` by path, so it can
- * only be set once the request has one (like the request's TLS setting).
+ * `draft`: a new request not saved yet. Its proxy stays with the draft (sent with each command
+ * instead of `nexterm.json`'s) and is written into `nexterm.json` by its first save.
  */
-export const RequestProxySettings: React.FC<{ path: string; readOnly?: boolean; unsaved?: boolean }> = ({ path, readOnly, unsaved }) => {
+export const RequestProxySettings: React.FC<{ path: string; readOnly?: boolean; draft?: UnsavedDraft }> = ({ path, readOnly, draft }) => {
   const { t } = useTranslation();
   const pane = useApiPane();
-  const ro = Boolean(readOnly || pane.readOnly || !path || unsaved);
-  const saved = requestProxyOf(pane.settings.requestProxies, path);
+  const ro = Boolean(readOnly || pane.readOnly);
+  const saved = draft ? (draft.settings?.proxy ?? null) : requestProxyOf(pane.settings.requestProxies, path);
   const mode: RequestProxyMode = saved?.mode ?? "inherit";
   const savedConfig = saved?.mode === "custom" ? saved.config : undefined;
   const savedKey = JSON.stringify(savedConfig ?? null);
@@ -50,6 +52,10 @@ export const RequestProxySettings: React.FC<{ path: string; readOnly?: boolean; 
   const routeName = (d: ApiRouteDesc | null) => (d ? routeDescText(t, d) : "—");
 
   const save = async (value: ApiRequestProxy | null) => {
+    if (draft) {
+      pane.updateDraft(draft.id, (d) => withDraftProxy(d, value));
+      return;
+    }
     try {
       await apiBackend.saveSettings(pane.root, { ...pane.settings, requestProxies: withRequestProxy(pane.settings.requestProxies, path, value) });
       await pane.refresh();
@@ -81,8 +87,7 @@ export const RequestProxySettings: React.FC<{ path: string; readOnly?: boolean; 
           <option value="custom">{t("apiProxy.custom")}</option>
         </select>
       </div>
-      {!path && <div className="api-proxy-help">{t("apiProxy.saveFirst")}</div>}
-      {mode === "inherit" && path && <div className="api-proxy-help">{t("apiProxy.inheritNow", { route: routeName(inherited) })}</div>}
+      {mode === "inherit" && <div className="api-proxy-help">{t("apiProxy.inheritNow", { route: routeName(inherited) })}</div>}
       {mode === "direct" && <div className="api-proxy-help">{t("apiProxy.directHint", { route: routeName(route) })}</div>}
       {mode === "custom" && (
         <>
@@ -176,15 +181,17 @@ export const RequestProxySettings: React.FC<{ path: string; readOnly?: boolean; 
           <div className="api-proxy-help">{t("apiProxy.customHint", { route: routeName(route) })}</div>
         </>
       )}
-      <div className="api-proxy-help">{unsaved ? t("apiUx.unsaved.tlsAfterSave") : t("apiProxy.hint")}</div>
+      <div className="api-proxy-help">{draft ? t("apiUx.unsaved.ownSettings") : t("apiProxy.hint")}</div>
     </section>
   );
 };
 
-/** The mark of a request with a proxy setting of its own (tabs, tree rows). */
-export const RequestProxyMark: React.FC<{ settings: ApiNextermSettings | undefined; path: string }> = ({ settings, path }) => {
+/**
+ * The mark of a request with a proxy setting of its own (tabs, tree rows): `proxy` is a saved
+ * request's entry in `nexterm.json` (`requestProxyOf`) or an unsaved request's own.
+ */
+export const RequestProxyMark: React.FC<{ proxy: ApiRequestProxy | null | undefined }> = ({ proxy: p }) => {
   const { t } = useTranslation();
-  const p = requestProxyOf(settings?.requestProxies, path);
   if (!p) return null;
   if (p.mode === "direct") {
     return (

@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use crate::auth::{self, AuthContext, OAuth2Interactive, OAuth2Store};
 use crate::script;
-use crate::collection::{Collection, FOLDER_FILE, ROOT_FILE};
+use crate::collection::{Collection, RequestSettings, FOLDER_FILE, ROOT_FILE};
 use crate::http::{execute, ClientConfig, Exchange, HttpResponse};
 use crate::model::Environment;
 use crate::prepare::{self, ItemContext, RequestView};
@@ -183,6 +183,17 @@ pub struct ScriptSetup {
     /// `bru.sendRequest` / `bru.runRequest` / cookies. A missing `send_request` is filled in
     /// with one that goes through the request's own client settings.
     pub hooks: script::ScriptHooks,
+    /// The request's own settings (proxy, certificate check) when the caller has them: an
+    /// unsaved request keeps its own until its first save writes them into `nexterm.json`.
+    /// `None`: `nexterm.json`'s for `path`.
+    pub request_settings: Option<RequestSettings>,
+}
+
+impl ScriptSetup {
+    /// The request's own settings: the ones given, else `nexterm.json`'s for `path`.
+    pub fn own_settings(&self, collection_dir: &Path) -> RequestSettings {
+        self.request_settings.clone().unwrap_or_else(|| RequestSettings::of_path(collection_dir, &self.path))
+    }
 }
 
 pub struct RunOutput {
@@ -317,6 +328,8 @@ pub fn run_request_hook(collection_dir: PathBuf, client: &ClientConfig, auth: Au
             }
             let mut inner = setup.clone();
             inner.path = rel.clone();
+            // Another (saved) request: its own settings are those of its path.
+            inner.request_settings = None;
             let client = client_like(&template);
             inner.hooks = script::ScriptHooks {
                 run_request: Some(run_request_hook(dir.clone(), &client, auth.clone(), scopes.clone(), &setup, depth + 1)),
@@ -379,11 +392,14 @@ pub async fn run_http_with(input: RunInput, limits: Option<crate::stream_run::St
     let mut scopes = prepare::scopes(&ctx, &base);
     let mut logs: Vec<LogView> = Vec::new();
     let mut script_errors: Vec<String> = Vec::new();
-    // The request's own proxy (`nexterm.json` `requestProxies`) over the route: for the request,
-    // its token requests and what its scripts send. Set again once pre-request scripts may have
-    // changed the variables it uses (a variable only they define is not an error yet).
+    // The request's own proxy (`nexterm.json` `requestProxies`, or an unsaved request's own) over
+    // the route: for the request, its token requests and what its scripts send. Set again once
+    // pre-request scripts may have changed the variables it uses (a variable only they define is
+    // not an error yet).
+    let own = setup.own_settings(&ctx.collection_dir);
+    let own_proxy = own.proxy();
     let route = Arc::clone(&client.connector);
-    let proxy_pending = match crate::proxy::apply_request_proxy(&mut client, &route, &ctx.collection_dir, &setup.path, &scopes) {
+    let proxy_pending = match crate::proxy::apply_request_proxy(&mut client, &route, &own_proxy, &scopes) {
         Ok(()) => false,
         Err(_) if setup.enabled => true,
         Err(e) => return RunOutput { summary: summary_of(None, vec![], None, Some(format!("{e:#}"))), response: None, changes, stream: None },
@@ -443,7 +459,7 @@ pub async fn run_http_with(input: RunInput, limits: Option<crate::stream_run::St
             return RunOutput { summary: s, response: None, changes, stream: None };
         }
         if proxy_pending || !pre.changes.is_empty() {
-            if let Err(e) = crate::proxy::apply_request_proxy(&mut client, &route, &ctx.collection_dir, &setup.path, &scopes) {
+            if let Err(e) = crate::proxy::apply_request_proxy(&mut client, &route, &own_proxy, &scopes) {
                 let mut s = summary_of(None, vec![], None, Some(format!("{e:#}")));
                 s.logs = logs;
                 return RunOutput { summary: s, response: None, changes, stream: None };
@@ -477,8 +493,9 @@ pub async fn run_http_with(input: RunInput, limits: Option<crate::stream_run::St
     client.forward_authorization = st.forward_authorization_header;
     client.http_version = st.http_version.clone();
     client.omit_headers.extend(st.omit_headers.iter().cloned());
-    // The request's own "ignore certificate errors" (`nexterm.json`) over the collection's.
-    if let Some(insecure) = crate::collection::request_insecure(&ctx.collection_dir, &setup.path) {
+    // The request's own "ignore certificate errors" (`nexterm.json`, or an unsaved request's own)
+    // over the collection's.
+    if let Some(insecure) = own.insecure_tls {
         client.insecure = insecure;
     }
     if let Some(v) = auth::required_http_version(&prepared.auth) {

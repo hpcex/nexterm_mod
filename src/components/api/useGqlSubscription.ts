@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { apiBackend } from "../../services/apiBackend";
-import type { ApiWsEvent } from "../../types/api";
+import type { ApiRequestSettings, ApiWsEvent } from "../../types/api";
 import { wsClosedEntry, wsFailedEntry, wsOpenEntry } from "../../utils/apiConsole";
 import type { Json } from "../../utils/apiJson";
 import { connectionInit, GQL_WS_LEGACY, GQL_WS_PROTOCOL, parseTransport, protocolOf, startMessage, stopMessages, subscribeMessage, subscriptionItem, type GqlWsProtocol } from "../../utils/apiGraphqlWire";
@@ -27,7 +27,8 @@ export interface GqlSubscription {
   startedAt: number;
   /** Why it ended (close code / reason, or an error). */
   ended: string;
-  start: (doc: Json, path: string, query: string, variables: string, operationName?: string) => Promise<void>;
+  /** `requestSettings`: an unsaved request's own settings (its proxy), instead of `nexterm.json`'s. */
+  start: (doc: Json, path: string, query: string, variables: string, operationName?: string, requestSettings?: ApiRequestSettings) => Promise<void>;
   stop: () => void;
 }
 
@@ -89,7 +90,7 @@ export function useGqlSubscription(): GqlSubscription {
   );
 
   const start = useCallback(
-    async (doc: Json, path: string, query: string, variables: string, operationName?: string) => {
+    async (doc: Json, path: string, query: string, variables: string, operationName?: string, requestSettings?: ApiRequestSettings) => {
       close(conn.current);
       conn.current = null;
       const g = ++gen.current;
@@ -148,7 +149,7 @@ export function useGqlSubscription(): GqlSubscription {
       try {
         const r = await apiBackend.wsConnect(
           pane.paneId,
-          { root: pane.root, path, item: subscriptionItem(doc), environment: pane.environment || undefined, connectId },
+          { root: pane.root, path, item: subscriptionItem(doc), environment: pane.environment || undefined, connectId, requestSettings },
           onEvent,
           (count) => g === gen.current && skipped(count)
         );

@@ -53,6 +53,7 @@ const ctx = (over: Partial<ApiPaneContextValue> = {}): ApiPaneContextValue => ({
   saveForwardRule: vi.fn(),
   saveRequest: vi.fn(async () => false),
   newRequest: vi.fn(),
+  updateDraft: vi.fn(),
   registerTab: vi.fn(),
   ...over,
 });

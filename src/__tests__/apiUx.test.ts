@@ -3,6 +3,7 @@ import { apiUxResources } from "../i18n.apiUx";
 import type { ApiTreeNode } from "../types/api";
 import {
   clampSplit,
+  cleanRequestSettings,
   draftChanged,
   draftsOf,
   effectiveLayout,
@@ -16,12 +17,15 @@ import {
   putDraft,
   removeDraft,
   requestDisplayName,
+  requestSettingsArg,
   restoreTabs,
   rootKey,
   sanitizeFileName,
   shortcutOf,
   SIDE_BY_SIDE_MIN,
   virtualRequestPath,
+  withDraftProxy,
+  withDraftTls,
   type UnsavedStore,
 } from "../utils/apiUx";
 
@@ -88,6 +92,42 @@ describe("unsaved requests", () => {
     store = removeDraft(removeDraft(store, "D:\\api", "a"), "D:\\api", "b");
     expect(store).toEqual({});
     expect(removeDraft(store, "D:\\api", "gone")).toBe(store);
+  });
+
+  it("keeps a draft's own proxy and certificate check with it", () => {
+    const d = makeDraft("d1", "http", "", "New Request", [], undefined, 1);
+    expect(d.settings).toBeUndefined();
+    const custom = { mode: "custom" as const, config: { protocol: "socks5", hostname: "p.corp", port: 1080, auth: { username: "u", password: "{{pw}}" } } };
+    const withProxy = withDraftTls(withDraftProxy(d, custom), true);
+    expect(withProxy.settings).toEqual({ proxy: custom, insecureTls: true });
+    // Only its settings count as a change too: closing the tab asks.
+    expect(draftChanged(withProxy)).toBe(true);
+    // Back to inherit: nothing of its own is left.
+    expect(withDraftTls(withDraftProxy(withProxy, null), undefined).settings).toBeUndefined();
+    expect(withDraftProxy(d, { mode: "direct" }).settings).toEqual({ proxy: { mode: "direct" } });
+    expect(withDraftTls(d, false).settings).toEqual({ insecureTls: false });
+
+    // Round trip through local storage; broken settings are dropped, the draft stays.
+    let store: UnsavedStore = putDraft({}, "D:\\api", withProxy).store;
+    store = putDraft(store, "D:\\api", { ...makeDraft("d2", "grpc", "", "G", [], undefined, 2), settings: { proxy: { mode: "inherit" }, insecureTls: "yes" } as never }).store;
+    const back = parseUnsavedStore(JSON.stringify(store));
+    expect(draftsOf(back, "D:\\api").map((x) => [x.id, x.settings])).toEqual([
+      ["d1", { proxy: custom, insecureTls: true }],
+      ["d2", undefined],
+    ]);
+    expect(cleanRequestSettings({ proxy: { mode: "custom" } })).toEqual({ proxy: { mode: "custom", config: {} } });
+    expect(cleanRequestSettings("x")).toBeUndefined();
+  });
+
+  it("sends a draft's own settings with its commands, and none for saved requests", () => {
+    const d = makeDraft("d1", "http", "", "New Request", []);
+    // A draft always gives its settings, even none (its virtual path must not take nexterm.json's).
+    expect(requestSettingsArg(d)).toEqual({});
+    expect(requestSettingsArg(withDraftProxy(d, { mode: "direct" }))).toEqual({ proxy: { mode: "direct" } });
+    expect(requestSettingsArg(withDraftTls(d, true))).toEqual({ insecureTls: true });
+    // A saved request: the backend reads nexterm.json by its path.
+    expect(requestSettingsArg(undefined)).toBeUndefined();
+    expect(requestSettingsArg(null)).toBeUndefined();
   });
 
   it("restores saved tabs and every kept draft", () => {

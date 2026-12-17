@@ -197,6 +197,49 @@ fn request_proxies_follow_renames_moves_copies_and_deletes() {
 }
 
 #[test]
+fn a_request_s_own_settings_are_read_and_written_by_path() {
+    use crate::proxy::{RequestProxy, REQUEST_PROXIES};
+    let (_d, c) = temp_collection();
+    let a = c.create_request("", "a", ItemKind::Http).unwrap();
+    assert_eq!(RequestSettings::of_path(c.root(), &a), RequestSettings::default(), "no nexterm.json");
+    let custom = json!({ "mode": "custom", "config": { "protocol": "http", "hostname": "p", "port": 3128 } });
+    let own = RequestSettings { proxy: Some(custom.clone()), insecure_tls: Some(false) };
+    c.set_request_settings(&a, &own).unwrap();
+    assert_eq!(RequestSettings::of_path(c.root(), &a), own);
+    assert_eq!(RequestSettings::of_path(c.root(), &a).proxy(), RequestProxy::Custom(custom["config"].clone()));
+    assert_eq!(c.request_insecure(&a), Some(false));
+    // What else nexterm.json holds stays.
+    let mut s = c.settings();
+    s.protected_environments = vec!["prod".into()];
+    c.save_settings(&s).unwrap();
+    // Replacing: "no proxy" and inherit for the certificate check.
+    c.set_request_settings(&a, &RequestSettings { proxy: Some(json!({ "mode": "direct" })), insecure_tls: None }).unwrap();
+    let got = RequestSettings::of_path(c.root(), &a);
+    assert_eq!(got.proxy(), RequestProxy::Direct);
+    assert_eq!(got.insecure_tls, None);
+    assert!(c.settings().extra.get(INSECURE_REQUESTS).is_none(), "an empty map goes");
+    // Inherit (or an unknown mode) removes the entry; nothing is written when nothing changes.
+    c.set_request_settings(&a, &RequestSettings { proxy: Some(json!({ "mode": "inherit" })), insecure_tls: None }).unwrap();
+    let after = c.settings();
+    assert!(after.extra.get(REQUEST_PROXIES).is_none(), "{after:?}");
+    assert_eq!(after.protected_environments, ["prod"]);
+    let before = std::fs::read(c.root().join(NEXTERM_FILE)).unwrap();
+    c.set_request_settings(&a, &RequestSettings::default()).unwrap();
+    assert_eq!(std::fs::read(c.root().join(NEXTERM_FILE)).unwrap(), before);
+    assert!(RequestSettings::default().is_empty() && !own.is_empty());
+
+    // A run takes the settings given with the request, else nexterm.json's for its path.
+    c.set_request_settings(&a, &own).unwrap();
+    let setup = crate::run::ScriptSetup { path: a.clone(), ..Default::default() };
+    assert_eq!(setup.own_settings(c.root()), own);
+    let given = crate::run::ScriptSetup { path: a.clone(), request_settings: Some(RequestSettings::default()), ..Default::default() };
+    assert_eq!(given.own_settings(c.root()), RequestSettings::default());
+    // Sent the way the app's commands receive them.
+    let parsed: RequestSettings = serde_json::from_value(json!({ "proxy": { "mode": "direct" }, "insecureTls": true })).unwrap();
+    assert_eq!(parsed, RequestSettings { proxy: Some(json!({ "mode": "direct" })), insecure_tls: Some(true) });
+}
+
+#[test]
 fn bru_collections_are_refused_with_a_hint() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("bruno.json"), "{}").unwrap();

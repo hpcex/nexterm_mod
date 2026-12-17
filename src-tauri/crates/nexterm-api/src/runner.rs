@@ -285,6 +285,7 @@ pub async fn run_collection(
                 collection_name: snapshot.name.clone(),
                 mode: crate::script::ExecutionMode::Runner,
                 hooks: Default::default(),
+                request_settings: None,
             };
             let item_opts = ItemOptions { limits: opts.stream.clone(), ..Default::default() };
             let out = run::run_item(RunInput { ctx: item_ctx, scopes, client: client(), auth: auth.clone(), script: setup }, item_opts).await;

@@ -21,6 +21,9 @@ pub struct CommandArgs {
     pub item: Option<Value>,
     #[serde(default)]
     pub environment: Option<String>,
+    /// The request's own settings instead of `nexterm.json`'s for `path` (an unsaved request's).
+    #[serde(default)]
+    pub request_settings: Option<nexterm_api::collection::RequestSettings>,
 }
 
 /// A gRPC / WebSocket request as `utils/apiExport/prepare.ts` reads it, variables filled in.
@@ -47,6 +50,7 @@ fn prepare_command(s: &super::CollectionState, args: CommandArgs) -> anyhow::Res
     use nexterm_api::prepare::{effective_auth, interpolate_value, scopes};
     use nexterm_api::vars::Interpolator;
     let item_ctx = nexterm_api::run::item_context(&s.collection, &args.path, args.item)?;
+    let own = super::proxy::own_settings(s, &args.path, args.request_settings.as_ref());
     let kind = if item_ctx.item.get("grpc").is_some() {
         "grpc"
     } else if item_ctx.item.get("websocket").is_some() {
@@ -95,7 +99,7 @@ fn prepare_command(s: &super::CollectionState, args: CommandArgs) -> anyhow::Res
         }
     }
     let mut unresolved = interp.take_unresolved();
-    let (proxy, missing) = super::proxy::command_proxy(s, &args.path, &item_scopes);
+    let (proxy, missing) = super::proxy::command_proxy(s, &own, &item_scopes);
     unresolved.extend(missing.into_iter().filter(|m| !unresolved.contains(m)).collect::<Vec<_>>());
     Ok(PreparedCommand { item, defaults, proto_files, import_paths, unresolved, proxy })
 }
@@ -179,7 +183,7 @@ mod tests {
             "info": { "name": "g", "type": "grpc" },
             "grpc": { "url": "grpc://{{host}}:50051", "method": "pkg.Svc/Get", "metadata": [{ "name": "x-id", "value": "{{tok}}" }], "message": "{\"id\": \"{{tok}}\"}", "auth": { "type": "bearer", "token": "{{tok}}" }, "protoFilePath": "protos/a.proto" }
         });
-        let p = prepare_command(&state, CommandArgs { root: String::new(), path: "g.yml".into(), item: Some(item), environment: None }).unwrap();
+        let p = prepare_command(&state, CommandArgs { root: String::new(), path: "g.yml".into(), item: Some(item), environment: None, request_settings: None }).unwrap();
         assert_eq!(p.item["grpc"]["url"], "grpc://10.0.0.5:50051");
         assert_eq!(p.item["grpc"]["metadata"][0]["value"], "t0k3n");
         assert_eq!(p.item["grpc"]["auth"]["token"], "t0k3n");
@@ -188,10 +192,18 @@ mod tests {
         assert!(p.unresolved.is_empty());
 
         let ws = json!({ "info": { "name": "w", "type": "websocket" }, "websocket": { "url": "ws://{{host}}/s?k={{missing}}", "headers": [] } });
-        let p = prepare_command(&state, CommandArgs { root: String::new(), path: "w.yml".into(), item: Some(ws), environment: None }).unwrap();
+        let p = prepare_command(&state, CommandArgs { root: String::new(), path: "w.yml".into(), item: Some(ws), environment: None, request_settings: None }).unwrap();
         assert_eq!(p.item["websocket"]["url"], "ws://10.0.0.5/s?k={{missing}}");
         assert_eq!(p.unresolved, vec!["missing".to_string()]);
         assert!(p.item["websocket"].get("auth").is_none());
+        assert!(p.proxy.is_none());
+
+        // An unsaved request's own proxy comes with the call (nexterm.json has nothing for its path).
+        let own = nexterm_api::collection::RequestSettings { proxy: Some(json!({ "mode": "custom", "config": { "protocol": "socks5", "hostname": "{{host}}", "port": 1080 } })), insecure_tls: None };
+        let ws = json!({ "info": { "name": "w", "type": "websocket" }, "websocket": { "url": "ws://x/s", "headers": [] } });
+        let p = prepare_command(&state, CommandArgs { root: String::new(), path: "w.yml".into(), item: Some(ws), environment: None, request_settings: Some(own) }).unwrap();
+        let proxy = serde_json::to_value(p.proxy.unwrap()).unwrap();
+        assert_eq!((proxy["protocol"].as_str(), proxy["host"].as_str()), (Some("socks5"), Some("10.0.0.5")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

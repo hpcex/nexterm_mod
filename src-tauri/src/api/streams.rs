@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
+use nexterm_api::collection::RequestSettings;
 use nexterm_api::grpc::{self, CallOptions, CallSender, DescriptorPool, GrpcTarget};
 use nexterm_api::http::{ClientConfig, OutgoingRequest, RequestBody};
 use nexterm_api::net::{Connector, TlsOptions};
@@ -78,6 +79,9 @@ pub struct StreamArgs {
     /// Lets `api_cancel(instance_id, connect_id)` give up a call / connection still being set up.
     #[serde(default)]
     pub connect_id: Option<String>,
+    /// The request's own settings instead of `nexterm.json`'s for `path` (an unsaved request's).
+    #[serde(default)]
+    pub request_settings: Option<RequestSettings>,
 }
 
 /// Runs the setup of a call or connection; `api_cancel` with the args' `connect_id` abandons it
@@ -98,6 +102,8 @@ struct Resolved {
     state: Arc<CollectionState>,
     /// The request's variables (its proxy setting uses them).
     scopes: Scopes,
+    /// Its own settings (`nexterm.json`'s, or an unsaved request's given with the call).
+    own: RequestSettings,
     vars: Value,
     /// The request's own block (`grpc` / `websocket`), interpolated.
     block: Value,
@@ -109,6 +115,7 @@ struct Resolved {
 async fn resolve(app: &AppHandle, ctx: &AppContext, instance_id: &str, args: &StreamArgs, kind: &str) -> Result<Resolved, String> {
     let s = ctx.apis.by_root(&args.root).map_err(err)?;
     let item_ctx = nexterm_api::run::item_context(&s.collection, &args.path, args.item.clone()).map_err(|e| format!("{e:#}"))?;
+    let own = super::proxy::own_settings(&s, &args.path, args.request_settings.as_ref());
     let (base, chain) = base_scopes(&s, args.environment.as_deref());
     let scopes = nexterm_api::prepare::scopes(&item_ctx, &base);
     let vars = scopes.combined();
@@ -157,7 +164,7 @@ async fn resolve(app: &AppHandle, ctx: &AppContext, instance_id: &str, args: &St
         // Token requests (OAuth 2) go out like the request itself: through the pane's route and
         // the request's own proxy, with the collection's TLS settings and cookies.
         let sink: Arc<dyn TerminalSink> = Arc::new(TauriSink { app: app.clone() });
-        let connector = super::proxy::request_connector(&ctx.apis, instance_id, sink, &s, &args.path, &scopes).await.map_err(|e| format!("{e:#}"))?;
+        let connector = super::proxy::request_connector(&ctx.apis, instance_id, sink, &s, &own, &scopes).await.map_err(|e| format!("{e:#}"))?;
         let mut client = ClientConfig::new(connector);
         client.cookies = Some(Arc::clone(&s.cookies));
         tls_setup(&s, &chain, &scopes, &mut client).map_err(|e| format!("{e:#}"))?;
@@ -166,13 +173,14 @@ async fn resolve(app: &AppHandle, ctx: &AppContext, instance_id: &str, args: &St
         nexterm_api::auth::apply_detailed(&auth, &mut req, &cx).await.map_err(|e| format!("认证失败：{e:#}"))?;
         headers = req.headers;
     }
-    Ok(Resolved { state: s, scopes, vars, block, headers, settings: item_ctx.item.get("settings").cloned().unwrap_or(Value::Null) })
+    Ok(Resolved { state: s, scopes, own, vars, block, headers, settings: item_ctx.item.get("settings").cloned().unwrap_or(Value::Null) })
 }
 
-/// The pane's route with the request's own proxy setting (`nexterm.json` `requestProxies`).
-async fn request_connector(app: &AppHandle, ctx: &AppContext, instance_id: &str, args: &StreamArgs, r: &Resolved) -> Result<Arc<dyn Connector>, String> {
+/// The pane's route with the request's own proxy setting (`nexterm.json` `requestProxies`, or an
+/// unsaved request's own).
+async fn request_connector(app: &AppHandle, ctx: &AppContext, instance_id: &str, r: &Resolved) -> Result<Arc<dyn Connector>, String> {
     let sink: Arc<dyn TerminalSink> = Arc::new(TauriSink { app: app.clone() });
-    super::proxy::request_connector(&ctx.apis, instance_id, sink, &r.state, &args.path, &r.scopes).await.map_err(|e| format!("{e:#}"))
+    super::proxy::request_connector(&ctx.apis, instance_id, sink, &r.state, &r.own, &r.scopes).await.map_err(|e| format!("{e:#}"))
 }
 
 fn tls_options(ctx: &AppContext, r: &Resolved, host: &str, environment: Option<&str>) -> Result<TlsOptions, String> {
@@ -234,7 +242,7 @@ pub async fn api_grpc_describe(app: AppHandle, ctx: State<'_, AppContext>, insta
     } else {
         let url = r.block.get("url").and_then(Value::as_str).unwrap_or("");
         let target = GrpcTarget::parse(url).map_err(|e| format!("{e:#}"))?;
-        let connector = request_connector(&app, &ctx, &instance_id, &args, &r).await?;
+        let connector = request_connector(&app, &ctx, &instance_id, &r).await?;
         let opts = CallOptions { tls: tls_options(&ctx, &r, &target.host, args.environment.as_deref())?, deadline: Some(Duration::from_secs(30)), ..Default::default() };
         let result = grpc::reflect(connector, &target, r.headers.clone(), opts).await.map_err(|e| format!("{e:#}"))?;
         (result.pool, result.warnings, "reflection")
@@ -365,12 +373,19 @@ async fn grpc_open(
     let pool = match pool_of(instance_id, &args.path) {
         Some(p) => p,
         None => {
-            let describe = StreamArgs { root: args.root.clone(), path: args.path.clone(), item: args.item.clone(), environment: args.environment.clone(), connect_id: None };
+            let describe = StreamArgs {
+                root: args.root.clone(),
+                path: args.path.clone(),
+                item: args.item.clone(),
+                environment: args.environment.clone(),
+                connect_id: None,
+                request_settings: args.request_settings.clone(),
+            };
             api_grpc_describe(app.clone(), ctx.clone(), instance_id.to_string(), describe, None).await?;
             pool_of(instance_id, &args.path).ok_or("无法获取服务描述")?
         }
     };
-    let connector = request_connector(app, &ctx, instance_id, args, &r).await?;
+    let connector = request_connector(app, &ctx, instance_id, &r).await?;
     let timeout = r.settings.get("timeout").and_then(Value::as_u64).filter(|t| *t > 0).map(Duration::from_millis);
     let opts = CallOptions { tls: tls_options(&ctx, &r, &target.host, args.environment.as_deref())?, deadline: timeout, ..Default::default() };
     let mut metadata = r.headers.clone();
@@ -493,7 +508,7 @@ async fn ws_open(app: &AppHandle, ctx: &AppContext, instance_id: &str, args: &St
         identities.push(nexterm_api::http::DomainIdentity { domain: host.clone(), identity: id });
     }
     let opts = WsOptions { headers, subprotocols, insecure: tls.insecure, roots: tls.roots, identities, timeout: ms("timeout").or(Some(Duration::from_secs(30))), keepalive: ms("keepAliveInterval") };
-    let connector = request_connector(app, ctx, instance_id, args, &r).await?;
+    let connector = request_connector(app, ctx, instance_id, &r).await?;
     let conn = ws::connect(connector, parsed.as_str(), opts).await.map_err(|e| format!("{e:#}"))?;
     Ok((conn, r.vars))
 }
@@ -618,7 +633,8 @@ pub async fn api_forward_start(app: AppHandle, ctx: State<'_, AppContext>, insta
             let item_ctx = nexterm_api::run::item_context(&s.collection, &r.path, r.item.clone()).map_err(|e| format!("{e:#}"))?;
             let (base, _) = base_scopes(&s, r.environment.as_deref());
             let scopes = nexterm_api::prepare::scopes(&item_ctx, &base);
-            super::proxy::request_connector(&ctx.apis, &instance_id, sink, &s, &r.path, &scopes).await.map_err(|e| format!("{e:#}"))?
+            let own = super::proxy::own_settings(&s, &r.path, r.request_settings.as_ref());
+            super::proxy::request_connector(&ctx.apis, &instance_id, sink, &s, &own, &scopes).await.map_err(|e| format!("{e:#}"))?
         }
         None => ctx.apis.connector(&instance_id, sink).await.map_err(|e| format!("无法建立网络路由：{e:#}"))?,
     };

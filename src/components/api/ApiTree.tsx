@@ -15,6 +15,7 @@ import { useApiPane } from "./context";
 import { hasCommand } from "./commandAdapter";
 import { isEditableKind } from "../../utils/apiUx";
 import { RequestProxyMark } from "./RequestProxySettings";
+import { requestProxyOf } from "../../utils/apiProxy";
 
 export interface ApiTreeProps {
   /** Path of the request shown in the editor (highlighted). */
@@ -262,7 +263,7 @@ export const ApiTree: React.FC<ApiTreeProps> = ({ activePath, onPathChanged, onD
           ) : (
             <span className="api-tree-name">{n.name}</span>
           )}
-          {!folder && <RequestProxyMark settings={pane.settings} path={n.path} />}
+          {!folder && <RequestProxyMark proxy={requestProxyOf(pane.settings.requestProxies, n.path)} />}
           {n.tags?.map((tag) => (
             <span key={tag} className="api-tag">
               {tag}

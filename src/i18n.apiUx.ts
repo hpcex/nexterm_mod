@@ -24,7 +24,7 @@ const ZH = {
     badge: "新",
     tabHint: "未保存的新请求：只保存在本机，按 Ctrl+S 保存到集合",
     notKept: "“{{name}}”太大，无法保留在本机，请保存到集合（关闭前会询问）",
-    tlsAfterSave: "保存请求后才能单独设置（记在集合的 nexterm.json 里）",
+    ownSettings: "随这个未保存的请求保留在本机，发送时生效；保存请求时一并写入集合的 nexterm.json",
   },
   close: {
     unsaved: "“{{name}}”是还没保存的新请求。关闭前要保存到集合吗？",
@@ -63,7 +63,7 @@ const EN: typeof ZH = {
     badge: "new",
     tabHint: "Unsaved new request: kept on this computer only; Ctrl+S saves it to the collection",
     notKept: "“{{name}}” is too large to keep on this computer. Save it to the collection (closing asks first).",
-    tlsAfterSave: "Can be set once the request is saved (kept in the collection's nexterm.json)",
+    ownSettings: "Kept with this unsaved request on this computer and used when it is sent; saving the request writes it into the collection's nexterm.json",
   },
   close: {
     unsaved: "“{{name}}” is a new request that is not saved yet. Save it to the collection before closing?",

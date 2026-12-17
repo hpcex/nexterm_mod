@@ -31,7 +31,7 @@ import { draftKind, takeApiDraft } from "../../services/apiDrafts";
 import { backend } from "../../services/backend";
 import { setDbPaneDirty } from "../../services/dbPanes";
 import type { TerminalLeafNode } from "../../types/domain";
-import type { ApiItemKind, ApiOpenInfo, ApiRoute, ApiRouteStatus, ApiSnapshot, ApiTrustState } from "../../types/api";
+import type { ApiItemKind, ApiOpenInfo, ApiRequestSettings, ApiRoute, ApiRouteStatus, ApiSnapshot, ApiTrustState } from "../../types/api";
 import type { PaneApi, PaneExtras } from "../TerminalPane";
 import type { ConfirmAnswer, ConfirmRequest } from "../ConfirmDialog";
 import { AiControlBanner } from "../AiControlBanner";
@@ -58,6 +58,7 @@ import {
   type RequestKind,
   type UnsavedDraft,
 } from "../../utils/apiUx";
+import { requestProxyOf } from "../../utils/apiProxy";
 import { ApiPaneContext, type ApiPaneContextValue, type ApiPaneHost, type ApiTabRequest, type SaveRequestAsk, type TabActions } from "./context";
 import { ApiTree } from "./ApiTree";
 import { editorFor } from "./editors";
@@ -149,6 +150,8 @@ function readUnsaved() {
 
 interface SaveDialogState extends SaveRequestAsk {
   unsaved: boolean;
+  /** An unsaved request's own settings (written with it). */
+  settings?: ApiRequestSettings;
   defaultName: string;
   defaultParent: string;
   resolve: (saved: boolean) => void;
@@ -442,6 +445,18 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
     }
     return f;
   };
+  /** A change of a draft besides its content (its own settings): kept, and its editor re-rendered with it. */
+  const updateDraft = useCallback(
+    (id: string, change: (d: UnsavedDraft) => UnsavedDraft) => {
+      const d = drafts.current.get(id);
+      if (!d) return;
+      drafts.current.set(id, { ...change(d), updatedAt: Date.now() });
+      changedDrafts.current.add(id);
+      scheduleFlush();
+      setDraftTick((n) => n + 1);
+    },
+    [scheduleFlush]
+  );
 
   /** A new request: an unsaved tab in folder `parent` (nothing is written until it is saved). */
   const createDraft = useCallback(
@@ -560,6 +575,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
             ...req,
             doc: draft && !req.doc ? draft.doc : req.doc,
             unsaved: Boolean(draft),
+            settings: draft?.settings,
             defaultName: draft || req.mode === "save" ? name : t("apiUx.save.copyName", { name }),
             defaultParent: draft ? draft.parent : parentPath(req.path),
             resolve,
@@ -641,15 +657,15 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
   }, [info, snapshot]);
 
   const openInBrowser = useCallback(
-    async (path: string, item?: Record<string, unknown>) => {
+    async (path: string, item?: Record<string, unknown>, requestSettings?: ApiRequestSettings) => {
       try {
-        const p = await apiBackend.prepare({ root, path, item, environment: environment || undefined });
+        const p = await apiBackend.prepare({ root, path, item, environment: environment || undefined, requestSettings });
         const url = p.request.url;
         if (!/^https?:\/\//i.test(url)) {
           extras.onToast(t("api.forward.notHttp"));
           return;
         }
-        const f = await apiBackend.forwardStart(paneId, url, { root, path, item, environment: environment || undefined });
+        const f = await apiBackend.forwardStart(paneId, url, { root, path, item, environment: environment || undefined, requestSettings });
         const local = f.localUrl ?? forwardLocalUrl(url, f.localPort);
         forwardUrls.current.set(f.id, local);
         await backend.openExternal(local);
@@ -703,9 +719,9 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
   }, []);
 
   const copyCommand = useCallback(
-    async (path: string, kind: ApiItemKind, item?: Record<string, unknown>) => {
+    async (path: string, kind: ApiItemKind, item?: Record<string, unknown>, requestSettings?: ApiRequestSettings) => {
       try {
-        const p = await copyCommandText(kind, { root, path, item, environment: environment || undefined });
+        const p = await copyCommandText(kind, { root, path, item, environment: environment || undefined, requestSettings });
         await backend.writeClipboard(p.text);
         extras.onToast([p.unresolved.length ? t("api.code.copiedUnresolved", { names: p.unresolved.join(", ") }) : t("api.code.copied"), p.proxyNote ? t(`apiProxy.command.${p.proxyNote}`) : ""].filter(Boolean).join("\n"));
       } catch (e) {
@@ -731,11 +747,11 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
           ? t("apiLinks.terminal.runNode", { name: nodeName(plan.node) })
           : t("apiLinks.terminal.runLocal");
 
-  const runInTerminal = async (path: string, kind: ApiItemKind, item?: Record<string, unknown>) => {
+  const runInTerminal = async (path: string, kind: ApiItemKind, item?: Record<string, unknown>, requestSettings?: ApiRequestSettings) => {
     if (!host?.openTerminal) return;
     try {
       const env = environment || undefined;
-      const p = await terminalCommandText(kind, { root, path, item, environment: env }, plan.shell, plan.where === "local");
+      const p = await terminalCommandText(kind, { root, path, item, environment: env, requestSettings }, plan.shell, plan.where === "local");
       // Secret values would show on screen, in the scrollback, the log and the shell history.
       const masked = await apiLinks.maskSecrets(root, env, p.text).catch(() => ({ masked: p.text, names: [] as string[] }));
       if (masked.names.length) {
@@ -879,24 +895,25 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
             openTab,
             routeLabel,
             showCode: (path, item) => setCode({ path, item }),
-            copyCommand: (path, kind, item) => void copyCommand(path, kind, item),
-            runInTerminal: (path, kind, item) => void runInTerminalRef.current(path, kind, item),
+            copyCommand: (path, kind, item, own) => void copyCommand(path, kind, item, own),
+            runInTerminal: (path, kind, item, own) => void runInTerminalRef.current(path, kind, item, own),
             runInTerminalLabel,
             saveForwardRule: (path, kind, item) => void saveRequestRuleRef.current(path, kind, item),
             forwardRuleBlocked,
             layout,
             trusted: info.managed || trust?.trusted !== false,
-            openInBrowser: (path, item) => void openInBrowser(path, item),
+            openInBrowser: (path, item, own) => void openInBrowser(path, item, own),
             showImport: (parent) => setImportAt(parent ?? ""),
             showExport: () => setExporting(true),
             saveRequest,
             newRequest: (kind, parent) => createDraft(kind, parent),
+            updateDraft,
             registerTab,
             console: consoleStore,
           }
         : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [info, snapshot, settings, environment, diskVersion, ask, refresh, openTab, routeLabel, layout, trust, openInBrowser, copyCommand, runInTerminalLabel, forwardRuleBlocked, saveRequest, createDraft, registerTab]
+    [info, snapshot, settings, environment, diskVersion, ask, refresh, openTab, routeLabel, layout, trust, openInBrowser, copyCommand, runInTerminalLabel, forwardRuleBlocked, saveRequest, createDraft, updateDraft, registerTab]
   );
 
   const tabTitle = (tab: ApiTabRequest): string => {
@@ -923,14 +940,15 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
   const tabIcon = (tab: ApiTabRequest) => {
     switch (tab.kind) {
       case "request": {
-        const draftDoc = tab.draft ? drafts.current.get(tab.draft)?.doc : undefined;
+        const draft = tab.draft ? drafts.current.get(tab.draft) : undefined;
+        const draftDoc = draft?.doc;
         const method = draftDoc ? (draftDoc.http as Json | undefined)?.method : snapshot ? findNode(snapshot.tree, tab.path)?.method : undefined;
         const m = typeof method === "string" && method ? method : undefined;
         const label = tab.itemKind === "http" ? (m ?? "GET").toUpperCase() : tab.itemKind === "graphql" ? "GQL" : tab.itemKind === "grpc" ? "gRPC" : tab.itemKind === "websocket" ? "WS" : "?";
         return (
           <>
             <span className={`api-tab-method api-m-${tab.itemKind === "http" ? methodClass(m) : tab.itemKind}`}>{label}</span>
-            {!tab.draft && <RequestProxyMark settings={settings} path={tab.path} />}
+            <RequestProxyMark proxy={tab.draft ? draft?.settings?.proxy : requestProxyOf(settings.requestProxies, tab.path)} />
           </>
         );
       }
@@ -1225,6 +1243,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
               path={saveDlg.path}
               doc={saveDlg.doc as Json | undefined}
               unsaved={saveDlg.unsaved}
+              settings={saveDlg.settings}
               defaultName={saveDlg.defaultName}
               defaultParent={saveDlg.defaultParent}
               drafts={info!.drafts}

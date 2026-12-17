@@ -8,13 +8,15 @@ import { apiBackend } from "../../services/apiBackend";
 import { backend } from "../../services/backend";
 import { oauth2CacheKey, tokenFacts } from "../../utils/apiAuth";
 import type { Json } from "../../utils/apiJson";
+import type { ApiRequestSettings } from "../../types/api";
 import { lookupVar } from "../../utils/apiVars";
 import { JsonView } from "../JsonView";
 import { useApiPane, useVarIndex } from "./context";
 
 type Token = { url: string; credentialsId: string; credentials: Record<string, unknown> };
 
-export const OAuth2Panel: React.FC<{ auth: Json; path: string; item?: Json }> = ({ auth, path, item }) => {
+/** `requestSettings`: an unsaved request's own settings (its token goes out the way the request does). */
+export const OAuth2Panel: React.FC<{ auth: Json; path: string; item?: Json; requestSettings?: ApiRequestSettings }> = ({ auth, path, item, requestSettings }) => {
   const { t } = useTranslation();
   const pane = useApiPane();
   const vars = useVarIndex();
@@ -46,7 +48,7 @@ export const OAuth2Panel: React.FC<{ auth: Json; path: string; item?: Json }> = 
     setBusy(action);
     setError("");
     try {
-      await apiBackend.oauth2(pane.paneId, { root: pane.root, path, item, environment: pane.environment || undefined, auth, action });
+      await apiBackend.oauth2(pane.paneId, { root: pane.root, path, item, environment: pane.environment || undefined, requestSettings, auth, action });
       if (action !== "clear") pane.toast(t("api.oauth.got"));
     } catch (e) {
       setError(String(e));

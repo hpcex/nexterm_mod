@@ -163,9 +163,18 @@ export function proxyFromForm(f: ProxyForm): Json {
 
 export type TlsChoice = "inherit" | "insecure" | "verify";
 
-export function requestTlsChoice(map: unknown, path: string): TlsChoice {
-  const v = isObject(map) ? map[path] : undefined;
+/** The choice of a stored value (an entry of `insecureTlsRequests`, an unsaved request's `insecureTls`). */
+export function tlsChoiceOf(v: unknown): TlsChoice {
   return v === true ? "insecure" : v === false ? "verify" : "inherit";
+}
+
+/** The value a choice is stored as (undefined: inherit, no entry). */
+export function insecureOfChoice(choice: TlsChoice): boolean | undefined {
+  return choice === "inherit" ? undefined : choice === "insecure";
+}
+
+export function requestTlsChoice(map: unknown, path: string): TlsChoice {
+  return tlsChoiceOf(isObject(map) ? map[path] : undefined);
 }
 
 /** The `insecureTlsRequests` map after choosing for `path` (undefined when it becomes empty). */

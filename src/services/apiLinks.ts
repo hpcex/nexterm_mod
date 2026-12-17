@@ -3,7 +3,7 @@
 // the route's status, and API forwards in an SSH pane's port forward panel.
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { ApiCommandProxy, ApiRouteStatus } from "../types/api";
+import type { ApiCommandProxy, ApiRequestSettings, ApiRouteStatus } from "../types/api";
 
 const tauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -36,8 +36,9 @@ export interface ApiSshForward {
 }
 
 export const apiLinks = {
-  prepareCommand: (args: { root: string; path: string; item?: unknown; environment?: string }) =>
-    call<ApiPreparedCommand>("api_prepare_command", { args: { ...args, item: args.item ?? null, environment: args.environment || null } }),
+  /** `requestSettings`: the request's own settings instead of `nexterm.json`'s for `path` (an unsaved request's). */
+  prepareCommand: (args: { root: string; path: string; item?: unknown; environment?: string; requestSettings?: ApiRequestSettings }) =>
+    call<ApiPreparedCommand>("api_prepare_command", { args: { ...args, item: args.item ?? null, environment: args.environment || null, requestSettings: args.requestSettings ?? null } }),
   /** Secret variables of `environment` whose values are in `text`, and `text` with `{{name}}` instead. */
   maskSecrets: (root: string, environment: string | undefined, text: string) =>
     call<{ masked: string; names: string[] }>("api_mask_secrets", { root, environment: environment || null, text }),

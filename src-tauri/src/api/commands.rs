@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use nexterm_api::collection::{ItemKind, NextermSettings, Snapshot};
+use nexterm_api::collection::{ItemKind, NextermSettings, RequestSettings, Snapshot};
 use nexterm_api::http::{ClientConfig, DomainIdentity, ResponseBody};
 use nexterm_api::model::{Environment, Variable};
 use nexterm_api::net::TlsOptions;
@@ -324,6 +324,10 @@ pub struct SendArgs {
     pub environment: Option<String>,
     #[serde(default)]
     pub request_id: String,
+    /// The request's own settings (proxy, certificate check) instead of `nexterm.json`'s for
+    /// `path`: an unsaved request keeps its own until its first save.
+    #[serde(default)]
+    pub request_settings: Option<RequestSettings>,
 }
 
 #[derive(Serialize)]
@@ -478,7 +482,8 @@ pub async fn api_send(app: AppHandle, ctx: State<'_, AppContext>, instance_id: S
         return Err(err(e));
     }
     let name = item_ctx.item.pointer("/info/name").and_then(Value::as_str).unwrap_or("").to_string();
-    let setup = script_setup(&s, &args.path, args.environment.as_deref(), nexterm_api::script::ExecutionMode::Standalone);
+    let mut setup = script_setup(&s, &args.path, args.environment.as_deref(), nexterm_api::script::ExecutionMode::Standalone);
+    setup.request_settings = args.request_settings.clone();
     let out = run::run_http(RunInput { ctx: item_ctx, scopes, client, auth: hooks, script: setup }).await;
     live.finish();
     let charset = out.response.as_ref().and_then(super::live::body_charset);
@@ -565,7 +570,8 @@ pub fn api_prepare(ctx: State<'_, AppContext>, args: SendArgs) -> Result<Prepare
     let item_ctx = run::item_context(&s.collection, &args.path, args.item.clone()).map_err(err)?;
     let (scopes, _) = base_scopes(&s, args.environment.as_deref());
     let (request, mut unresolved) = run::prepare_only(&item_ctx, &scopes).map_err(err)?;
-    let (proxy, missing) = super::proxy::command_proxy(&s, &args.path, &nexterm_api::prepare::scopes(&item_ctx, &scopes));
+    let own = super::proxy::own_settings(&s, &args.path, args.request_settings.as_ref());
+    let (proxy, missing) = super::proxy::command_proxy(&s, &own, &nexterm_api::prepare::scopes(&item_ctx, &scopes));
     unresolved.extend(missing.into_iter().filter(|m| !unresolved.contains(m)).collect::<Vec<_>>());
     Ok(PreparedResult { request, unresolved, proxy })
 }
@@ -642,6 +648,9 @@ pub struct OAuth2Args {
     /// Unsaved edits of the request at `path` (an unsaved request has no file yet).
     #[serde(default)]
     pub item: Option<Value>,
+    /// The request's own settings (an unsaved request's; else `nexterm.json`'s for `path`).
+    #[serde(default)]
+    pub request_settings: Option<RequestSettings>,
     /// The OAuth 2 auth object as in the file (variables not yet replaced).
     pub auth: Value,
     /// `fetch`, `refresh` or `clear`.
@@ -669,7 +678,8 @@ pub async fn api_oauth2(app: AppHandle, ctx: State<'_, AppContext>, instance_id:
     let sink: Arc<dyn TerminalSink> = Arc::new(TauriSink { app });
     // A request's token goes out the way the request does (its own proxy setting).
     let is_request = args.path.ends_with(".yml") && !args.path.ends_with(nexterm_api::collection::FOLDER_FILE) && args.path != nexterm_api::collection::ROOT_FILE;
-    let connector = super::proxy::request_connector(&ctx.apis, &instance_id, sink, &s, if is_request { &args.path } else { "" }, &scopes).await.map_err(err)?;
+    let own = if is_request { super::proxy::own_settings(&s, &args.path, args.request_settings.as_ref()) } else { RequestSettings::default() };
+    let connector = super::proxy::request_connector(&ctx.apis, &instance_id, sink, &s, &own, &scopes).await.map_err(err)?;
     let mut client = ClientConfig::new(connector);
     client.cookies = Some(Arc::clone(&s.cookies));
     let cx = nexterm_api::auth::AuthContext {
@@ -724,7 +734,7 @@ pub async fn api_graphql_schema(app: AppHandle, ctx: State<'_, AppContext>, inst
     client.cookies = Some(Arc::clone(&s.cookies));
     tls_setup(&s, &chain, &scopes, &mut client).map_err(err)?;
     // No scripts; the request's own settings (proxy, certificate check) do apply.
-    let setup = run::ScriptSetup { path: args.path.clone(), ..Default::default() };
+    let setup = run::ScriptSetup { path: args.path.clone(), request_settings: args.request_settings.clone(), ..Default::default() };
     let out = run::run_http(RunInput { ctx: item_ctx, scopes, client, auth: hooks, script: setup }).await;
     if let Some(e) = out.summary.error {
         return Err(e);
@@ -1116,6 +1126,7 @@ pub(crate) fn script_setup(s: &CollectionState, path: &str, environment: Option<
         collection_name: s.collection.snapshot().map(|sn| sn.name).unwrap_or_default(),
         mode,
         hooks: Default::default(),
+        request_settings: None,
     }
 }
 

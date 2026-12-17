@@ -14,6 +14,8 @@ import {
   removeValueVariant,
   renameValueVariant,
   requestTlsChoice,
+  tlsChoiceOf,
+  insecureOfChoice,
   selectValueVariant,
   valueVariants,
   withRequestTls,
@@ -130,6 +132,11 @@ describe("request certificate check", () => {
     expect(m2).toEqual({ "a.yml": true, "b.yml": false });
     expect(requestTlsChoice(m2, "b.yml")).toBe("verify");
     expect(withRequestTls(withRequestTls(m2, "a.yml", "inherit"), "b.yml", "inherit")).toBeUndefined();
+  });
+
+  it("reads and stores a single choice (an unsaved request's own)", () => {
+    expect([true, false, undefined, "x"].map(tlsChoiceOf)).toEqual(["insecure", "verify", "inherit", "inherit"]);
+    expect((["insecure", "verify", "inherit"] as const).map(insecureOfChoice)).toEqual([true, false, undefined]);
   });
 });
 

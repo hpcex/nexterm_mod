@@ -26,7 +26,6 @@ const ZH = {
   passwordNote: "密码以明文写在 nexterm.json 里，会随集合共享；建议改用秘密变量，例如 {{example}}。",
   httpsNote: "HTTPS 代理：与代理之间的 TLS 按本机信任的根证书校验。",
   untrusted: "集合未受信任：此请求自己的代理不会使用（“不使用代理”仍然有效）。",
-  saveFirst: "保存请求后才能设置它的代理。",
   problem: {
     host: "请填写代理主机",
     port: "端口需为 1–65535 或变量",
@@ -70,7 +69,6 @@ const EN: typeof ZH = {
   passwordNote: "The password is written into nexterm.json in clear text and shared with the collection; a secret variable such as {{example}} is better.",
   httpsNote: "HTTPS proxy: the TLS connection to the proxy is checked against this computer's trusted root certificates.",
   untrusted: "This collection is not trusted: the request's own proxy is not used (\"No proxy\" still applies).",
-  saveFirst: "Save the request to set its proxy.",
   problem: {
     host: "Enter the proxy host",
     port: "The port must be 1–65535 or a variable",

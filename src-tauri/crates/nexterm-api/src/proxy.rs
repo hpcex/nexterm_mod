@@ -12,6 +12,8 @@
 //!
 //! A request's setting: `inherit` (no entry; the collection proxy when it applies, else the
 //! route), `direct` (no proxy: the collection's is skipped, the route is still taken) or `custom`.
+//! An unsaved request has no entry yet: its own setting comes with it
+//! (`collection::RequestSettings`) and is written on its first save.
 //! Its own proxy changes where requests go, so it is used only for a trusted collection
 //! ([`RequestProxyPolicy`]); otherwise the timeline says it was ignored.
 
@@ -395,11 +397,10 @@ pub fn request_connector(base: &Arc<dyn Connector>, setting: &RequestProxy, poli
     }
 }
 
-/// Points `client` at the proxy setting of the request at `path` (none for an empty path), over
-/// `base` (the connector the client had).
-pub fn apply_request_proxy(client: &mut ClientConfig, base: &Arc<dyn Connector>, collection_dir: &Path, path: &str, scopes: &Scopes) -> Result<()> {
-    let setting = request_proxy(collection_dir, path);
-    client.connector = request_connector(base, &setting, client.request_proxy, scopes)?;
+/// Points `client` at a request's proxy setting (`RequestSettings::proxy`: `nexterm.json`'s for
+/// its path, or an unsaved request's own), over `base` (the connector the client had).
+pub fn apply_request_proxy(client: &mut ClientConfig, base: &Arc<dyn Connector>, setting: &RequestProxy, scopes: &Scopes) -> Result<()> {
+    client.connector = request_connector(base, setting, client.request_proxy, scopes)?;
     Ok(())
 }
 

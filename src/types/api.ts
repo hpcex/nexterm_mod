@@ -53,6 +53,19 @@ export interface ApiNextermSettings {
  */
 export type ApiRequestProxy = { mode: "direct" } | { mode: "custom"; config: ApiProxyConnection };
 
+/**
+ * A request's own settings that `nexterm.json` keeps by its path (`requestProxies`,
+ * `insecureTlsRequests`; Rust `collection::RequestSettings`). An unsaved request keeps them
+ * itself and sends them with each command (`requestSettings`, which wins over `nexterm.json`);
+ * its first save writes them there.
+ */
+export interface ApiRequestSettings {
+  /** Its own proxy; absent: inherit. */
+  proxy?: ApiRequestProxy;
+  /** true: ignore certificate errors, false: check them; absent: as the collection. */
+  insecureTls?: boolean;
+}
+
 /** Bruno's proxy connection config (`config.proxy.config` of the collection file). */
 export interface ApiProxyConnection {
   /** http, https, socks4, socks5. */
@@ -338,6 +351,8 @@ export interface ApiSendArgs {
   requestId?: string;
   /** gRPC / WebSocket: `cancel(instanceId, connectId)` gives up the call while it is being set up. */
   connectId?: string;
+  /** The request's own settings instead of `nexterm.json`'s for `path` (an unsaved request's, `requestSettingsArg`). */
+  requestSettings?: ApiRequestSettings;
 }
 
 export interface ApiVariable {

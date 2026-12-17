@@ -2,7 +2,7 @@
 // WebSocket, in the exporters' format) and the one-line command of "run in terminal". Variables
 // are filled in by the backend (`api_prepare` / `api_prepare_command`), which also gives the
 // request's own proxy setting (`utils/apiProxy.ts` puts it on the command line).
-import type { ApiCommandProxy, ApiItemKind, ApiJson } from "../../types/api";
+import type { ApiCommandProxy, ApiItemKind, ApiJson, ApiRequestSettings } from "../../types/api";
 import type { PreparedGrpc, PreparedRequest, PreparedWebSocket } from "../../utils/apiExport/types";
 import { apiBackend } from "../../services/apiBackend";
 import { apiLinks } from "../../services/apiLinks";
@@ -17,6 +17,8 @@ export interface CommandArgs {
   /** Unsaved edits of the request. */
   item?: ApiJson;
   environment?: string;
+  /** Its own settings instead of `nexterm.json`'s for `path` (an unsaved request's). */
+  requestSettings?: ApiRequestSettings;
 }
 
 type Prepared = (
@@ -30,11 +32,11 @@ export const hasCommand = (kind: ApiItemKind) => kind === "http" || kind === "gr
 
 async function prepare(kind: ApiItemKind, a: CommandArgs): Promise<Prepared> {
   if (kind === "grpc" || kind === "websocket") {
-    const p = await apiLinks.prepareCommand({ root: a.root, path: a.path, item: a.item, environment: a.environment });
+    const p = await apiLinks.prepareCommand({ root: a.root, path: a.path, item: a.item, environment: a.environment, requestSettings: a.requestSettings });
     if (kind === "grpc") return { kind, req: preparedGrpcFromRequest(p.item, { defaults: p.defaults, protoFiles: p.protoFiles, importPaths: p.importPaths }), unresolved: p.unresolved, proxy: p.proxy };
     return { kind, req: preparedWebSocketFromRequest(p.item, { defaults: p.defaults }), unresolved: p.unresolved, proxy: p.proxy };
   }
-  const p = await apiBackend.prepare({ root: a.root, path: a.path, item: a.item, environment: a.environment });
+  const p = await apiBackend.prepare({ root: a.root, path: a.path, item: a.item, environment: a.environment, requestSettings: a.requestSettings });
   return { kind: "http", req: p.request as PreparedRequest, unresolved: p.unresolved, proxy: p.proxy };
 }
 

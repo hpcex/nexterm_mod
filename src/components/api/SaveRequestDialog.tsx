@@ -2,17 +2,19 @@
 // (any request, with its unsaved edits, as a new request): a name, a folder picked from the
 // target collection's tree, and the collection itself: this one (`api_create_with`), another one
 // in Nexterm's data folder or a collection folder on this computer (`api_copy_request`, which can
-// also recreate the request's folder path there). Replaces the former "save to another
-// collection" dialog.
+// also recreate the request's folder path there). The request's own proxy / certificate check go
+// along into the target's `nexterm.json` in the same step: an unsaved request's own (`settings`),
+// a saved one's from its path. Replaces the former "save to another collection" dialog.
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Folder, FolderOpen, Loader2, Save, X } from "lucide-react";
 import { apiBackend } from "../../services/apiBackend";
 import { backend } from "../../services/backend";
-import type { ApiManagedCollection } from "../../types/api";
+import type { ApiManagedCollection, ApiRequestSettings } from "../../types/api";
 import type { Json } from "../../utils/apiJson";
 import { copyTargetOf, folderOptions, type CopyTargetChoice } from "../../utils/apiMore";
 import { folderPaths } from "../../utils/apiPaneOps";
+import { requestSettingsArg } from "../../utils/apiUx";
 import { useApiPane } from "./context";
 
 export type SaveDone =
@@ -29,6 +31,8 @@ export interface SaveRequestDialogProps {
   doc?: Json;
   /** The request is not in the collection yet. */
   unsaved: boolean;
+  /** An unsaved request's own settings (proxy, certificate check), written with it. */
+  settings?: ApiRequestSettings;
   defaultName: string;
   /** The folder picked at first (this collection). */
   defaultParent: string;
@@ -43,7 +47,7 @@ type Target = { kind: "here" } | CopyTargetChoice;
 
 const parentOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
 
-export const SaveRequestDialog: React.FC<SaveRequestDialogProps> = ({ mode, path, doc, unsaved, defaultName, defaultParent, drafts, onOpenCollection, onDone }) => {
+export const SaveRequestDialog: React.FC<SaveRequestDialogProps> = ({ mode, path, doc, unsaved, settings, defaultName, defaultParent, drafts, onOpenCollection, onDone }) => {
   const { t } = useTranslation();
   const pane = useApiPane();
   const [name, setName] = useState(defaultName);
@@ -59,6 +63,8 @@ export const SaveRequestDialog: React.FC<SaveRequestDialogProps> = ({ mode, path
   const nameRef = useRef<HTMLInputElement>(null);
   const here = target.kind === "here";
   const sourceFolders = parentOf(path);
+  // An unsaved request's own settings are given (its virtual path has none in nexterm.json); a saved one's come from its path.
+  const own = unsaved ? requestSettingsArg({ settings }) : undefined;
 
   useEffect(() => {
     nameRef.current?.focus();
@@ -143,14 +149,14 @@ export const SaveRequestDialog: React.FC<SaveRequestDialogProps> = ({ mode, path
       const trimmed = name.trim();
       if (target.kind === "here") {
         const json = doc ?? (await apiBackend.read(pane.root, path)).json;
-        const created = await apiBackend.createWith(pane.root, parent, trimmed, json, unsaved ? undefined : path);
+        const created = await apiBackend.createWith(pane.root, parent, trimmed, json, unsaved ? undefined : path, own);
         await pane.refresh();
         apiBackend.notifyChanged(pane.root);
         onDone({ where: "here", path: created });
         return;
       }
       const keep = keepFolders && Boolean(sourceFolders);
-      const done = await apiBackend.copyRequest(pane.root, path, doc, copyTargetOf(target), keep ? "" : parent, keep, trimmed);
+      const done = await apiBackend.copyRequest(pane.root, path, doc, copyTargetOf(target), keep ? "" : parent, keep, trimmed, own);
       let removed = false;
       if (removeAfter && drafts && !unsaved) {
         try {

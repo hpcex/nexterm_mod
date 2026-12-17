@@ -38,7 +38,8 @@ import { MessageLog } from "./MessageLog";
 import { useGqlSubscription, type GqlSubscription } from "./useGqlSubscription";
 import type { GqlOperation } from "../../utils/apiGraphql";
 import { formatBytes } from "../../utils/apiResponse";
-import { gqlSchemaKey, requestTlsChoice, withRequestTls, type TlsChoice } from "../../utils/apiMore";
+import { gqlSchemaKey, insecureOfChoice, requestTlsChoice, tlsChoiceOf, withRequestTls, type TlsChoice } from "../../utils/apiMore";
+import { requestSettingsArg, withDraftTls } from "../../utils/apiUx";
 
 const GraphqlQueryPanel = lazy(() => import("./GraphqlQueryPanel"));
 const GraphqlDocs = lazy(() => import("./GraphqlDocs"));
@@ -124,6 +125,8 @@ export const HttpEditor: React.FC<RequestEditorProps> = (props) => {
   const urlInput = useRef<HTMLInputElement | null>(null);
   const split = useRequestSplit();
   const ro = pane.readOnly;
+  // An unsaved request's own proxy / certificate check go with every command (else nexterm.json's by path).
+  const own = requestSettingsArg(props.draft);
 
   const doc = d.doc ?? {};
   const http: Json = isObject(doc[blockKey]) ? (doc[blockKey] as Json) : {};
@@ -157,7 +160,7 @@ export const HttpEditor: React.FC<RequestEditorProps> = (props) => {
     const fallback = gqlSchemaKey(pane.collectionKey, pane.environment, url);
     const timer = setTimeout(() => {
       void apiBackend
-        .prepare({ root: pane.root, path, item: d.doc ?? undefined, environment: pane.environment || undefined })
+        .prepare({ root: pane.root, path, item: d.doc ?? undefined, environment: pane.environment || undefined, requestSettings: own })
         .then((p) => live && setResolvedKey(gqlSchemaKey(pane.collectionKey, pane.environment, p.request.url)))
         .catch(() => live && setResolvedKey(fallback));
     }, 400);
@@ -197,7 +200,7 @@ export const HttpEditor: React.FC<RequestEditorProps> = (props) => {
     setSchemaLoading(true);
     setSchemaError("");
     try {
-      const data = await apiBackend.graphqlSchema(pane.paneId, { root: pane.root, path, item: d.doc, environment: pane.environment || undefined });
+      const data = await apiBackend.graphqlSchema(pane.paneId, { root: pane.root, path, item: d.doc, environment: pane.environment || undefined, requestSettings: own });
       const { schemaFromIntrospection } = await import("../../utils/apiGraphql");
       const s = schemaFromIntrospection(data);
       schemaCache.set(schemaKey, s);
@@ -242,7 +245,7 @@ export const HttpEditor: React.FC<RequestEditorProps> = (props) => {
     }
     if (subscribing) {
       setRespMode("subscription");
-      await subscription.start(d.doc, path, gqlQuery, gqlVariables, op?.name || undefined);
+      await subscription.start(d.doc, path, gqlQuery, gqlVariables, op?.name || undefined, own);
       return;
     }
     let item: Json = d.doc;
@@ -256,13 +259,13 @@ export const HttpEditor: React.FC<RequestEditorProps> = (props) => {
       }
     }
     setRespMode("http");
-    await sender.send({ root: pane.root, path, item, environment: pane.environment || undefined });
+    await sender.send({ root: pane.root, path, item, environment: pane.environment || undefined, requestSettings: own });
   };
   const cancel = sender.stop;
 
   const copyCurl = async () => {
     try {
-      const p = await apiBackend.prepare({ root: pane.root, path, item: d.doc ?? undefined, environment: pane.environment || undefined });
+      const p = await apiBackend.prepare({ root: pane.root, path, item: d.doc ?? undefined, environment: pane.environment || undefined, requestSettings: own });
       await backend.writeClipboard(await snippet("curl", p.request));
       pane.toast(p.unresolved.length ? t("api.code.copiedUnresolved", { names: p.unresolved.join(", ") }) : t("api.code.copied"));
     } catch (e) {
@@ -327,9 +330,15 @@ export const HttpEditor: React.FC<RequestEditorProps> = (props) => {
   const examples = list(doc.examples);
   const settings: Json = isObject(doc.settings) ? doc.settings : {};
   const setSetting = (key: string, value: unknown) => update((x) => setIn(x, ["settings", key], value));
-  // "Ignore certificate errors" of this request: kept in nexterm.json (request files have no such key).
-  const tlsChoice = requestTlsChoice(pane.settings.insecureTlsRequests, path);
+  // "Ignore certificate errors" of this request: kept in nexterm.json (request files have no such
+  // key); an unsaved request keeps it with its draft until its first save writes it there.
+  const draft = props.draft;
+  const tlsChoice = draft ? tlsChoiceOf(draft.settings?.insecureTls) : requestTlsChoice(pane.settings.insecureTlsRequests, path);
   const setTlsChoice = async (choice: TlsChoice) => {
+    if (draft) {
+      pane.updateDraft(draft.id, (x) => withDraftTls(x, insecureOfChoice(choice)));
+      return;
+    }
     try {
       await apiBackend.saveSettings(pane.root, { ...pane.settings, insecureTlsRequests: withRequestTls(pane.settings.insecureTlsRequests, path, choice) });
       await pane.refresh();
@@ -434,7 +443,7 @@ export const HttpEditor: React.FC<RequestEditorProps> = (props) => {
           <button type="button" className="btn-ghost btn-sm" title={t("api.code.copyCurl")} onClick={() => void copyCurl()}>
             <Copy size={13} />
           </button>
-          <button type="button" className="btn-ghost btn-sm" title={pane.runInTerminalLabel} onClick={() => pane.runInTerminal(path, kind, d.doc ?? undefined)}>
+          <button type="button" className="btn-ghost btn-sm" title={pane.runInTerminalLabel} onClick={() => pane.runInTerminal(path, kind, d.doc ?? undefined, own)}>
             <TerminalSquare size={13} />
           </button>
           <button type="button" className="btn-ghost btn-sm" title={t("api.code.generate")} onClick={() => pane.showCode(path, d.doc ?? undefined)}>
@@ -445,7 +454,7 @@ export const HttpEditor: React.FC<RequestEditorProps> = (props) => {
               {schemaLoading ? <Loader2 size={13} className="spin" /> : <BookOpen size={13} />}
             </button>
           ) : (
-            <button type="button" className="btn-ghost btn-sm" title={`${t("api.forward.openInBrowser")}\n${t("api.forward.note")}`} onClick={() => pane.openInBrowser(path, d.doc ?? undefined)}>
+            <button type="button" className="btn-ghost btn-sm" title={`${t("api.forward.openInBrowser")}\n${t("api.forward.note")}`} onClick={() => pane.openInBrowser(path, d.doc ?? undefined, own)}>
               <Globe size={13} />
             </button>
           )}
@@ -496,7 +505,7 @@ export const HttpEditor: React.FC<RequestEditorProps> = (props) => {
                 {sub === "body" && <BodyEditor body={http.body} onChange={(b) => setHttp("body", b)} readOnly={ro} />}
                 {sub === "auth" && (
                   <div className="api-scroll">
-                    <AuthEditor auth={http.auth} onChange={(a) => setHttp("auth", a)} allowInherit inherited={inherited} readOnly={ro} filePath={path} fileItem={d.doc ?? undefined} />
+                    <AuthEditor auth={http.auth} onChange={(a) => setHttp("auth", a)} allowInherit inherited={inherited} readOnly={ro} filePath={path} fileItem={d.doc ?? undefined} fileSettings={own} />
                   </div>
                 )}
                 {sub === "vars" && (
@@ -561,12 +570,12 @@ export const HttpEditor: React.FC<RequestEditorProps> = (props) => {
                     <div className="api-form-row">
                       <span className="api-form-label">{t("api.more.tls.request")}</span>
                       <div className="api-form-control">
-                        <select className={`text-input ${tlsChoice === "insecure" ? "api-danger" : ""}`} disabled={ro || actions.unsaved} value={tlsChoice} onChange={(e) => void setTlsChoice(e.target.value as TlsChoice)}>
+                        <select className={`text-input ${tlsChoice === "insecure" ? "api-danger" : ""}`} disabled={ro} value={tlsChoice} onChange={(e) => void setTlsChoice(e.target.value as TlsChoice)}>
                           <option value="inherit">{pane.settings.insecureTls ? t("api.more.tls.inheritInsecure") : t("api.more.tls.inheritVerify")}</option>
                           <option value="verify">{t("api.more.tls.verify")}</option>
                           <option value="insecure">{t("api.more.tls.insecure")}</option>
                         </select>
-                        <span className="api-form-hint">{actions.unsaved ? t("apiUx.unsaved.tlsAfterSave") : t("api.more.tls.requestHint")}</span>
+                        <span className="api-form-hint">{draft ? t("apiUx.unsaved.ownSettings") : t("api.more.tls.requestHint")}</span>
                       </div>
                     </div>
                     <div className="api-form-row">
@@ -603,7 +612,7 @@ export const HttpEditor: React.FC<RequestEditorProps> = (props) => {
                         />
                       </div>
                     </div>
-                    <RequestProxySettings path={path} readOnly={ro} unsaved={actions.unsaved} />
+                    <RequestProxySettings path={path} readOnly={ro} draft={draft} />
                   </div>
                 )}
                 {sub === "docs" && <DocsEditor value={str(doc.docs)} onChange={(text) => update((x) => setIn(x, ["docs"], text.trim() ? text : undefined))} readOnly={ro} />}

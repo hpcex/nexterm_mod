@@ -15,7 +15,7 @@ import { logEntry, selectedMessage, type MessageVariant } from "../../utils/apiM
 import { formatMs } from "../../utils/apiResponse";
 import { wsCloseName, wsEventEntry, wsPayload, wsVariantsFromFile, wsVariantsToFile } from "../../utils/apiWs";
 import { wsClosedEntry, wsFailedEntry, wsOpenEntry } from "../../utils/apiConsole";
-import { requestDisplayName } from "../../utils/apiUx";
+import { requestDisplayName, requestSettingsArg } from "../../utils/apiUx";
 import { AuthEditor } from "./AuthEditor";
 import { VarIndexContext, useApiPane, type RequestEditorProps } from "./context";
 import { DocsEditor } from "./DocsEditor";
@@ -65,6 +65,8 @@ export const WebSocketEditor: React.FC<RequestEditorProps> = (props) => {
   const confirmProtected = useProtectedConfirm();
   const split = useRequestSplit();
   const ro = pane.readOnly;
+  // An unsaved request's own proxy goes with every command (else nexterm.json's by path).
+  const own = requestSettingsArg(props.draft);
 
   // The current connection: events of older ones (and of one given up while connecting) are dropped.
   const gen = useRef(0);
@@ -139,7 +141,7 @@ export const WebSocketEditor: React.FC<RequestEditorProps> = (props) => {
     try {
       const r = await apiBackend.wsConnect(
         pane.paneId,
-        { root: pane.root, path, item: d.doc, environment: pane.environment || undefined, connectId },
+        { root: pane.root, path, item: d.doc, environment: pane.environment || undefined, connectId, requestSettings: own },
         (ev) => onEvent(g, ev),
         (count) => g === gen.current && skipped(count)
       );
@@ -278,10 +280,10 @@ export const WebSocketEditor: React.FC<RequestEditorProps> = (props) => {
           <button type="button" className="btn-ghost btn-sm" title={`${t("apiUx.save.saveAs")} (Ctrl+Shift+S)`} onClick={actions.saveAs}>
             <CopyPlus size={13} />
           </button>
-          <button type="button" className="btn-ghost btn-sm" title={t("apiLinks.command.copyWebsocat")} onClick={() => pane.copyCommand(path, "websocket", d.doc ?? undefined)}>
+          <button type="button" className="btn-ghost btn-sm" title={t("apiLinks.command.copyWebsocat")} onClick={() => pane.copyCommand(path, "websocket", d.doc ?? undefined, own)}>
             <Copy size={13} />
           </button>
-          <button type="button" className="btn-ghost btn-sm" title={pane.runInTerminalLabel} onClick={() => pane.runInTerminal(path, "websocket", d.doc ?? undefined)}>
+          <button type="button" className="btn-ghost btn-sm" title={pane.runInTerminalLabel} onClick={() => pane.runInTerminal(path, "websocket", d.doc ?? undefined, own)}>
             <TerminalSquare size={13} />
           </button>
         </div>
@@ -346,7 +348,7 @@ export const WebSocketEditor: React.FC<RequestEditorProps> = (props) => {
                     onChange={(ms) => update((x) => setIn(x, ["settings", "keepAliveInterval"], ms))}
                   />
                   <TagsSetting tags={tags} readOnly={ro} onChange={(next) => update((x) => setList(x, ["info", "tags"], next))} />
-                  <RequestProxySettings path={path} readOnly={ro} unsaved={actions.unsaved} />
+                  <RequestProxySettings path={path} readOnly={ro} draft={props.draft} />
                 </div>
               )}
               {sub === "docs" && <DocsEditor value={str(doc.docs)} onChange={(text) => update((x) => setIn(x, ["docs"], text.trim() ? text : undefined))} readOnly={ro} />}

@@ -56,6 +56,7 @@ function ctx(): ApiPaneContextValue {
     openTab: vi.fn(),
     routeLabel: "直连",
     showCode: vi.fn(),
+    updateDraft: vi.fn(),
     layout: "vertical",
     trusted: true,
     openInBrowser: vi.fn(),

@@ -1,8 +1,9 @@
 // Pure helpers of the API pane's editing flow: requests that are not in the collection yet
 // (new, unsaved tabs kept on this computer until the user saves them), the pane's keyboard
 // shortcuts, and the request / response layout.
-import type { ApiItemKind, ApiTreeNode } from "../types/api";
+import type { ApiItemKind, ApiRequestProxy, ApiRequestSettings, ApiTreeNode } from "../types/api";
 import { isObject, type Json } from "./apiJson";
+import { parseRequestProxy } from "./apiProxy";
 import { findNode } from "./apiTree";
 
 // ---- unsaved requests
@@ -34,6 +35,12 @@ export interface UnsavedDraft {
   doc: Json;
   /** What it started as: unchanged, closing the tab asks nothing. */
   base: Json;
+  /**
+   * Its own proxy and certificate check. A saved request keeps them in `nexterm.json` by its
+   * path; this one has none there yet, so they stay with the draft, go with every command
+   * (`requestSettingsArg`) and are written there by its first save.
+   */
+  settings?: ApiRequestSettings;
   updatedAt: number;
 }
 
@@ -104,9 +111,43 @@ export function makeDraft(id: string, kind: RequestKind, parent: string, name: s
   return { id, kind, parent, name, path: virtualRequestPath(parent, name, taken), doc: doc ?? base, base, updatedAt: now };
 }
 
-/** The draft's content differs from what it started as. */
-export function draftChanged(d: Pick<UnsavedDraft, "doc" | "base">): boolean {
-  return JSON.stringify(d.doc) !== JSON.stringify(d.base);
+/** The draft's content differs from what it started as, or it has settings of its own. */
+export function draftChanged(d: Pick<UnsavedDraft, "doc" | "base" | "settings">): boolean {
+  return JSON.stringify(d.doc) !== JSON.stringify(d.base) || cleanRequestSettings(d.settings) !== undefined;
+}
+
+// ---- an unsaved request's own settings (proxy, certificate check)
+
+/** Settings as stored (anything unexpected is dropped); undefined when it has none of its own (inherits both). */
+export function cleanRequestSettings(v: unknown): ApiRequestSettings | undefined {
+  if (!isObject(v as Json)) return undefined;
+  const x = v as Record<string, unknown>;
+  const out: ApiRequestSettings = {};
+  const proxy = parseRequestProxy(x.proxy);
+  if (proxy) out.proxy = proxy;
+  if (typeof x.insecureTls === "boolean") out.insecureTls = x.insecureTls;
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** The draft with its proxy setting changed (null: inherit). */
+export function withDraftProxy(d: UnsavedDraft, proxy: ApiRequestProxy | null): UnsavedDraft {
+  return { ...d, settings: cleanRequestSettings({ ...d.settings, proxy: proxy ?? undefined }) };
+}
+
+/** The draft with its certificate check changed (undefined: as the collection). */
+export function withDraftTls(d: UnsavedDraft, insecureTls: boolean | undefined): UnsavedDraft {
+  return { ...d, settings: cleanRequestSettings({ ...d.settings, insecureTls }) };
+}
+
+/**
+ * The `requestSettings` commands get with a request: an unsaved request's own, always (none of
+ * its own is sent as `{}`, so its virtual path never picks up the `nexterm.json` entries of a
+ * saved request at the same path); a saved request: undefined (the backend reads `nexterm.json`
+ * by its path).
+ */
+export function requestSettingsArg(draft: Pick<UnsavedDraft, "settings"> | undefined | null): ApiRequestSettings | undefined {
+  if (!draft) return undefined;
+  return cleanRequestSettings(draft.settings) ?? {};
 }
 
 /** Reads the store (anything unexpected is dropped). */
@@ -122,6 +163,7 @@ export function parseUnsavedStore(text: string | null): UnsavedStore {
       for (const [id, d] of Object.entries(drafts as Record<string, unknown>)) {
         const x = d as Partial<UnsavedDraft> | null;
         if (!x || typeof x.path !== "string" || typeof x.name !== "string" || !x.kind || !isEditableKind(x.kind) || !isObject(x.doc as Json)) continue;
+        const settings = cleanRequestSettings(x.settings);
         ok[id] = {
           id,
           kind: x.kind,
@@ -130,6 +172,7 @@ export function parseUnsavedStore(text: string | null): UnsavedStore {
           path: x.path,
           doc: x.doc as Json,
           base: isObject(x.base as Json) ? (x.base as Json) : newRequestDoc(x.kind, x.name),
+          ...(settings ? { settings } : {}),
           updatedAt: typeof x.updatedAt === "number" ? x.updatedAt : 0,
         };
       }

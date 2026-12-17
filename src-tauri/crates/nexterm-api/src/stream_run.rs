@@ -471,7 +471,7 @@ pub(crate) async fn run_websocket(input: RunInput, limits: &StreamLimits, messag
     let scopes = prepare::scopes(&ctx, &base);
     let kind = StreamKind::Websocket;
     let route = Arc::clone(&client.connector);
-    if let Err(e) = crate::proxy::apply_request_proxy(&mut client, &route, &ctx.collection_dir, &setup.path, &scopes) {
+    if let Err(e) = crate::proxy::apply_request_proxy(&mut client, &route, &setup.own_settings(&ctx.collection_dir).proxy(), &scopes) {
         return failed(None, vec![], format!("{e:#}"), &scopes, Extra::default(), kind);
     }
     let r = match resolve(&ctx, &scopes, "websocket", &client, &auth).await {
@@ -966,7 +966,7 @@ pub(crate) async fn run_grpc(input: RunInput, limits: &StreamLimits, messages: O
     let kind = StreamKind::Grpc;
     let scopes = prepare::scopes(&ctx, &base);
     let route = Arc::clone(&client.connector);
-    if let Err(e) = crate::proxy::apply_request_proxy(&mut client, &route, &ctx.collection_dir, &setup.path, &scopes) {
+    if let Err(e) = crate::proxy::apply_request_proxy(&mut client, &route, &setup.own_settings(&ctx.collection_dir).proxy(), &scopes) {
         return failed(None, vec![], format!("{e:#}"), &scopes, Extra::default(), kind);
     }
     let r = match resolve(&ctx, &scopes, "grpc", &client, &auth).await {

@@ -49,6 +49,85 @@ pub fn request_insecure(root: &Path, rel: &str) -> Option<bool> {
     v.get(INSECURE_REQUESTS)?.get(rel.trim_matches('/'))?.as_bool()
 }
 
+/// A request's own settings that `nexterm.json` keeps by its path ([`REQUEST_SETTING_MAPS`]):
+/// its proxy and its certificate check. An unsaved request has no path there yet: it keeps them
+/// itself and the caller passes them along with the request (`ScriptSetup::request_settings`,
+/// the app's commands); its first save writes them ([`Collection::set_request_settings`]).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RequestSettings {
+    /// An entry of `requestProxies` (`{ "mode": "direct" }`, `{ "mode": "custom", "config" }`);
+    /// none (or anything else): inherit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<Value>,
+    /// An entry of `insecureTlsRequests`: true ignores certificate errors, false checks them;
+    /// none: as the collection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub insecure_tls: Option<bool>,
+}
+
+impl RequestSettings {
+    /// The settings `nexterm.json` of the collection in `root` has for the request at `rel`.
+    pub fn of_path(root: &Path, rel: &str) -> Self {
+        let rel = rel.trim_matches('/');
+        if rel.is_empty() {
+            return Self::default();
+        }
+        let Some(v) = fs::read(root.join(NEXTERM_FILE)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else {
+            return Self::default();
+        };
+        Self {
+            proxy: v.get(crate::proxy::REQUEST_PROXIES).and_then(|m| m.get(rel)).cloned(),
+            insecure_tls: v.get(INSECURE_REQUESTS).and_then(|m| m.get(rel)).and_then(Value::as_bool),
+        }
+    }
+
+    /// The proxy setting (variables not replaced yet).
+    pub fn proxy(&self) -> crate::proxy::RequestProxy {
+        self.proxy.as_ref().map(crate::proxy::RequestProxy::from_json).unwrap_or_default()
+    }
+
+    /// The `requestProxies` entry to keep: "no proxy" and a custom proxy (inherit is no entry).
+    fn proxy_entry(&self) -> Option<Value> {
+        match self.proxy() {
+            crate::proxy::RequestProxy::Inherit => None,
+            crate::proxy::RequestProxy::Direct => Some(serde_json::json!({ "mode": "direct" })),
+            crate::proxy::RequestProxy::Custom(config) => Some(serde_json::json!({ "mode": "custom", "config": config })),
+        }
+    }
+
+    /// Nothing of its own: it inherits both.
+    pub fn is_empty(&self) -> bool {
+        self.proxy_entry().is_none() && self.insecure_tls.is_none()
+    }
+}
+
+/// Sets (`Some`) or removes the entry `key` of the map `name` in `nexterm.json`'s settings; the
+/// map goes once empty. Whether anything changed.
+fn set_map_entry(extra: &mut serde_json::Map<String, Value>, name: &str, key: &str, value: Option<Value>) -> bool {
+    match value {
+        Some(v) => {
+            if !extra.get(name).is_some_and(Value::is_object) {
+                extra.insert(name.to_string(), Value::Object(serde_json::Map::new()));
+            }
+            let Some(Value::Object(map)) = extra.get_mut(name) else { return false };
+            if map.get(key) == Some(&v) {
+                return false;
+            }
+            map.insert(key.to_string(), v);
+            true
+        }
+        None => {
+            let Some(Value::Object(map)) = extra.get_mut(name) else { return false };
+            let removed = map.remove(key).is_some();
+            if map.is_empty() {
+                extra.remove(name);
+            }
+            removed
+        }
+    }
+}
+
 /// What a tree entry is.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -305,6 +384,23 @@ impl Collection {
             }
         }
         if changed {
+            self.save_settings(&settings)?;
+        }
+        Ok(())
+    }
+
+    /// Makes `own` the request at `rel`'s own settings in `nexterm.json` (an unsaved request's on
+    /// its first save, a request copied in from another collection): what it has replaces what
+    /// the path had, inherit removes the entry. `nexterm.json` is written only when it changes.
+    pub fn set_request_settings(&self, rel: &str, own: &RequestSettings) -> Result<()> {
+        let rel = rel.trim_matches('/');
+        if rel.is_empty() {
+            bail!("无效的路径");
+        }
+        let mut settings = self.settings();
+        let proxy = set_map_entry(&mut settings.extra, crate::proxy::REQUEST_PROXIES, rel, own.proxy_entry());
+        let tls = set_map_entry(&mut settings.extra, INSECURE_REQUESTS, rel, own.insecure_tls.map(Value::Bool));
+        if proxy || tls {
             self.save_settings(&settings)?;
         }
         Ok(())

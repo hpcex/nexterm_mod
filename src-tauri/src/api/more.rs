@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use nexterm_api::collection::{join_rel, Collection, FOLDER_FILE};
+use nexterm_api::collection::{join_rel, Collection, RequestSettings, FOLDER_FILE};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Emitter, State};
@@ -79,8 +79,10 @@ fn ensure_folders(c: &Collection, source: Option<&Collection>, folders: &str) ->
 /// Copies a request into `parent` of another collection, as a new file (unique name, next
 /// `seq`), named `name` (else as it is named). With `keep_folders`, `parent` is ignored and the
 /// request goes to the same folder path as in its collection, creating the folders that are
-/// missing.
-pub fn copy_request(source: &Collection, path: &str, item: Option<Value>, target: &Collection, parent: &str, keep_folders: bool, name: Option<&str>) -> anyhow::Result<String> {
+/// missing. Its own settings (proxy, certificate check) go along into the target's
+/// `nexterm.json`: `settings` (an unsaved request's), else the source's for `path`.
+#[allow(clippy::too_many_arguments)]
+pub fn copy_request(source: &Collection, path: &str, item: Option<Value>, settings: Option<&RequestSettings>, target: &Collection, parent: &str, keep_folders: bool, name: Option<&str>) -> anyhow::Result<String> {
     let json = match item {
         Some(i) if i.is_object() => i,
         _ => source.read(path)?.node.to_json(),
@@ -88,18 +90,37 @@ pub fn copy_request(source: &Collection, path: &str, item: Option<Value>, target
     let own = json.pointer("/info/name").and_then(Value::as_str).filter(|n| !n.trim().is_empty()).unwrap_or("request").to_string();
     let name = name.map(str::trim).filter(|n| !n.is_empty()).map(str::to_string).unwrap_or(own);
     let dest = if keep_folders { ensure_folders(target, Some(source), &nexterm_api::collection::parent_of(path))? } else { parent.trim_matches('/').to_string() };
-    target.create_request_with(&dest, &name, &json)
+    let rel = target.create_request_with(&dest, &name, &json)?;
+    let own_settings = settings.cloned().unwrap_or_else(|| RequestSettings::of_path(source.root(), path));
+    target.set_request_settings(&rel, &own_settings)?;
+    Ok(rel)
+}
+
+/// [`api_create_with`] on a collection: the new request, then its own settings in `nexterm.json`:
+/// `settings` (an unsaved request's, also for its "save as"), else those of `from` (the saved
+/// request a "save as" started from).
+pub fn create_with(c: &Collection, parent: &str, name: &str, json: &Value, from: Option<&str>, settings: Option<&RequestSettings>) -> anyhow::Result<String> {
+    let rel = c.create_request_with(parent, name, json)?;
+    match (settings, from.filter(|f| !f.trim().is_empty())) {
+        (Some(own), _) => c.set_request_settings(&rel, own)?,
+        (None, Some(from)) => c.copy_request_settings(from, &rel)?,
+        (None, None) => {}
+    }
+    Ok(rel)
 }
 
 /// "Save as" into another collection: a request (with its unsaved edits as `item`, named `name`)
-/// copied into a collection of the data folder or a folder on disk.
+/// copied into a collection of the data folder or a folder on disk, with its own settings
+/// (`settings`: an unsaved request's; else `nexterm.json`'s for `path`).
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn api_copy_request(
     app: AppHandle,
     ctx: State<'_, AppContext>,
     root: String,
     path: String,
     item: Option<Value>,
+    settings: Option<RequestSettings>,
     target: CopyTarget,
     parent: String,
     keep_folders: bool,
@@ -111,7 +132,7 @@ pub fn api_copy_request(
         return Err("不能复制到同一个集合".into());
     }
     let dest = Collection::open(&target_root).map_err(err)?;
-    let rel = copy_request(&s.collection, &path, item, &dest, &parent, keep_folders, name.as_deref()).map_err(err)?;
+    let rel = copy_request(&s.collection, &path, item, settings.as_ref(), &dest, &parent, keep_folders, name.as_deref()).map_err(err)?;
     let root_text = dest.root().to_string_lossy().into_owned();
     // Panes showing the target collection reload it.
     if let Ok(state) = ctx.apis.by_root(&root_text) {
@@ -122,16 +143,14 @@ pub fn api_copy_request(
 }
 
 /// Saves a request that is not in the collection yet (a new, unsaved request, or "save as"):
-/// creates `parent/<name>.yml` (Bruno's file naming, unique) with the editor's content in one
-/// step. `from`: the saved request a "save as" started from, whose own settings in
-/// `nexterm.json` (proxy, certificate check) the new request gets too. Returns the new path.
+/// creates `parent/<name>.yml` (Bruno's file naming, unique) with the editor's content and its
+/// own settings in `nexterm.json` (proxy, certificate check) in one step: `settings`, an unsaved
+/// request's own (its first save, or a "save as" of it); else `from`, the saved request a "save
+/// as" started from, whose settings the new request gets too. Returns the new path.
 #[tauri::command]
-pub fn api_create_with(ctx: State<'_, AppContext>, root: String, parent: String, name: String, json: Value, from: Option<String>) -> Result<String, String> {
+pub fn api_create_with(ctx: State<'_, AppContext>, root: String, parent: String, name: String, json: Value, from: Option<String>, settings: Option<RequestSettings>) -> Result<String, String> {
     let s = ctx.apis.by_root(&root).map_err(err)?;
-    let rel = s.collection.create_request_with(&parent, &name, &json).map_err(err)?;
-    if let Some(from) = from.as_deref().filter(|f| !f.trim().is_empty()) {
-        s.collection.copy_request_settings(from, &rel).map_err(err)?;
-    }
+    let rel = create_with(&s.collection, &parent, &name, &json, from.as_deref(), settings.as_ref()).map_err(err)?;
     ctx.apis.touch(&s);
     Ok(rel)
 }
@@ -252,7 +271,7 @@ mod tests {
         dst.create_request("", "Get", ItemKind::Http).unwrap();
 
         // Into the root: next to the request already there, with its own name and seq.
-        let copied = copy_request(&src, &r, None, &dst, "", false, None).unwrap();
+        let copied = copy_request(&src, &r, None, None, &dst, "", false, None).unwrap();
         assert_eq!(copied, "Get (2).yml");
         let c = dst.read(&copied).unwrap().node.to_json();
         assert_eq!(c["graphql"]["url"], "https://g/graphql");
@@ -262,17 +281,60 @@ mod tests {
         // The same folders, created with the source's names; unsaved edits win.
         let mut edited = j.clone();
         edited["graphql"]["url"] = json!("https://edited");
-        let kept = copy_request(&src, &r, Some(edited), &dst, "", true, None).unwrap();
+        let kept = copy_request(&src, &r, Some(edited), None, &dst, "", true, None).unwrap();
         assert_eq!(kept, format!("{f}/inner/Get.yml"));
         assert_eq!(dst.read(&kept).unwrap().node.to_json()["graphql"]["url"], "https://edited");
         assert_eq!(dst.read(&format!("{f}/{FOLDER_FILE}")).unwrap().node.at(&["info", "name"]).and_then(|n| n.as_str().map(str::to_string)).as_deref(), Some("Users & Co"));
         // Again: the folders are reused.
-        assert_eq!(copy_request(&src, &r, None, &dst, "", true, None).unwrap(), format!("{f}/inner/Get (2).yml"));
-        assert!(copy_request(&src, &r, None, &dst, "missing", false, None).is_err());
+        assert_eq!(copy_request(&src, &r, None, None, &dst, "", true, None).unwrap(), format!("{f}/inner/Get (2).yml"));
+        assert!(copy_request(&src, &r, None, None, &dst, "missing", false, None).is_err());
         // Saved under another name.
-        let named = copy_request(&src, &r, None, &dst, "", false, Some("  Me ")).unwrap();
+        let named = copy_request(&src, &r, None, None, &dst, "", false, Some("  Me ")).unwrap();
         assert_eq!(named, "Me.yml");
         assert_eq!(dst.read(&named).unwrap().node.to_json()["info"]["name"], "Me");
+    }
+
+    #[test]
+    fn saving_writes_and_copying_carries_a_request_s_own_settings() {
+        use nexterm_api::proxy::{request_proxy, RequestProxy};
+        let dir = temp_root();
+        let src = Collection::create(dir.path().join("a"), "A").unwrap();
+        let dst = Collection::create(dir.path().join("b"), "B").unwrap();
+        let config = json!({ "protocol": "socks5", "hostname": "draft.proxy", "port": 1080 });
+        let draft = RequestSettings { proxy: Some(json!({ "mode": "custom", "config": config })), insecure_tls: Some(true) };
+        let doc = json!({ "info": { "type": "http" }, "http": { "method": "GET", "url": "https://x" } });
+
+        // First save of an unsaved request: its settings go into nexterm.json under the new path.
+        let saved = create_with(&src, "", "New", &doc, None, Some(&draft)).unwrap();
+        assert_eq!(saved, "New.yml");
+        assert_eq!(request_proxy(src.root(), &saved), RequestProxy::Custom(config.clone()));
+        assert_eq!(src.request_insecure(&saved), Some(true));
+        // Settings given win over `from`; inherit writes nothing.
+        let inherit = create_with(&src, "", "Plain", &doc, Some(&saved), Some(&RequestSettings::default())).unwrap();
+        assert_eq!(request_proxy(src.root(), &inherit), RequestProxy::Inherit);
+        assert_eq!(src.request_insecure(&inherit), None);
+        // "Save as" of a saved request: its settings follow (`from`).
+        let copy = create_with(&src, "", "Copy", &doc, Some(&saved), None).unwrap();
+        assert_eq!(request_proxy(src.root(), &copy), RequestProxy::Custom(config.clone()));
+        assert_eq!(src.request_insecure(&copy), Some(true));
+        // Nothing of its own: nexterm.json is not created.
+        let bare = Collection::create(dir.path().join("c"), "C").unwrap();
+        create_with(&bare, "", "Bare", &doc, None, Some(&RequestSettings::default())).unwrap();
+        assert!(!bare.root().join("nexterm.json").exists());
+
+        // Into another collection: a saved request's settings come from the source's nexterm.json...
+        let other = copy_request(&src, &saved, None, None, &dst, "", false, None).unwrap();
+        assert_eq!(request_proxy(dst.root(), &other), RequestProxy::Custom(config.clone()));
+        assert_eq!(dst.request_insecure(&other), Some(true));
+        // ...an unsaved one's are given (its virtual path has none).
+        let direct = RequestSettings { proxy: Some(json!({ "mode": "direct" })), insecure_tls: Some(false) };
+        let from_draft = copy_request(&src, "Draft.yml", Some(doc.clone()), Some(&direct), &dst, "", false, Some("Draft")).unwrap();
+        assert_eq!(request_proxy(dst.root(), &from_draft), RequestProxy::Direct);
+        assert_eq!(dst.request_insecure(&from_draft), Some(false));
+        // A request with none leaves the target's nexterm.json as it was.
+        let before = std::fs::read_to_string(dst.root().join("nexterm.json")).unwrap();
+        copy_request(&src, &inherit, None, None, &dst, "", false, None).unwrap();
+        assert_eq!(std::fs::read_to_string(dst.root().join("nexterm.json")).unwrap(), before);
     }
 
     #[test]

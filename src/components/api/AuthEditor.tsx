@@ -6,6 +6,7 @@ import { Info } from "lucide-react";
 import { AUTH_KINDS, authFields, authForKind, authKind, type AuthField, type AuthKind } from "../../utils/apiAuth";
 import { isObject } from "../../utils/apiJson";
 import { isNtlmWindowsLogon, withNtlmWindowsLogon } from "../../utils/apiTrust";
+import type { ApiRequestSettings } from "../../types/api";
 import { OAuth2Panel } from "./OAuth2Panel";
 import { VarInput } from "./VarInput";
 
@@ -21,9 +22,11 @@ export interface AuthEditorProps {
   filePath?: string;
   /** The request with its unsaved edits (a new request has no file yet). */
   fileItem?: Record<string, unknown>;
+  /** An unsaved request's own settings (its token requests take its proxy). */
+  fileSettings?: ApiRequestSettings;
 }
 
-export const AuthEditor: React.FC<AuthEditorProps> = ({ auth, onChange, allowInherit, inherited, readOnly, filePath, fileItem }) => {
+export const AuthEditor: React.FC<AuthEditorProps> = ({ auth, onChange, allowInherit, inherited, readOnly, filePath, fileItem, fileSettings }) => {
   const { t } = useTranslation();
   const kind = authKind(auth);
   const obj = isObject(auth) ? auth : {};
@@ -133,7 +136,7 @@ export const AuthEditor: React.FC<AuthEditorProps> = ({ auth, onChange, allowInh
         )
       )}
       {ntlmLogon && !windowsLogon && <div className="api-muted api-section-hint">{t("api.security.ntlm.emptyMeansLogon")}</div>}
-      {kind === "oauth2" && filePath !== undefined && <OAuth2Panel auth={obj} path={filePath} item={fileItem} />}
+      {kind === "oauth2" && filePath !== undefined && <OAuth2Panel auth={obj} path={filePath} item={fileItem} requestSettings={fileSettings} />}
     </div>
   );
 };

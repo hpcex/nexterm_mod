@@ -1,7 +1,7 @@
 // What every part of an API pane shares: the open collection, the selected environment, the
 // pane's host functions, and the variables the focused request sees (for `{{var}}` highlighting).
 import { createContext, useContext, useEffect, useRef } from "react";
-import type { ApiItemKind, ApiNextermSettings, ApiSnapshot } from "../../types/api";
+import type { ApiItemKind, ApiNextermSettings, ApiRequestSettings, ApiSnapshot } from "../../types/api";
 import type { ConfirmAnswer, ConfirmRequest } from "../ConfirmDialog";
 import { EMPTY_VAR_INDEX, type VarIndex } from "../../utils/apiVars";
 
@@ -53,12 +53,16 @@ export interface ApiPaneContextValue {
   layout: "vertical" | "horizontal";
   /** Scripts of the collection run (managed, or trusted by the user). */
   trusted: boolean;
-  /** Opens an HTTP request (`item`: its unsaved edits) in the browser through a local forward of the pane's route. */
-  openInBrowser: (path: string, item?: Record<string, unknown>) => void;
+  /**
+   * Opens an HTTP request (`item`: its unsaved edits) in the browser through a local forward of
+   * the pane's route. `requestSettings` here and below: an unsaved request's own settings
+   * (`requestSettingsArg`), which the backend takes instead of `nexterm.json`'s.
+   */
+  openInBrowser: (path: string, item?: Record<string, unknown>, requestSettings?: ApiRequestSettings) => void;
   /** "Copy as command": curl (HTTP / GraphQL), grpcurl (gRPC) or websocat (WebSocket); `item`: unsaved edits. */
-  copyCommand: (path: string, kind: ApiItemKind, item?: Record<string, unknown>) => void;
+  copyCommand: (path: string, kind: ApiItemKind, item?: Record<string, unknown>, requestSettings?: ApiRequestSettings) => void;
   /** "Run in terminal": in a terminal where the route leads (the route's SSH session, its node, else a local CMD). */
-  runInTerminal: (path: string, kind: ApiItemKind, item?: Record<string, unknown>) => void;
+  runInTerminal: (path: string, kind: ApiItemKind, item?: Record<string, unknown>, requestSettings?: ApiRequestSettings) => void;
   /** The "run in terminal" menu label for the current route. */
   runInTerminalLabel: string;
   /** "Save as port forwarding rule": the request's host and port as a local forward of the route's SSH session. */
@@ -77,6 +81,11 @@ export interface ApiPaneContextValue {
   saveRequest: (req: SaveRequestAsk) => Promise<boolean>;
   /** A new, unsaved request tab of `kind` in folder `parent` (nothing is written until it is saved). */
   newRequest: (kind: import("../../utils/apiUx").RequestKind, parent: string) => void;
+  /**
+   * Changes an unsaved request's draft (its own proxy / certificate check: `withDraftProxy`,
+   * `withDraftTls`); kept on this computer with the draft, its editor gets the new draft at once.
+   */
+  updateDraft: (id: string, change: (d: import("../../utils/apiUx").UnsavedDraft) => import("../../utils/apiUx").UnsavedDraft) => void;
   /** A tab's actions: its keyboard shortcuts, and saving when it is closed. */
   registerTab: (tabId: string, get: (() => TabActions) | null) => void;
   /** The pane's console (requests sent and script output, `ApiConsole.tsx`). */
