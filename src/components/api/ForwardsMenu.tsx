@@ -8,8 +8,11 @@ import { backend } from "../../services/backend";
 
 export interface ApiForward {
   id: string;
+  /** `host:port` */
   target: string;
   localPort: number;
+  /** The page first opened through it (keeps its scheme and path). */
+  localUrl?: string;
 }
 
 export const ForwardsMenu: React.FC<{ forwards: ApiForward[]; onChanged: () => void; toast: (m: string) => void }> = ({ forwards, onChanged, toast }) => {
@@ -50,7 +53,7 @@ export const ForwardsMenu: React.FC<{ forwards: ApiForward[]; onChanged: () => v
               </span>
               <span className="api-muted">→ {local(f)}</span>
               <span className="api-spacer" />
-              <button type="button" className="btn-ghost btn-xs" title={t("api.forward.open")} onClick={() => void backend.openExternal(`${/^(https|wss):/i.test(f.target) ? "https" : "http"}://${local(f)}/`)}>
+              <button type="button" className="btn-ghost btn-xs" title={t("api.forward.open")} onClick={() => void backend.openExternal(f.localUrl ?? `${/:(443|8443)$/.test(f.target) ? "https" : "http"}://${local(f)}/`)}>
                 <ExternalLink size={12} />
               </button>
               <button

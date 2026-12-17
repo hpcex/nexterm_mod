@@ -225,10 +225,12 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
     }
   };
 
+  // The backend lists host:port; the page each forward was opened for is kept here.
+  const forwardUrls = useRef(new Map<string, string>());
   const loadForwards = useCallback(() => {
     void apiBackend
       .forwardList(paneId)
-      .then(setForwards)
+      .then((list) => setForwards(list.map((f) => ({ ...f, localUrl: forwardUrls.current.get(f.id) }))))
       .catch(() => setForwards([]));
   }, [paneId]);
   useEffect(() => {
@@ -357,7 +359,9 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
           return;
         }
         const f = await apiBackend.forwardStart(paneId, url);
-        await backend.openExternal(f.localUrl ?? forwardLocalUrl(url, f.localPort));
+        const local = f.localUrl ?? forwardLocalUrl(url, f.localPort);
+        forwardUrls.current.set(f.id, local);
+        await backend.openExternal(local);
         extras.onToast(t("api.forward.started", { local: `127.0.0.1:${f.localPort}`, target: f.target }));
         loadForwards();
       } catch (e) {
