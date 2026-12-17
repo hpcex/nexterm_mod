@@ -447,6 +447,8 @@ pub async fn api_send(app: AppHandle, ctx: State<'_, AppContext>, instance_id: S
         Ok(c) => c,
         Err(e) => {
             let summary = RunSummary {
+                request_id: run::new_request_id(),
+                started_at: None,
                 request: None,
                 status: None,
                 status_text: String::new(),

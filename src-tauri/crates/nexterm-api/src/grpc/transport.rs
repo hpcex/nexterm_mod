@@ -45,6 +45,10 @@ pub struct ConnectTiming {
     pub connect_ms: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tls_ms: Option<f64>,
+    /// The protocol's own setup after that: the HTTP/2 handshake (gRPC), the HTTP upgrade
+    /// (WebSocket).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handshake_ms: Option<f64>,
 }
 
 /// The connection a call went out on, for the timeline.
@@ -291,7 +295,7 @@ async fn run(
 async fn connect(connector: &dyn Connector, target: &GrpcTarget, tls: &TlsOptions) -> Result<(SendRequest<RequestBody>, ConnectInfo)> {
     let dialed = connector.dial(&target.host, target.port).await?;
     let route = dialed.route.unwrap_or_else(|| connector.describe());
-    let mut timing = ConnectTiming { dns_ms: dialed.dns.map(ms), connect_ms: ms(dialed.connect), tls_ms: None };
+    let mut timing = ConnectTiming { dns_ms: dialed.dns.map(ms), connect_ms: ms(dialed.connect), tls_ms: None, handshake_ms: None };
     let (stream, tls_info) = if target.tls {
         let mut opts = tls.clone();
         opts.alpn = vec!["h2".into()];
@@ -307,11 +311,13 @@ async fn connect(connector: &dyn Connector, target: &GrpcTarget, tls: &TlsOption
     } else {
         (dialed.stream, None)
     };
+    let handshake = Instant::now();
     let (sender, connection) = hyper::client::conn::http2::Builder::new(TokioExecutor::new())
         .max_header_list_size(1 << 20)
         .handshake::<_, RequestBody>(TokioIo::new(stream))
         .await
         .map_err(|e| anyhow!("HTTP/2 握手失败：{}", error_chain(&e)))?;
+    timing.handshake_ms = Some(ms(handshake.elapsed()));
     // Ends once the request is done and the sender dropped, or when the connection fails.
     tokio::spawn(async move {
         let _ = connection.await;

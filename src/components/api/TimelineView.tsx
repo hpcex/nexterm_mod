@@ -1,6 +1,6 @@
-// The Timeline tab of a response: every exchange on the wire (redirect and authentication hops),
-// with the request line, headers sent and received, route, address, HTTP version, TLS
-// certificate and the phases of its time.
+// The Timeline tab of a response: every exchange on the wire (redirect and authentication hops,
+// OAuth 2 token requests), with the request line, headers sent and received (`HeadersView`),
+// route, address, HTTP version, TLS certificate and the phases of its time.
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight, Lock, ShieldAlert } from "lucide-react";
@@ -8,16 +8,7 @@ import type { ApiExchange } from "../../types/api";
 import { formatBytes, formatMs, statusClass, timingBars } from "../../utils/apiResponse";
 import { ignoredTlsKeys } from "../../utils/apiTrust";
 import { routeText } from "../../utils/apiRoute";
-
-const HeaderList: React.FC<{ headers: [string, string][] }> = ({ headers }) => (
-  <div className="api-tl-headers">
-    {headers.map(([k, v], i) => (
-      <div key={i} className="api-tl-header">
-        <span className="api-tl-hname">{k}:</span> <span className="api-tl-hvalue">{v}</span>
-      </div>
-    ))}
-  </div>
-);
+import { HeadersView } from "./HeadersView";
 
 const Exchange: React.FC<{ ex: ApiExchange; index: number; count: number; open: boolean }> = ({ ex, index, count, open: initiallyOpen }) => {
   const { t } = useTranslation();
@@ -36,6 +27,7 @@ const Exchange: React.FC<{ ex: ApiExchange; index: number; count: number; open: 
         </span>
         <span className={`api-status api-status-${statusClass(ex.status)}`}>{ex.status || "—"}</span>
         <span className="api-muted">{formatMs(ex.timings.totalMs)}</span>
+        {ex.tokenRequest && <span className="api-badge">{t("apiPerf.followed.token")}</span>}
         {ex.followedBy && <span className="api-badge">{t(`api.timeline.followed.${ex.followedBy}`)}</span>}
       </div>
       <div className="api-tl-bar" title={bars.map((b) => `${t(`api.timeline.phase.${b.phase}`)} ${formatMs(b.ms)}`).join("\n")}>
@@ -72,7 +64,7 @@ const Exchange: React.FC<{ ex: ApiExchange; index: number; count: number; open: 
             </div>
           </div>
           {ex.tls && (
-            <div className="api-tl-tls">
+            <div className="api-tl-tlsinfo">
               <div className="api-tl-section">
                 {ex.tls.insecure ? <ShieldAlert size={12} className="api-danger" /> : <Lock size={12} />} TLS
                 {ex.tls.alpn && <span className="api-badge">ALPN {ex.tls.alpn}</span>}
@@ -112,12 +104,12 @@ const Exchange: React.FC<{ ex: ApiExchange; index: number; count: number; open: 
           <div className="api-tl-line mono">
             {ex.method} {ex.url} {ex.httpVersion}
           </div>
-          <HeaderList headers={ex.requestHeaders} />
+          <HeadersView headers={ex.requestHeaders} compact />
           <div className="api-tl-section">{t("api.timeline.responseHeaders")}</div>
           <div className="api-tl-line mono">
             {ex.httpVersion} {ex.status} {ex.statusText}
           </div>
-          <HeaderList headers={ex.responseHeaders} />
+          <HeadersView headers={ex.responseHeaders} compact />
         </div>
       )}
     </div>

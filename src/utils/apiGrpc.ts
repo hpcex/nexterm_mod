@@ -114,7 +114,15 @@ export function exampleText(example: unknown): string {
 }
 
 /** What the `connected` event says about the connection, as label / value rows. */
-export function connectRows(ev: Record<string, unknown>): { route?: string; remote?: string; dnsMs?: number; connectMs?: number; tlsMs?: number; tls?: Record<string, unknown> } {
+export function connectRows(ev: Record<string, unknown>): {
+  route?: string;
+  remote?: string;
+  dnsMs?: number;
+  connectMs?: number;
+  tlsMs?: number;
+  handshakeMs?: number;
+  tls?: Record<string, unknown>;
+} {
   const timing = isObject(ev.timing) ? ev.timing : {};
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
   return {
@@ -123,6 +131,7 @@ export function connectRows(ev: Record<string, unknown>): { route?: string; remo
     dnsMs: num(timing.dnsMs),
     connectMs: num(timing.connectMs),
     tlsMs: num(timing.tlsMs),
+    handshakeMs: num(timing.handshakeMs),
     tls: isObject(ev.tls) ? ev.tls : undefined,
   };
 }

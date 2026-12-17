@@ -1,6 +1,7 @@
 // The response of a request: status, time and size, then Body (pretty / raw / preview / hex),
-// Headers, Cookies, Timeline, server-sent events, and the script results (tests, assertions,
-// console). While a response arrives its status and headers show first, then the text of a text
+// Headers (table or text, sortable, copied as text or JSON), Cookies, Performance (the waterfall
+// and traffic at a glance), Timeline, server-sent events, and the script results (tests,
+// assertions, console). While a response arrives its status and headers show first, then the text of a text
 // body as it comes in, or the server-sent events in the message log; it can be stopped, and an
 // event stream can reconnect by itself. Bodies are fetched as raw bytes (`api_response_body`) and
 // decoded in the charset the backend detected; big ones only in part, with "save as".
@@ -14,7 +15,9 @@ import { filterLogs, liveLog, LOG_PHASES, testCounts, type LiveResponse } from "
 import { bodyKind, charsetOf, decodeText, formatBytes, formatMs, headerValue, hexRows, jsonFilter, responseCookies, sniffImage, statusClass, type BodyKind } from "../../utils/apiResponse";
 import { JsonTree } from "../JsonTree";
 import { JsonView } from "../JsonView";
+import { HeadersView } from "./HeadersView";
 import { MessageLog } from "./MessageLog";
+import { PerfView } from "./PerfView";
 import { TimelineView } from "./TimelineView";
 import "../../styles/api-view.css";
 
@@ -41,7 +44,7 @@ const HEX_LIMIT = 64 * 1024;
 /** Characters shown in the raw view. */
 const RAW_LIMIT = 2 * 1024 * 1024;
 
-type Tab = "events" | "body" | "headers" | "cookies" | "timeline" | "tests" | "assertions" | "console";
+type Tab = "events" | "body" | "headers" | "cookies" | "performance" | "timeline" | "tests" | "assertions" | "console";
 type BodyView = "pretty" | "raw" | "preview" | "hex";
 
 export interface ResponseViewProps {
@@ -61,9 +64,11 @@ export interface ResponseViewProps {
   bodyTruncated?: boolean;
   /** Reconnecting of event streams (live responses only). */
   sse?: SseControls;
+  /** The send's id when the summary has none (a history entry from before request ids). */
+  requestId?: string;
 }
 
-export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onCancel, live, error, onSaveExample, body, bodyTruncated, sse }) => {
+export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onCancel, live, error, onSaveExample, body, bodyTruncated, sse, requestId }) => {
   const { t } = useTranslation();
   const [tab, setTab] = useState<Tab>("body");
   const [view, setView] = useState<BodyView>("pretty");
@@ -142,6 +147,7 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
           body: true,
           headers: true,
           cookies: true,
+          performance: summary.timeline.length > 0,
           timeline: true,
           tests: Boolean(summary.tests?.length || summary.scriptErrors?.length),
           assertions: Boolean(summary.assertions?.length),
@@ -179,18 +185,7 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
 
   if (sending && live && (live.status !== undefined || live.reconnecting)) {
     // Status and headers arrived (or a stream is reconnecting); the body or events are still coming.
-    const headersTable = (
-      <table className="api-table">
-        <tbody>
-          {live.headers.map(([k, v], i) => (
-            <tr key={i}>
-              <td className="api-table-key">{k}</td>
-              <td className="api-break">{v}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    );
+    const headersTable = <HeadersView headers={live.headers} />;
     return (
       <div className="api-resp">
         <div className="api-resp-bar">
@@ -286,9 +281,11 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
   tabs.push(
     ["body", t("api.resp.tab.body")],
     ["headers", t("api.resp.tab.headers"), summary.headers.length],
-    ["cookies", t("api.resp.tab.cookies"), cookies.length],
-    ["timeline", t("api.resp.tab.timeline"), summary.timeline.length > 1 ? summary.timeline.length : undefined]
+    ["cookies", t("api.resp.tab.cookies"), cookies.length]
   );
+  if (summary.timeline.length) tabs.push(["performance", t("apiPerf.tab")]);
+  tabs.push(["timeline", t("api.resp.tab.timeline"), summary.timeline.length > 1 ? summary.timeline.length : undefined]);
+  const openPerf = summary.timeline.length ? () => setTab("performance") : undefined;
   if (tests.length || scriptErrors.length) tabs.push(["tests", t("api.resp.tab.tests"), tests.length]);
   if (asserts.length) tabs.push(["assertions", t("api.resp.tab.assertions"), asserts.length]);
   if (logs.length) tabs.push(["console", t("api.resp.tab.console"), logs.length]);
@@ -305,13 +302,13 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
         ) : (
           <span className="api-status api-status-none">{t("api.resp.noStatus")}</span>
         )}
-        <span className="api-resp-meta" title={t("api.resp.timeHint")}>
+        <Pill className="api-pill-time" title={t("api.resp.timeHint")} onClick={openPerf}>
           {formatMs(summary.totalMs)}
-        </span>
-        <span className="api-resp-meta" title={t("api.resp.sizeHint", { body: formatBytes(summary.bodySize), wire: formatBytes(summary.wireSize) })}>
+        </Pill>
+        <Pill className="api-pill-size" title={t("api.resp.sizeHint", { body: formatBytes(summary.bodySize), wire: formatBytes(summary.wireSize) })} onClick={openPerf}>
           {formatBytes(summary.bodySize)}
           {summary.wireSize !== summary.bodySize && summary.wireSize > 0 && <span className="api-muted"> / {formatBytes(summary.wireSize)}</span>}
-        </span>
+        </Pill>
         {summary.httpVersion && <span className="api-badge">{summary.httpVersion}</span>}
         {charset && text && !/^utf-?8$/i.test(charset) && (
           <span
@@ -492,18 +489,7 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
                 )}
               </>
             )}
-            {tab === "headers" && (
-              <table className="api-table">
-                <tbody>
-                  {summary.headers.map(([k, v], i) => (
-                    <tr key={i}>
-                      <td className="api-table-key">{k}</td>
-                      <td className="api-break">{v}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
+            {tab === "headers" && <HeadersView headers={summary.headers} />}
             {tab === "cookies" &&
               (cookies.length ? (
                 <table className="api-table">
@@ -533,6 +519,7 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
               ) : (
                 <div className="api-empty-hint">{t("api.resp.noCookies")}</div>
               ))}
+            {tab === "performance" && <PerfView summary={summary} requestId={requestId} />}
             {tab === "timeline" && <TimelineView timeline={summary.timeline} />}
             {tab === "tests" && <ScriptTests tests={tests} errors={scriptErrors} />}
             {tab === "assertions" && (
@@ -548,6 +535,20 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
         </>
       )}
     </div>
+  );
+};
+
+/** Time or size in the response bar; a button to the Performance tab when there is one. */
+const Pill: React.FC<{ className: string; title: string; onClick?: () => void; children: React.ReactNode }> = ({ className, title, onClick, children }) => {
+  const { t } = useTranslation();
+  return onClick ? (
+    <button type="button" className={`api-pill ${className}`} title={`${title}\n${t("apiPerf.openHint")}`} onClick={onClick}>
+      {children}
+    </button>
+  ) : (
+    <span className={`api-pill ${className}`} title={title}>
+      {children}
+    </span>
   );
 };
 

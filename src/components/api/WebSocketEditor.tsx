@@ -23,12 +23,15 @@ import { ConflictBanner, VariablesTable } from "./HttpEditor";
 import { KvTable } from "./KvTable";
 import { MessageComposer } from "./MessageComposer";
 import { MessageLog, useMessageLog } from "./MessageLog";
-import { MsSetting, PairList, TagsSetting, useInheritedAuth, useProtectedConfirm } from "./MessageShared";
+import { MsSetting, TagsSetting, useInheritedAuth, useProtectedConfirm } from "./MessageShared";
 import { useRequestActions, useRequestDocument, useRequestSplit } from "./useRequestEditor";
 import { useRequestVars } from "./useRequestVars";
 import { VarInput } from "./VarInput";
 import { RequestProxySettings } from "./RequestProxySettings";
 import { routeText } from "../../utils/apiRoute";
+import { connectWaterfall, formatClock } from "../../utils/apiPerf";
+import { HeadersView } from "./HeadersView";
+import { PerfWaterfallView } from "./PerfView";
 import "../../styles/api-streams.css";
 
 type SubTab = "message" | "headers" | "auth" | "vars" | "settings" | "docs";
@@ -438,6 +441,15 @@ const WsHandshake: React.FC<{ info?: ApiWsConnectInfo }> = ({ info }) => {
         <span>{t("api.ws.handshake.connectTime")}</span>
         <span>{formatMs(info.connectMs)}</span>
       </div>
+      {info.timing && (
+        <div className="api-perf-connect">
+          <div className="api-perf-section">
+            <span>{t("apiPerf.connectTitle")}</span>
+            {info.startedAt ? <span className="api-perf-section-total">{formatClock(info.startedAt)}</span> : null}
+          </div>
+          <PerfWaterfallView wf={connectWaterfall(info.timing, info.connectMs)} totalLabel={t("apiPerf.total")} handshake="upgrade" />
+        </div>
+      )}
       {info.tls && (
         <>
           <div className="api-tl-section">
@@ -462,9 +474,9 @@ const WsHandshake: React.FC<{ info?: ApiWsConnectInfo }> = ({ info }) => {
         </>
       )}
       <div className="api-tl-section">{t("api.ws.handshake.requestHeaders")}</div>
-      <PairList pairs={info.requestHeaders} />
+      <HeadersView headers={info.requestHeaders} compact emptyHint={t("api.msg.none")} />
       <div className="api-tl-section">{t("api.ws.handshake.responseHeaders")}</div>
-      <PairList pairs={info.responseHeaders} />
+      <HeadersView headers={info.responseHeaders} compact emptyHint={t("api.msg.none")} />
     </div>
   );
 };

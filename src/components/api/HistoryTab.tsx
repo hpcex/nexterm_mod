@@ -12,6 +12,8 @@ import { formatMs, statusClass } from "../../utils/apiResponse";
 import { methodClass } from "../../utils/apiSession";
 import { HISTORY_LIMIT_RANGE, historyLimit } from "../../utils/apiMore";
 import { findNode } from "../../utils/apiTree";
+import { pairsOf } from "../../utils/apiPerf";
+import { HeadersView } from "./HeadersView";
 import { useApiPane } from "./context";
 import { snippet } from "./exportAdapter";
 import { ResponseView } from "./ResponseView";
@@ -263,16 +265,7 @@ export const HistoryTab: React.FC<{ visible: boolean }> = ({ visible }) => {
             {detail.summary.request && detail.summary.request.headers.length > 0 && (
               <details className="api-history-req">
                 <summary>{t("api.history.requestHeaders", { count: detail.summary.request.headers.length })}</summary>
-                <table className="api-table">
-                  <tbody>
-                    {detail.summary.request.headers.map((h, i) => (
-                      <tr key={i}>
-                        <td className="api-table-key">{h.name}</td>
-                        <td className="api-break">{h.value}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <HeadersView headers={pairsOf(detail.summary.request.headers)} compact />
                 {detail.summary.request.body.kind === "text" && <pre className="api-raw">{detail.summary.request.body.text}</pre>}
               </details>
             )}
@@ -283,6 +276,7 @@ export const HistoryTab: React.FC<{ visible: boolean }> = ({ visible }) => {
                 onCancel={() => undefined}
                 body={body}
                 bodyTruncated={detail.bodyTruncated}
+                requestId={entry.id}
               />
             </div>
           </>

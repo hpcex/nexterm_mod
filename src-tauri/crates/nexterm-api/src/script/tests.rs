@@ -684,6 +684,7 @@ fn http_response(status: u16, body: &str) -> HttpResponse {
         wire_size: body.len() as u64,
         exchanges: Vec::new(),
         total_ms: 3.0,
+        started_at: 0,
         aborted: false,
     }
 }

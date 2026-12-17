@@ -6,6 +6,7 @@
 
 pub mod cookies;
 pub mod decode;
+mod wire;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -25,6 +26,7 @@ use url::Url;
 
 use crate::net::{tls_connect, ClientIdentity, Connector, TlsInfo, TlsOptions};
 pub use cookies::CookieJar;
+use wire::{Counted, IoStats, Mark};
 
 type ReqBody = BoxBody<Bytes, std::io::Error>;
 
@@ -224,6 +226,11 @@ fn pool_key(cfg: &ClientConfig, url: &Url) -> String {
     format!("{}|{}|{}|{}|{}|{}", origin_key(url), cfg.insecure, cfg.http_version, identity, cfg.roots.len(), cfg.connector.describe())
 }
 
+/// Phases of one exchange. DNS, connect and TLS only when it opened a connection (`connect`
+/// includes the tunnel of a proxy, jump host or node; DNS is then resolved at its far end and
+/// missing). `send`: from the start of the attempt to the last byte of the body handed to the
+/// connection; `wait`: until the response head; `download`: until the body's end (for a redirect
+/// or authentication hop, its body being read and dropped).
 #[derive(Debug, Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Timings {
@@ -236,6 +243,9 @@ pub struct Timings {
     pub send_ms: f64,
     pub wait_ms: f64,
     pub download_ms: f64,
+    /// The whole hop, from before its connection was opened (or taken) to its end; what the
+    /// phases do not cover (the HTTP handshake on a new connection, checking a pooled one) is the
+    /// rest.
     pub total_ms: f64,
 }
 
@@ -261,6 +271,30 @@ pub struct Exchange {
     /// Why there is a next exchange: "redirect", "auth".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub followed_by: Option<String>,
+    /// When the hop began (Unix milliseconds).
+    pub started_at: i64,
+    /// When the hop began, in milliseconds after the request started (its [`execute`]).
+    pub start_ms: f64,
+    /// The request head as written: HTTP/1.1 the request line and header lines, HTTP/2 the
+    /// HEADERS and CONTINUATION frames (HPACK compressed). Missing when it could not be measured.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_header_bytes: Option<u64>,
+    /// The response head as received, the same way.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response_header_bytes: Option<u64>,
+    /// The response body as received: still content-encoded, without HTTP/1.1 chunk framing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response_body_bytes: Option<u64>,
+    /// Bytes the exchange wrote and read on its connection (heads, bodies and framing; above
+    /// TLS). On a new HTTP/2 connection the preface and settings too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sent_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub received_bytes: Option<u64>,
+    /// An OAuth 2 token request made before the request (its own [`execute`]: `start_ms` counts
+    /// from its own start).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub token_request: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -283,6 +317,8 @@ pub struct HttpResponse {
     pub wire_size: u64,
     pub exchanges: Vec<Exchange>,
     pub total_ms: f64,
+    /// When the request started (Unix milliseconds).
+    pub started_at: i64,
     /// Stopped (cancelled) while the body was arriving: the body is what came until then.
     pub aborted: bool,
 }
@@ -305,6 +341,11 @@ fn ms(d: Duration) -> f64 {
     (d.as_secs_f64() * 1000.0 * 1000.0).round() / 1000.0
 }
 
+/// Unix milliseconds now.
+pub(crate) fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
 enum Sender {
     H1(hyper::client::conn::http1::SendRequest<ReqBody>),
     H2(hyper::client::conn::http2::SendRequest<ReqBody>),
@@ -321,6 +362,8 @@ struct Conn {
     connect: Duration,
     tls_time: Option<Duration>,
     used: bool,
+    /// What went over the connection (above TLS).
+    io: Arc<IoStats>,
 }
 
 impl Conn {
@@ -415,7 +458,8 @@ async fn open_conn(cfg: &ClientConfig, url: &Url) -> Result<Conn> {
     } else if cfg.http_version != "2" {
         use_h2 = false;
     }
-    let io = TokioIo::new(stream);
+    let (counted, io_stats) = Counted::new(stream);
+    let io = TokioIo::new(counted);
     let sender = if use_h2 {
         let (sender, conn) = hyper::client::conn::http2::Builder::new(TokioExecutor::new())
             .handshake(io)
@@ -438,7 +482,7 @@ async fn open_conn(cfg: &ClientConfig, url: &Url) -> Result<Conn> {
         });
         Sender::H1(sender)
     };
-    Ok(Conn { sender, tls, remote_addr: dialed.remote_addr, route: dialed.route, dns: dialed.dns, connect: dialed.connect, tls_time, used: false })
+    Ok(Conn { sender, tls, remote_addr: dialed.remote_addr, route: dialed.route, dns: dialed.dns, connect: dialed.connect, tls_time, used: false, io: io_stats })
 }
 
 /// The request body, noting when its last byte was handed to the connection.
@@ -534,15 +578,38 @@ struct Attempt {
     status_text: String,
     version: String,
     headers: Vec<(String, String)>,
-    response: hyper::Response<hyper::body::Incoming>,
+    /// Taken when its body is read.
+    response: Option<hyper::Response<hyper::body::Incoming>>,
     exchange: Exchange,
-    started: Instant,
     headers_at: Instant,
+    /// The connection's counters and where this exchange began in them.
+    io: Arc<IoStats>,
+    mark: Mark,
+    h2: bool,
+}
+
+impl Attempt {
+    /// Fills in the end of a hop that began at `hop_start` (`execute` began at `started`): its
+    /// total and what it put on the wire; `body`: the response body's bytes as received.
+    fn finish(&mut self, hop_start: Instant, started: Instant, hop_at: i64, done: Instant, body: u64) {
+        let sizes = self.io.sizes(self.mark, self.h2);
+        let ex = &mut self.exchange;
+        ex.timings.download_ms = ms(done.saturating_duration_since(self.headers_at));
+        ex.timings.total_ms = ms(done.saturating_duration_since(hop_start));
+        ex.started_at = hop_at;
+        ex.start_ms = ms(hop_start.saturating_duration_since(started));
+        ex.request_header_bytes = sizes.request_head;
+        ex.response_header_bytes = sizes.response_head;
+        ex.response_body_bytes = Some(body);
+        ex.sent_bytes = Some(sizes.sent);
+        ex.received_bytes = Some(sizes.received);
+    }
 }
 
 async fn send_once(cfg: &ClientConfig, conn: &mut Conn, req: &OutgoingRequest, url: &Url, extra: &[(String, String)]) -> Result<Attempt> {
     let started = Instant::now();
     let reused = conn.used;
+    let mark = conn.io.begin(!reused);
     conn.ready().await?;
     conn.used = true;
     let h2 = conn.is_h2();
@@ -628,24 +695,32 @@ async fn send_once(cfg: &ClientConfig, conn: &mut Conn, req: &OutgoingRequest, u
             total_ms: 0.0,
         },
         followed_by: None,
+        started_at: 0,
+        start_ms: 0.0,
+        request_header_bytes: None,
+        response_header_bytes: None,
+        response_body_bytes: None,
+        sent_bytes: None,
+        received_bytes: None,
+        token_request: false,
     };
-    Ok(Attempt { status, status_text, version, headers: resp_headers, response, exchange, started, headers_at })
+    Ok(Attempt { status, status_text, version, headers: resp_headers, response: Some(response), exchange, headers_at, io: Arc::clone(&conn.io), mark, h2 })
 }
 
 /// Reads (and drops) a response body, for hops that are not the final response. Whether it was
-/// read to the end (else the connection cannot carry another request).
-async fn drain(resp: hyper::Response<hyper::body::Incoming>) -> bool {
+/// read to the end (else the connection cannot carry another request), and its bytes.
+async fn drain(resp: hyper::Response<hyper::body::Incoming>) -> (bool, u64) {
     let mut body = resp.into_body();
     let mut n = 0u64;
     loop {
         match body.frame().await {
-            None => return true,
-            Some(Err(_)) => return false,
+            None => return (true, n),
+            Some(Err(_)) => return (false, n),
             Some(Ok(frame)) => {
                 if let Some(d) = frame.data_ref() {
                     n += d.len() as u64;
                     if n > 1024 * 1024 {
-                        return false;
+                        return (false, n);
                     }
                 }
             }
@@ -711,16 +786,17 @@ fn header_values(headers: &[(String, String)], name: &str) -> Vec<String> {
 /// Sends `req`, following redirects and answering authentication challenges.
 pub async fn execute(cfg: &ClientConfig, req: OutgoingRequest, mut challenge: Option<Box<dyn ChallengeAuth>>) -> Result<HttpResponse> {
     let started = Instant::now();
+    let started_at = now_ms();
     // Cancelling before the response stops the request; while the body arrives it ends the body
     // (`aborted`), so a stream that was stopped keeps what it received.
-    let fut = execute_inner(cfg, req, &mut challenge, started);
+    let fut = execute_inner(cfg, req, &mut challenge, started, started_at);
     match cfg.timeout {
         Some(t) if !t.is_zero() => tokio::time::timeout(t, fut).await.map_err(|_| anyhow!("timeout: 请求超时（{} 毫秒）", t.as_millis()))?,
         _ => fut.await,
     }
 }
 
-async fn execute_inner(cfg: &ClientConfig, mut req: OutgoingRequest, challenge: &mut Option<Box<dyn ChallengeAuth>>, started: Instant) -> Result<HttpResponse> {
+async fn execute_inner(cfg: &ClientConfig, mut req: OutgoingRequest, challenge: &mut Option<Box<dyn ChallengeAuth>>, started: Instant, started_at_ms: i64) -> Result<HttpResponse> {
     let mut url = Url::parse(&req.url).with_context(|| format!("无效的 URL：{}", req.url))?;
     let mut conns: HashMap<String, Conn> = HashMap::new();
     let mut exchanges: Vec<Exchange> = Vec::new();
@@ -736,6 +812,9 @@ async fn execute_inner(cfg: &ClientConfig, mut req: OutgoingRequest, challenge: 
     // server closed it while idle) is replaced with a new connection once.
     let mut pooled_fresh: Vec<String> = Vec::new();
     loop {
+        // A hop: from here (taking or opening its connection) to the end of its body.
+        let hop_start = Instant::now();
+        let hop_at = now_ms();
         let key = pool_key(cfg, &url);
         let reuse = conns.get(&key).is_some_and(|c| !c.is_closed());
         if !reuse {
@@ -762,7 +841,7 @@ async fn execute_inner(cfg: &ClientConfig, mut req: OutgoingRequest, challenge: 
         };
         let was_pooled = pooled_fresh.contains(&key);
         pooled_fresh.retain(|k| k != &key);
-        let attempt = match sent {
+        let mut attempt = match sent {
             Ok(a) => a,
             Err(_) if was_pooled => {
                 conns.remove(&key);
@@ -783,13 +862,15 @@ async fn execute_inner(cfg: &ClientConfig, mut req: OutgoingRequest, challenge: 
                 if let Some(h) = c.respond(&req, &challenges) {
                     auth_rounds += 1;
                     let same_conn = c.needs_same_connection();
-                    let mut ex = attempt.exchange;
-                    ex.timings.total_ms = ms(attempt.started.elapsed());
-                    ex.followed_by = Some("auth".into());
-                    exchanges.push(ex);
-                    if !drain(attempt.response).await {
+                    let response = attempt.response.take().expect("response");
+                    let (complete, body) = drain(response).await;
+                    if !complete {
                         conns.remove(&key);
                     }
+                    attempt.finish(hop_start, started, hop_at, Instant::now(), body);
+                    let mut ex = attempt.exchange;
+                    ex.followed_by = Some("auth".into());
+                    exchanges.push(ex);
                     if !same_conn {
                         // A fresh connection is fine; keep the open one if it is still usable.
                     }
@@ -807,14 +888,16 @@ async fn execute_inner(cfg: &ClientConfig, mut req: OutgoingRequest, challenge: 
             }
             let next = url.join(location.as_deref().unwrap()).context("重定向地址无效")?;
             redirects += 1;
-            let mut ex = attempt.exchange;
-            ex.timings.total_ms = ms(attempt.started.elapsed());
-            ex.followed_by = Some("redirect".into());
-            exchanges.push(ex);
-            if !drain(attempt.response).await {
+            let status = attempt.status;
+            let response = attempt.response.take().expect("response");
+            let (complete, body) = drain(response).await;
+            if !complete {
                 conns.remove(&key);
             }
-            let status = attempt.status;
+            attempt.finish(hop_start, started, hop_at, Instant::now(), body);
+            let mut ex = attempt.exchange;
+            ex.followed_by = Some("redirect".into());
+            exchanges.push(ex);
             let to_get = status == 303 && req.method != "HEAD" || (matches!(status, 301 | 302) && req.method == "POST");
             if to_get {
                 req.method = "GET".into();
@@ -836,11 +919,12 @@ async fn execute_inner(cfg: &ClientConfig, mut req: OutgoingRequest, challenge: 
             continue;
         }
         // Final response: read the body.
-        let Attempt { status, status_text, version, headers, response, mut exchange, started: attempt_started, headers_at } = attempt;
-        let encoding = header_values(&headers, "content-encoding").join(",");
+        let response = attempt.response.take().expect("response");
+        let status = attempt.status;
+        let encoding = header_values(&attempt.headers, "content-encoding").join(",");
         let mut decoder = decode::Decoder::new(if encoding.is_empty() { None } else { Some(encoding.as_str()) })?;
         if let Some(cb) = &cfg.on_response_start {
-            cb(status, &headers);
+            cb(status, &attempt.headers);
         }
         let mut sink = BodySink::new(cfg);
         let mut wire_size = 0u64;
@@ -864,10 +948,8 @@ async fn execute_inner(cfg: &ClientConfig, mut req: OutgoingRequest, challenge: 
         sink.push(decoder.finish()?).await?;
         let decoded_size = sink.size;
         let body = sink.finish().await?;
-        let done = Instant::now();
-        exchange.timings.download_ms = ms(done.saturating_duration_since(headers_at));
-        exchange.timings.total_ms = ms(done.saturating_duration_since(attempt_started));
-        exchanges.push(exchange);
+        attempt.finish(hop_start, started, hop_at, Instant::now(), wire_size);
+        exchanges.push(attempt.exchange);
         if let (Some(pool), false) = (&cfg.pool, aborted) {
             for (k, c) in conns.drain() {
                 pool.put(k, c);
@@ -876,14 +958,15 @@ async fn execute_inner(cfg: &ClientConfig, mut req: OutgoingRequest, challenge: 
         return Ok(HttpResponse {
             url: url.to_string(),
             status,
-            status_text,
-            http_version: version,
-            headers,
+            status_text: attempt.status_text,
+            http_version: attempt.version,
+            headers: attempt.headers,
             body,
             body_size: decoded_size,
             wire_size,
             exchanges,
             total_ms: ms(started.elapsed()),
+            started_at: started_at_ms,
             aborted,
         });
     }

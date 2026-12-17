@@ -132,9 +132,20 @@ pub struct Record<'a> {
     pub max_entries: usize,
 }
 
+/// The id of a new entry: the send's request id (the Performance view shows it), else a new one.
+fn entry_id(request_id: &str, taken: &[Entry]) -> String {
+    let usable = !request_id.is_empty() && request_id.len() <= 64 && request_id.chars().all(|c| c.is_ascii_alphanumeric());
+    if usable && !taken.iter().any(|e| e.id == request_id) {
+        request_id.to_string()
+    } else {
+        uuid::Uuid::new_v4().simple().to_string()
+    }
+}
+
 pub fn record(r: Record<'_>) {
     let _g = LOCK.lock();
-    let id = uuid::Uuid::new_v4().simple().to_string();
+    let mut list = read_index();
+    let id = entry_id(&r.summary.request_id, &list);
     let time = chrono::Utc::now().timestamp_millis();
     let request = r.summary.request.as_ref();
     let mut url = request.map(|q| q.url.clone()).unwrap_or_else(|| r.summary.url.clone());
@@ -181,7 +192,6 @@ pub fn record(r: Record<'_>) {
     if let Ok(v) = serde_json::to_value(&detail) {
         let _ = crate::local_secrets::write_atomic(&dir().join(format!("{id}.json")), &v);
     }
-    let mut list = read_index();
     list.insert(0, entry);
     let keep = r.max_entries.max(1);
     for old in list.iter().skip(keep) {
@@ -244,6 +254,33 @@ mod tests {
         mask(&mut v, &values);
         assert_eq!(v["headers"][0]["value"], format!("Bearer {MASK}"));
         assert_eq!(v["url"], format!("https://x/?k={MASK}&ab=1"));
+    }
+
+    #[test]
+    fn entry_ids_follow_the_request_id() {
+        let id = nexterm_api::run::new_request_id();
+        assert_eq!(entry_id(&id, &[]), id);
+        // Not usable as a file name, or already taken: a new one.
+        for bad in ["", "../x", "a b"] {
+            let other = entry_id(bad, &[]);
+            assert_eq!(other.len(), 32);
+            assert_ne!(other, bad);
+        }
+        let taken = Entry {
+            id: id.clone(),
+            time: 0,
+            collection: String::new(),
+            root: String::new(),
+            path: String::new(),
+            name: String::new(),
+            method: String::new(),
+            url: String::new(),
+            status: None,
+            total_ms: 0.0,
+            body_size: 0,
+            error: None,
+        };
+        assert_ne!(entry_id(&id, &[taken]), id);
     }
 
     #[test]
