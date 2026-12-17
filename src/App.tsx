@@ -8,6 +8,8 @@ import { backend, currentWindowLabel, isTauriRuntime, type RemoteAuth, type Remo
 import { actionForCombo, comboFromEvent, resolveKeymap } from "./utils/actions";
 import { terminalBus } from "./services/terminalBus";
 import { parseQuickConnectInput } from "./utils/quickConnect";
+import { apiQuickInput } from "./utils/apiLinks";
+import { makeServiceLinks } from "./services/serviceLinks";
 import {
   activeLeafOf,
   allGroups,
@@ -690,6 +692,16 @@ export const App: React.FC = () => {
     },
     []
   );
+
+  /** API drafts and "through this session" connections from the monitor, forwards, terminal, session tree and quick connect. */
+  const serviceLinks = makeServiceLinks({
+    t,
+    sessions: () => sessionsRef.current,
+    paneSession: (paneId) => findLeaf(wsRef.current.root, paneId)?.session ?? null,
+    open: (session, split) => (split ? openSessionInSplit(session, "horizontal") : openSessionInNewTab(session)),
+    newId: uid,
+    toast: setToast,
+  });
 
   const openQuickShell = useCallback(
     (proto: ProtocolType, groupId?: string) => {
@@ -2587,6 +2599,7 @@ export const App: React.FC = () => {
       const parsed = parseQuickConnectInput(target, nodeStore.nodes);
       if (parsed) openSessionInNewTab(parsed);
     },
+    serviceLinks,
     pausedLogs,
     onPauseLog: (paneId, paused) => {
       void backend
@@ -3088,6 +3101,17 @@ export const App: React.FC = () => {
   }, [sessions]);
 
   const handleQuickConnect = (raw: string, inSplit: boolean) => {
+    // A URL or a pasted curl / grpcurl / websocat command: an API draft.
+    const api = apiQuickInput(raw, nodeStore.nodes);
+    if (api) {
+      const options = { node: api.node, split: inSplit };
+      if ("url" in api) {
+        // The history is synced: not a URL with a login in it, nor a command (its headers may hold tokens).
+        if (!/^[a-z]+:\/\/[^/?#]*@/i.test(api.url)) rememberQuickConnect(raw);
+        serviceLinks.openApiDraft({ url: api.url }, null, options);
+      } else void serviceLinks.openApiCommand(api.command, null, options);
+      return;
+    }
     const parsed = parseQuickConnectInput(raw, nodeStore.nodes);
     if (!parsed) return;
     rememberQuickConnect(raw);
@@ -3262,6 +3286,7 @@ export const App: React.FC = () => {
             label: s.label || s.host,
           })
         }
+        onDebugApi={(s) => serviceLinks.openApiDraft({ url: "http://127.0.0.1/" }, { id: s.id, name: viaName(s) })}
         onCreateSession={() =>
           setSessionModalState({ open: true, editing: null })
         }
@@ -3326,6 +3351,7 @@ export const App: React.FC = () => {
         onIntervalChange={setMonitorIntervalMs}
         alerts={ui.monitorAlerts}
         onAlertsChange={setMonitorAlerts}
+        links={serviceLinks}
       />
     ),
     forward: (visible) => (
@@ -3334,6 +3360,7 @@ export const App: React.FC = () => {
         targets={forwardTargets}
         preferredPaneId={activeLeaf?.session.protocol === "ssh" ? activeLeaf.paneId : null}
         onSaveRule={saveTunnelRule}
+        links={serviceLinks}
       />
     ),
     sender: () => (

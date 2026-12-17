@@ -67,7 +67,9 @@ import { installSelectionClamp, LineHighlight } from "../utils/lineHighlight";
 import { installWideCursorFix } from "../utils/wideCursorFix";
 import { installCompositionBounds } from "../utils/compositionBounds";
 import { compileUserRules } from "../utils/outputHighlighter";
-import { HIGHLIGHT_PRESETS, readRow } from "../utils/textMatch";
+import { HIGHLIGHT_PRESETS, logicalLineAt, readRow } from "../utils/textMatch";
+import { apiCommandIn, apiUrlAt, apiUrlIn } from "../utils/apiLinks";
+import type { ServiceLinks } from "../services/serviceLinks";
 import { installRulerMarks } from "../utils/rulerMarks";
 import { codexDetachedFromTerminal, detectFromScreen, needsQuietConfirm, parseOsc7501, SCREEN_DONE_QUIET_MS, type AgentStatus } from "../utils/agentStatus";
 import { looksLikePrompt, osc133Exit, type CommandDone } from "../utils/commandWatch";
@@ -220,6 +222,8 @@ export interface PaneExtras {
   quickCommands: QuickCommand[];
   /** Open a session from quick connect input (an ssh:// / telnet:// link a trigger found). */
   onQuickConnect: (target: string) => void;
+  /** API drafts from a URL or a curl command in the terminal (through the session of an SSH pane). */
+  serviceLinks?: ServiceLinks;
   /** File manager panes (protocol "files"): browser settings, dialogs and previews. */
   filesHost?: FilesPaneHost;
 }
@@ -1488,6 +1492,17 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
     const hlCurrent =
       (leaf.highlightRules ?? []).find((r) => r.enabled && !r.regex && r.pattern === hlText)?.color ?? null;
     const connected = leaf.status === "connected" || leaf.status === "connecting";
+    // API workbench: a link under the mouse (or selected) and a selected curl command. An SSH
+    // pane's go through its session (the link's localhost is the server's); local shells' direct.
+    const links = extras.serviceLinks;
+    const isSsh = leaf.session.protocol === "ssh";
+    const localShell = LOCAL_SHELLS.has(leaf.session.protocol) && !leaf.session.node;
+    const linkUrl =
+      links && (isSsh || localShell) ? (hasSelection ? apiUrlIn(term.getSelection()) : null) ?? apiUrlAtPoint(term, e.clientX, e.clientY) : null;
+    const apiCommand = links && hasSelection ? apiCommandIn(term.getSelection()) : null;
+    const paneVia = links && isSsh ? links.paneVia(leaf.paneId) : null;
+    const viaRef = paneVia?.kind === "ok" ? paneVia.via : null;
+    const viaTitle = paneVia && !viaRef ? t("apiLink.saveFirst") : undefined;
     openMenu(
       e,
       compactMenu([
@@ -1517,6 +1532,20 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
         },
         { label: t("menu.selectAll"), onClick: () => term.selectAll() },
         ...pluginContextMenu(term.getSelection()),
+        { type: "separator" },
+        links && linkUrl
+          ? isSsh
+            ? { label: t("apiLink.terminalUrlVia"), disabled: !viaRef, title: viaTitle, onClick: () => viaRef && links.openApiDraft({ url: linkUrl }, viaRef) }
+            : { label: t("apiLink.terminalUrl"), onClick: () => links.openApiDraft({ url: linkUrl }) }
+          : null,
+        links && apiCommand
+          ? {
+              label: isSsh ? t("apiLink.openCommandVia") : t("apiLink.openCommand"),
+              disabled: isSsh && !viaRef,
+              title: viaTitle,
+              onClick: () => void links.openApiCommand(apiCommand, viaRef),
+            }
+          : null,
         { type: "separator" },
         {
           type: "colors",
@@ -2302,6 +2331,31 @@ function playBeep(): void {
   } catch {
     // no audio device
   }
+}
+
+/** Local shells: a link they print is reached from this computer. */
+const LOCAL_SHELLS = new Set(["powershell", "cmd", "wsl", "gitbash", "custom"]);
+
+/** The http(s) / ws(s) URL under a mouse position, on the logical line (so a wrapped URL counts). */
+function apiUrlAtPoint(term: Terminal, clientX: number, clientY: number): string | null {
+  const screen = term.element?.querySelector(".xterm-screen") as HTMLElement | null;
+  if (!screen) return null;
+  const r = screen.getBoundingClientRect();
+  const col = Math.floor(((clientX - r.left) / r.width) * term.cols);
+  const row = Math.floor(((clientY - r.top) / r.height) * term.rows);
+  if (col < 0 || row < 0 || col >= term.cols || row >= term.rows) return null;
+  const bufRow = term.buffer.active.viewportY + row;
+  const line = logicalLineAt(term, bufRow);
+  if (!line) return null;
+  // The character starting at or just before the column (a wide one covers two).
+  let index = -1;
+  for (let i = 0; i < line.pos.length; i++) {
+    const p = line.pos[i];
+    if (p.row > bufRow) break;
+    if (p.row === bufRow && p.col <= col) index = i;
+  }
+  if (index < 0 || col - line.pos[index].col > 1) return null;
+  return apiUrlAt(line.text, index);
 }
 
 /** The word under a mouse position, using the terminal's word separators. */

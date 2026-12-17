@@ -35,6 +35,8 @@ export type MenuItem =
       checked?: boolean;
       /** Color swatch shown instead of an icon. */
       swatch?: string;
+      /** Tooltip (e.g. why the item is disabled). */
+      title?: string;
       onClick?: () => void;
       /** Opens a submenu on hover. */
       children?: MenuItem[];
@@ -252,6 +254,7 @@ const MenuPanel: React.FC<{
             type="button"
             className={`context-menu-item ${item.danger ? "danger" : ""} ${openSub?.index === i ? "sub-open" : ""}`}
             disabled={item.disabled}
+            title={item.title}
             onMouseEnter={(e) => {
               window.clearTimeout(timer.current);
               if (item.children) {
@@ -340,6 +343,7 @@ type WireItem =
       danger?: boolean;
       checked?: boolean;
       swatch?: string;
+      title?: string;
       children?: WireItem[];
     };
 
@@ -380,6 +384,7 @@ function toWire(items: MenuItem[]): WireItem[] {
       danger: it.danger,
       checked: it.checked,
       swatch: it.swatch,
+      title: it.title,
       children: it.children ? toWire(it.children) : undefined,
     };
   });

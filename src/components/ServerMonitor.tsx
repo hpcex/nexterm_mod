@@ -29,6 +29,7 @@ import { groupThermal, keyThermal, THERMAL_CRIT, THERMAL_WARN, type ThermalReadi
 import { confirmAsk } from "../utils/confirm";
 import { MONITOR_ALERT_CHOICES, type MonitorAlertSettings } from "../utils/monitorAlerts";
 import { MONITOR_INTERVAL_CHOICES } from "../hooks/usePersistentUiState";
+import type { ServiceLinks } from "../services/serviceLinks";
 
 /** A connected SSH tab whose host can be monitored. */
 export interface MonitorTarget {
@@ -704,7 +705,9 @@ export const ServerMonitorPanel: React.FC<{
   onIntervalChange: (ms: number) => void;
   alerts: MonitorAlertSettings;
   onAlertsChange: (next: MonitorAlertSettings) => void;
-}> = ({ targets, preferredPaneId, visible = true, intervalMs, onIntervalChange, alerts, onAlertsChange }) => {
+  /** "Debug API / connect database / remote desktop through this session" on ports and containers. */
+  links?: ServiceLinks;
+}> = ({ targets, preferredPaneId, visible = true, intervalMs, onIntervalChange, alerts, onAlertsChange, links }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
   useEffect(() => {
@@ -823,11 +826,11 @@ export const ServerMonitorPanel: React.FC<{
             ) : tab === "processes" ? (
               <ProcessesView paneId={current.paneId} intervalMs={intervalMs} />
             ) : tab === "docker" ? (
-              <DockerView paneId={current.paneId} intervalMs={intervalMs} />
+              <DockerView paneId={current.paneId} intervalMs={intervalMs} links={links} />
             ) : tab === "gpu" ? (
               <GpuView paneId={current.paneId} intervalMs={intervalMs} />
             ) : tab === "ports" ? (
-              <PortsView paneId={current.paneId} intervalMs={intervalMs} />
+              <PortsView paneId={current.paneId} intervalMs={intervalMs} links={links} />
             ) : tab === "services" ? (
               <ServicesView paneId={current.paneId} intervalMs={intervalMs} />
             ) : (

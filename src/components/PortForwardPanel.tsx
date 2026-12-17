@@ -4,6 +4,9 @@ import { useTranslation } from "react-i18next";
 import { Copy, Play, Save, Square } from "lucide-react";
 import { backend, isTauriRuntime, type TunnelStatus } from "../services/backend";
 import type { TunnelConfig } from "../types/domain";
+import type { ServiceLinks } from "../services/serviceLinks";
+import { httpUrlFor } from "../utils/serviceGuess";
+import { useContextMenu } from "./ContextMenu";
 
 /** A connected SSH tab the panel can forward through. */
 export interface ForwardTarget {
@@ -46,8 +49,11 @@ export const PortForwardPanel: React.FC<{
   preferredPaneId: string | null;
   onSaveRule: (sessionId: string, rule: TunnelConfig) => void;
   visible?: boolean;
-}> = ({ targets, preferredPaneId, onSaveRule, visible = true }) => {
+  /** "Debug API through this session" on local forwards. */
+  links?: ServiceLinks;
+}> = ({ targets, preferredPaneId, onSaveRule, visible = true, links }) => {
   const { t } = useTranslation();
+  const openMenu = useContextMenu();
   const [paneId, setPaneId] = useState<string | null>(null);
   const [running, setRunning] = useState<TunnelStatus[]>([]);
   const [draft, setDraft] = useState<TunnelConfig>(EMPTY_RULE);
@@ -110,6 +116,26 @@ export const PortForwardPanel: React.FC<{
   };
 
   const savedIdle = target ? target.saved.filter((s) => !running.some((r) => sameRule(r.config, s))) : [];
+
+  /**
+   * A local forward's menu: debug the target's API through the session itself, not through the
+   * local port, so the request's Host is the target's.
+   */
+  const ruleMenu = (e: React.MouseEvent, rule: TunnelConfig) => {
+    if (!links || !paneId || rule.kind !== "local" || !rule.targetHost.trim() || !rule.targetPort) return;
+    e.preventDefault();
+    const pv = links.paneVia(paneId);
+    if (pv.kind === "none") return;
+    const via = pv.kind === "ok" ? pv.via : null;
+    openMenu(e, [
+      {
+        label: t("apiLink.debugApiVia"),
+        disabled: !via,
+        title: via ? undefined : t("apiLink.saveFirst"),
+        onClick: () => via && links.openApiDraft({ url: httpUrlFor(rule.targetHost.trim(), rule.targetPort) }, via),
+      },
+    ]);
+  };
   const set = (patch: Partial<TunnelConfig>) => setDraft((d) => ({ ...d, ...patch }));
 
   return (
@@ -137,7 +163,7 @@ export const PortForwardPanel: React.FC<{
             const d = describe(r.config, r.boundPort);
             const saved = target?.saved.some((s) => sameRule(s, { ...r.config, listenPort: r.boundPort })) ?? false;
             return (
-              <div key={r.id} className="fwd-row">
+              <div key={r.id} className="fwd-row" onContextMenu={(e) => ruleMenu(e, r.config)}>
                 <span className={`fwd-kind fwd-${r.config.kind}`}>{r.config.kind[0].toUpperCase()}</span>
                 <div className="fwd-text">
                   <span className="mono">{d.from}</span>
@@ -180,7 +206,7 @@ export const PortForwardPanel: React.FC<{
               {savedIdle.map((s, i) => {
                 const d = describe(s);
                 return (
-                  <div key={i} className="fwd-row idle">
+                  <div key={i} className="fwd-row idle" onContextMenu={(e) => ruleMenu(e, s)}>
                     <span className={`fwd-kind fwd-${s.kind}`}>{s.kind[0].toUpperCase()}</span>
                     <div className="fwd-text">
                       <span className="mono">{d.from}</span>
