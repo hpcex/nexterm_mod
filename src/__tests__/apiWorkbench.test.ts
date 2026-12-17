@@ -6,7 +6,7 @@ import { paramsFromUrl, parseQuery, pathParamNames, splitUrl, stringifyQuery, ur
 import { applyVarCompletion, buildVarIndex, completeVars, DYNAMIC_NAMES, lookupVar, tokenizeVars, varQueryAt } from "../utils/apiVars";
 import { authFields, authForKind, authKind, inheritedAuth } from "../utils/apiAuth";
 import { activeBody, addVariant, bodyMode, collectionAbsolute, collectionRelative, removeVariant, selectVariant, switchBodyMode, withActiveBody, type BodyVariant } from "../utils/apiBody";
-import { bodyKind, charsetOf, decodeText, formatBytes, formatMs, hexRows, jsonFilter, parseSetCookie, responseCookies, statusClass, timingBars } from "../utils/apiResponse";
+import { bodyKind, charsetOf, decodeText, formatBytes, formatMs, hexRows, jsonFilter, parseSetCookie, responseCookies, statusClass } from "../utils/apiResponse";
 import { dropPositionAt, dropTarget, filterTree, findNode, folderChain, parentPath, remapPath } from "../utils/apiTree";
 import type { ApiScopeVars, ApiTreeNode } from "../types/api";
 import { actionRows, actionsFromRows, makeExample, typedValue, withScript, withTypedValue } from "../utils/apiDoc";
@@ -261,18 +261,6 @@ describe("api responses", () => {
     });
     expect(parseSetCookie("broken")).toBeNull();
     expect(responseCookies([["Set-Cookie", "a=1"], ["content-type", "x"], ["set-cookie", "b=2; Domain=.x.com"]]).map((c) => c.name)).toEqual(["a", "b"]);
-  });
-
-  it("lays out the timing bar", () => {
-    const bars = timingBars({ dnsMs: 10, connectMs: 20, tlsMs: undefined, sendMs: 0, waitMs: 50, downloadMs: 20, totalMs: 100 });
-    expect(bars.map((b) => [b.phase, b.left, b.width])).toEqual([
-      ["dns", 0, 10],
-      ["connect", 10, 20],
-      ["send", 30, 0],
-      ["wait", 30, 50],
-      ["download", 80, 20],
-    ]);
-    expect(timingBars({ sendMs: 5, waitMs: 5, downloadMs: 0, totalMs: 10 }, 20)[1]).toMatchObject({ left: 25, width: 25 });
   });
 
   it("dumps hex", () => {

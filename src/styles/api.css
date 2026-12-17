@@ -1433,25 +1433,6 @@ select.api-kv-input {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.api-tl-bar {
-  position: relative;
-  height: 6px;
-  margin: 0 8px 6px;
-  background: var(--bg-elevated);
-  border-radius: 3px;
-  overflow: hidden;
-}
-.api-tl-seg {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-}
-.api-tl-dns { background: #8f9bb3; }
-.api-tl-connect { background: #f59e0b; }
-.api-tl-tls { background: #a77bdb; }
-.api-tl-send { background: #2fb5a9; }
-.api-tl-wait { background: #4e8cff; }
-.api-tl-download { background: #22c55e; }
 .api-tl-body {
   padding: 4px 10px 10px;
   border-top: 1px solid var(--border-subtle);
@@ -1467,31 +1448,6 @@ select.api-kv-input {
 .api-tl-grid > span:nth-child(odd) {
   color: var(--fg-muted);
   white-space: nowrap;
-}
-.api-tl-phases {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 2px 12px;
-  margin: 6px 0;
-}
-.api-tl-phase {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-}
-.api-tl-phase > span:last-child {
-  margin-left: auto;
-  font-family: var(--font-mono);
-}
-.api-tl-total {
-  font-weight: 600;
-}
-.api-tl-swatch {
-  width: 9px;
-  height: 9px;
-  border-radius: 2px;
-  position: static;
 }
 .api-tl-section {
   display: flex;

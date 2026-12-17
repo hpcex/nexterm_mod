@@ -4,7 +4,7 @@ import i18n from "../i18n";
 import { ApiPaneContext, type ApiPaneContextValue } from "../components/api/context";
 import { RequestProxyMark, RequestProxySettings } from "../components/api/RequestProxySettings";
 import { TrustBanner } from "../components/api/TrustPanel";
-import { TimelineView } from "../components/api/TimelineView";
+import { PerfView } from "../components/api/PerfView";
 import type { ApiExchange, ApiNextermSettings } from "../types/api";
 import { requestProxyOf } from "../utils/apiProxy";
 import { makeDraft, withDraftProxy, type UnsavedDraft } from "../utils/apiUx";
@@ -102,6 +102,7 @@ describe("request proxy settings", () => {
       reusedConnection: false,
       timings: { sendMs: 0, waitMs: 0, downloadMs: 0, totalMs: 1 },
     };
-    expect(renderToStaticMarkup(<TimelineView timeline={[ex]} />)).toContain("Via request proxy HTTP p:3128 (");
+    const summary = { status: 200, statusText: "OK", httpVersion: "HTTP/1.1", headers: [], timeline: [ex], totalMs: 1, bodySize: 0, wireSize: 0, unresolved: [], url: ex.url, aborted: false, tests: [], assertions: [], logs: [] };
+    expect(renderToStaticMarkup(<PerfView summary={summary} />)).toContain("Via request proxy HTTP p:3128 (");
   });
 });

@@ -1,19 +1,18 @@
-// The Timeline tab of a response: every exchange on the wire (redirect and authentication hops,
-// OAuth 2 token requests), with the request line, headers sent and received (`HeadersView`),
-// route, address, HTTP version, TLS certificate and the phases of its time.
+// The "请求过程" (exchanges) tab of a response: every exchange on the wire (redirect and
+// authentication hops, OAuth 2 token requests) with the request line and headers sent, the status
+// line and headers received (`HeadersView`) and its TLS certificate. Times, traffic, protocol,
+// route and connection reuse are on the Performance tab (`PerfView`), not repeated here.
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight, Lock, ShieldAlert } from "lucide-react";
 import type { ApiExchange } from "../../types/api";
-import { formatBytes, formatMs, statusClass, timingBars } from "../../utils/apiResponse";
+import { statusClass } from "../../utils/apiResponse";
 import { ignoredTlsKeys } from "../../utils/apiTrust";
-import { routeText } from "../../utils/apiRoute";
 import { HeadersView } from "./HeadersView";
 
 const Exchange: React.FC<{ ex: ApiExchange; index: number; count: number; open: boolean }> = ({ ex, index, count, open: initiallyOpen }) => {
   const { t } = useTranslation();
   const [open, setOpen] = useState(initiallyOpen);
-  const bars = timingBars(ex.timings);
   const cert = ex.tls?.certificate;
   const ignored = ignoredTlsKeys(ex.tls?.ignored);
   return (
@@ -26,43 +25,11 @@ const Exchange: React.FC<{ ex: ApiExchange; index: number; count: number; open: 
           {ex.url}
         </span>
         <span className={`api-status api-status-${statusClass(ex.status)}`}>{ex.status || "—"}</span>
-        <span className="api-muted">{formatMs(ex.timings.totalMs)}</span>
         {ex.tokenRequest && <span className="api-badge">{t("apiPerf.followed.token")}</span>}
         {ex.followedBy && <span className="api-badge">{t(`api.timeline.followed.${ex.followedBy}`)}</span>}
       </div>
-      <div className="api-tl-bar" title={bars.map((b) => `${t(`api.timeline.phase.${b.phase}`)} ${formatMs(b.ms)}`).join("\n")}>
-        {bars.map((b) => (
-          <span key={b.phase} className={`api-tl-seg api-tl-${b.phase}`} style={{ left: `${b.left}%`, width: `max(${b.width}%, 1px)` }} />
-        ))}
-      </div>
       {open && (
         <div className="api-tl-body">
-          <div className="api-tl-grid">
-            <span>{t("api.timeline.version")}</span>
-            <span>{ex.httpVersion || "—"}</span>
-            <span>{t("api.timeline.route")}</span>
-            <span>{routeText(t, ex.route) || "—"}</span>
-            <span>{t("api.timeline.remote")}</span>
-            <span>{ex.remoteAddr || "—"}</span>
-            <span>{t("api.timeline.connection")}</span>
-            <span>{ex.reusedConnection ? t("api.timeline.reused") : t("api.timeline.new")}</span>
-            <span>{t("api.timeline.sentBody")}</span>
-            <span>{formatBytes(ex.requestBodySize)}</span>
-          </div>
-          <div className="api-tl-phases">
-            {bars.map((b) => (
-              <div key={b.phase} className="api-tl-phase">
-                <span className={`api-tl-swatch api-tl-${b.phase}`} />
-                <span>{t(`api.timeline.phase.${b.phase}`)}</span>
-                <span className="api-muted">{formatMs(b.ms)}</span>
-              </div>
-            ))}
-            <div className="api-tl-phase api-tl-total">
-              <span />
-              <span>{t("api.timeline.total")}</span>
-              <span>{formatMs(ex.timings.totalMs)}</span>
-            </div>
-          </div>
           {ex.tls && (
             <div className="api-tl-tlsinfo">
               <div className="api-tl-section">

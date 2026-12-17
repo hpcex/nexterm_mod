@@ -1,7 +1,6 @@
 // Response viewer logic of the API workbench: content sniffing, charsets, sizes, Set-Cookie,
 // the timeline bar, hex rows and the JSON filter.
 
-import type { ApiTimings } from "../types/api";
 
 export function headerValue(headers: [string, string][] | { name: string; value: string }[] | undefined, name: string): string | undefined {
   const lower = name.toLowerCase();
@@ -149,38 +148,6 @@ export function parseSetCookie(header: string): SetCookie | null {
 /** Every Set-Cookie of a response, parsed. */
 export function responseCookies(headers: [string, string][]): SetCookie[] {
   return headers.filter(([k]) => k.toLowerCase() === "set-cookie").map(([, v]) => parseSetCookie(v)).filter((c): c is SetCookie => Boolean(c));
-}
-
-export type TimingPhase = "dns" | "connect" | "tls" | "send" | "wait" | "download";
-
-export interface TimingBar {
-  phase: TimingPhase;
-  ms: number;
-  /** Start and width in percent of `scale`. */
-  left: number;
-  width: number;
-}
-
-/** The phases of one exchange laid out one after another on a scale (its total by default). */
-export function timingBars(t: ApiTimings, scale?: number): TimingBar[] {
-  const phases: [TimingPhase, number | undefined][] = [
-    ["dns", t.dnsMs],
-    ["connect", t.connectMs],
-    ["tls", t.tlsMs],
-    ["send", t.sendMs],
-    ["wait", t.waitMs],
-    ["download", t.downloadMs],
-  ];
-  const sum = phases.reduce((s, [, ms]) => s + (ms && ms > 0 ? ms : 0), 0);
-  const total = Math.max(scale ?? Math.max(t.totalMs, sum), 0.001);
-  const out: TimingBar[] = [];
-  let at = 0;
-  for (const [phase, ms] of phases) {
-    if (ms === undefined || ms < 0) continue;
-    out.push({ phase, ms, left: (at / total) * 100, width: (ms / total) * 100 });
-    at += ms;
-  }
-  return out;
 }
 
 export interface HexRow {

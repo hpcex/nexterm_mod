@@ -46,7 +46,7 @@ const ZH = {
     },
     reuse: {
       label: "在请求之间复用连接",
-      hint: "默认每个请求新建连接，时间线的连接和 TLS 耗时才有意义。开启后同一窗格发往同一主机的请求复用空闲连接（证书和 HTTP 版本设置相同时），切换路由后重新建立。",
+      hint: "默认每个请求新建连接，性能页里的连接和 TLS 耗时才有意义。开启后同一窗格发往同一主机的请求复用空闲连接（证书和 HTTP 版本设置相同时），切换路由后重新建立。",
     },
     proxy: {
       hint: "集合文件里的代理（与 Bruno 通用）。只在会话直连时使用；会话设置了代理、跳板机、节点或经由会话时以会话为准；不受信任的集合不使用集合代理。",
@@ -131,7 +131,7 @@ const EN: typeof ZH = {
     },
     reuse: {
       label: "Reuse connections between requests",
-      hint: "By default every request opens its own connection, so the timeline's connect and TLS times mean something. When on, requests of this pane to the same host reuse idle connections (with the same certificate and HTTP version settings); changing the route starts over.",
+      hint: "By default every request opens its own connection, so the connect and TLS times on the Performance tab mean something. When on, requests of this pane to the same host reuse idle connections (with the same certificate and HTTP version settings); changing the route starts over.",
     },
     proxy: {
       hint: "The proxy in the collection file (shared with Bruno). Used only when the session connects directly; a session with a proxy, jump host, node or via session uses its own route, and untrusted collections never use the collection proxy.",

@@ -8,6 +8,7 @@ import { ApiPaneContext, VarIndexContext, type ApiPaneContextValue } from "../co
 import { ApiTree } from "../components/api/ApiTree";
 import { ResponseView } from "../components/api/ResponseView";
 import { TimelineView } from "../components/api/TimelineView";
+import { PerfView } from "../components/api/PerfView";
 import { AuthEditor } from "../components/api/AuthEditor";
 import { BodyEditor } from "../components/api/BodyEditor";
 import { KvTable } from "../components/api/KvTable";
@@ -168,13 +169,22 @@ describe("api pane parts", () => {
     expect(renderToStaticMarkup(<ResponseView result={null} sending onCancel={vi.fn()} />)).toContain("spin");
   });
 
-  it("shows the timeline of an exchange", () => {
+  it("lists the exchanges with their headers and certificate; times and the route are on the Performance tab", () => {
     const html = renderToStaticMarkup(<TimelineView timeline={[exchange]} />);
     expect(html).toContain("https://api.example.com/orders");
-    expect(html).toContain("经 prod-bastion");
-    expect(html).toContain("10.0.0.5:443");
     expect(html).toContain("CN=CA");
-    expect(html).toContain("api-tl-wait");
+    expect(html).toContain(i18n.t("api.timeline.requestHeaders"));
+    // Not repeated from the Performance tab.
+    expect(html).not.toContain("api-tl-wait");
+    expect(html).not.toContain("经 prod-bastion");
+    expect(html).not.toContain("10.0.0.5:443");
+    const perf = renderToStaticMarkup(
+      <PerfView
+        summary={{ status: 200, statusText: "OK", httpVersion: "HTTP/1.1", headers: [], timeline: [exchange], totalMs: 120, bodySize: 0, wireSize: 0, unresolved: [], url: exchange.url, aborted: false, tests: [], assertions: [], logs: [] }}
+      />
+    );
+    expect(perf).toContain("经 prod-bastion");
+    expect(perf).toContain("10.0.0.5:443");
   });
 
   it("renders auth forms", () => {
