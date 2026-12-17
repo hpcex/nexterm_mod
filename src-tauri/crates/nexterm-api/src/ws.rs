@@ -45,7 +45,12 @@ pub struct WsConnectInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tls: Option<TlsInfo>,
     pub route: String,
+    /// Everything up to the open connection (the phases below and what is between them).
     pub connect_ms: f64,
+    /// DNS, connect (with the route's tunnel), TLS and the HTTP upgrade.
+    pub timing: crate::grpc::ConnectTiming,
+    /// When connecting began (Unix milliseconds).
+    pub started_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -119,6 +124,10 @@ fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
+fn ms(d: Duration) -> f64 {
+    (d.as_secs_f64() * 1000.0 * 1000.0).round() / 1000.0
+}
+
 /// `http(s)://` is accepted as `ws(s)://`.
 pub fn normalize_url(url: &str) -> Result<Url> {
     let trimmed = url.trim();
@@ -139,15 +148,19 @@ pub async fn connect(connector: Arc<dyn Connector>, url: &str, opts: WsOptions) 
     let tls = url.scheme() == "wss";
     let port = url.port().unwrap_or(if tls { 443 } else { 80 });
     let started = Instant::now();
+    let started_at = now_ms();
     let fut = async {
         let dialed = connector.dial(&host, port).await?;
         let route = dialed.route.unwrap_or_else(|| connector.describe());
+        let mut timing = crate::grpc::ConnectTiming { dns_ms: dialed.dns.map(ms), connect_ms: ms(dialed.connect), tls_ms: None, handshake_ms: None };
         let mut stream = dialed.stream;
         let mut tls_info = None;
         if tls {
             let identity = opts.identities.iter().find(|d| d.domain == "*" || d.domain.eq_ignore_ascii_case(&host)).map(|d| d.identity.clone());
             let t = TlsOptions { insecure: opts.insecure, alpn: vec!["http/1.1".into()], identity, roots: opts.roots.clone() };
+            let tls_started = Instant::now();
             let (s, info) = tls_connect(stream, &host, &t).await?;
+            timing.tls_ms = Some(ms(tls_started.elapsed()));
             stream = s;
             tls_info = Some(info);
         }
@@ -172,6 +185,7 @@ pub async fn connect(connector: Arc<dyn Connector>, url: &str, opts: WsOptions) 
         let request_headers: Vec<(String, String)> =
             request.headers().iter().map(|(k, v)| (k.as_str().to_string(), String::from_utf8_lossy(v.as_bytes()).into_owned())).collect();
         let config = WebSocketConfig::default().max_message_size(Some(64 << 20)).max_frame_size(Some(16 << 20));
+        let upgrade = Instant::now();
         let (ws, response) = tokio_tungstenite::client_async_with_config(request, stream, Some(config))
             .await
             .map_err(|e| match e {
@@ -181,9 +195,10 @@ pub async fn connect(connector: Arc<dyn Connector>, url: &str, opts: WsOptions) 
                 }
                 other => anyhow!("WebSocket 握手失败：{other}"),
             })?;
-        anyhow::Ok((ws, response, tls_info, request_headers, route))
+        timing.handshake_ms = Some(ms(upgrade.elapsed()));
+        anyhow::Ok((ws, response, tls_info, request_headers, route, timing))
     };
-    let (ws, response, tls_info, request_headers, route) = match opts.timeout.filter(|t| !t.is_zero()) {
+    let (ws, response, tls_info, request_headers, route, timing) = match opts.timeout.filter(|t| !t.is_zero()) {
         Some(t) => tokio::time::timeout(t, fut).await.map_err(|_| anyhow!("连接超时"))??,
         None => fut.await?,
     };
@@ -199,7 +214,9 @@ pub async fn connect(connector: Arc<dyn Connector>, url: &str, opts: WsOptions) 
         subprotocol: response.headers().get(http::header::SEC_WEBSOCKET_PROTOCOL).and_then(|v| v.to_str().ok()).map(str::to_string),
         tls: tls_info,
         route,
-        connect_ms: (started.elapsed().as_secs_f64() * 1000.0 * 1000.0).round() / 1000.0,
+        connect_ms: ms(started.elapsed()),
+        timing,
+        started_at,
     };
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Out>();
     let (ev_tx, ev_rx) = mpsc::unbounded_channel::<WsEvent>();

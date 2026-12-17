@@ -109,6 +109,11 @@ pub struct LogView {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunSummary {
+    /// Names this send (the Performance view shows it; the history entry has it as its id).
+    pub request_id: String,
+    /// When the request went out (Unix milliseconds): the start of its first hop.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<i64>,
     /// The request as sent (after scripts, interpolation and auth).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request: Option<RequestView>,
@@ -196,8 +201,15 @@ pub struct RunOutput {
     pub stream: Option<StreamInfo>,
 }
 
+/// A new id for a send (32 hex digits).
+pub fn new_request_id() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
 pub(crate) fn summary_of(request: Option<RequestView>, unresolved: Vec<String>, response: Option<&HttpResponse>, error: Option<String>) -> RunSummary {
     RunSummary {
+        request_id: new_request_id(),
+        started_at: response.map(|r| r.started_at).filter(|t| *t > 0),
         request,
         status: response.map(|r| r.status),
         status_text: response.map(|r| r.status_text.clone()).unwrap_or_default(),
@@ -527,6 +539,9 @@ pub async fn run_http_with(input: RunInput, limits: Option<crate::stream_run::St
         }
     };
     if !token_exchanges.is_empty() {
+        for ex in &mut token_exchanges {
+            ex.token_request = true;
+        }
         token_exchanges.append(&mut resp.exchanges);
         resp.exchanges = token_exchanges;
     }

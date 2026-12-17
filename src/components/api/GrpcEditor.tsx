@@ -51,13 +51,16 @@ import { ConflictBanner, VariablesTable } from "./HttpEditor";
 import { KvTable } from "./KvTable";
 import { MessageComposer } from "./MessageComposer";
 import { MessageLog, useMessageLog } from "./MessageLog";
-import { MsSetting, PairList, TagsSetting, useInheritedAuth, useProtectedConfirm } from "./MessageShared";
+import { MsSetting, TagsSetting, useInheritedAuth, useProtectedConfirm } from "./MessageShared";
 import { ScriptConsole, ScriptTests } from "./ResponseView";
 import { ScriptsEditor } from "./ScriptsEditor";
 import { useRequestActions, useRequestDocument, useRequestSplit } from "./useRequestEditor";
 import { useRequestVars } from "./useRequestVars";
 import { VarInput } from "./VarInput";
 import { RequestProxySettings } from "./RequestProxySettings";
+import { connectWaterfall } from "../../utils/apiPerf";
+import { HeadersView } from "./HeadersView";
+import { PerfWaterfallView } from "./PerfView";
 import { routeText } from "../../utils/apiRoute";
 import "../../styles/api-streams.css";
 
@@ -764,25 +767,17 @@ const GrpcCallInfo: React.FC<{ call: Call }> = ({ call }) => {
         <span>{routeText(t, c?.route) || "—"}</span>
         <span>{t("api.grpc.info.remote")}</span>
         <span className="mono">{c?.remote || "—"}</span>
-        {c?.dnsMs !== undefined && (
-          <>
-            <span>DNS</span>
-            <span>{formatMs(c.dnsMs)}</span>
-          </>
-        )}
-        {c?.connectMs !== undefined && (
-          <>
-            <span>{t("api.grpc.info.connect")}</span>
-            <span>{formatMs(c.connectMs)}</span>
-          </>
-        )}
-        {c?.tlsMs !== undefined && (
-          <>
-            <span>{t("api.grpc.info.tls")}</span>
-            <span>{formatMs(c.tlsMs)}</span>
-          </>
-        )}
       </div>
+      {c?.connectMs !== undefined && (
+        <div className="api-perf-connect">
+          <div className="api-perf-section">{t("apiPerf.connectTitle")}</div>
+          <PerfWaterfallView
+            wf={connectWaterfall({ dnsMs: c.dnsMs, connectMs: c.connectMs, tlsMs: c.tlsMs, handshakeMs: c.handshakeMs })}
+            totalLabel={t("apiPerf.total")}
+            handshake="h2"
+          />
+        </div>
+      )}
       {tls && (
         <>
           <div className="api-tl-section">
@@ -807,7 +802,7 @@ const GrpcCallInfo: React.FC<{ call: Call }> = ({ call }) => {
         </>
       )}
       <div className="api-tl-section">{t("api.grpc.info.headers")}</div>
-      <PairList pairs={call.headers} />
+      <HeadersView headers={call.headers ?? []} compact emptyHint={t("api.msg.none")} />
       {call.status && (
         <>
           <div className="api-tl-section">{t("api.grpc.info.status")}</div>
@@ -828,7 +823,7 @@ const GrpcCallInfo: React.FC<{ call: Call }> = ({ call }) => {
             </>
           )}
           <div className="api-tl-section">{t("api.grpc.info.trailers")}</div>
-          <PairList pairs={call.trailers} />
+          <HeadersView headers={call.trailers ?? []} compact emptyHint={t("api.msg.none")} />
         </>
       )}
       {call.error && !call.status && (

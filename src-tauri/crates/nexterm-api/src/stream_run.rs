@@ -322,6 +322,7 @@ fn response(url: &str, status: u16, status_text: &str, http_version: &str, heade
         wire_size: size,
         exchanges: Vec::new(),
         total_ms: ms_since(started),
+        started_at: now_ms() - started.elapsed().as_millis() as i64,
         aborted: false,
     }
 }

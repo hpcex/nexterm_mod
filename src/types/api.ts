@@ -114,6 +114,12 @@ export interface ApiFileContent {
   hash: string;
 }
 
+/**
+ * Phases of one exchange (Rust `http::Timings`). DNS / connect / TLS only when it opened a
+ * connection (connect includes the tunnel of a proxy, jump host or node, whose far end resolves
+ * the name: no DNS then). `totalMs`: the whole hop including its connection (older history
+ * entries: from sending on).
+ */
 export interface ApiTimings {
   dnsMs?: number;
   connectMs?: number;
@@ -122,6 +128,15 @@ export interface ApiTimings {
   waitMs: number;
   downloadMs: number;
   totalMs: number;
+}
+
+/** How a WebSocket / gRPC connection was set up (Rust `grpc::ConnectTiming`). */
+export interface ApiConnectTiming {
+  dnsMs?: number;
+  connectMs: number;
+  tlsMs?: number;
+  /** The HTTP upgrade (WebSocket) or HTTP/2 handshake (gRPC). */
+  handshakeMs?: number;
 }
 
 export interface ApiCertInfo {
@@ -158,6 +173,21 @@ export interface ApiExchange {
   reusedConnection: boolean;
   timings: ApiTimings;
   followedBy?: "redirect" | "auth";
+  /** When the hop began (Unix ms). Missing in older history entries, like the sizes below. */
+  startedAt?: number;
+  /** When the hop began, ms after its request started. */
+  startMs?: number;
+  /** The request head as written (HTTP/1.1 request line and headers; HTTP/2 HEADERS frames). */
+  requestHeaderBytes?: number;
+  /** The response head as received, the same way. */
+  responseHeaderBytes?: number;
+  /** The response body as received (still content-encoded). */
+  responseBodyBytes?: number;
+  /** Bytes the exchange wrote / read on its connection (above TLS, framing included). */
+  sentBytes?: number;
+  receivedBytes?: number;
+  /** An OAuth 2 token request made before the request (its own clock). */
+  tokenRequest?: boolean;
 }
 
 /** The request as sent (`PreparedRequest` of the exporters). */
@@ -175,6 +205,10 @@ export interface ApiRequestView {
 }
 
 export interface ApiRunSummary {
+  /** Names the send (the history entry has it as its id); missing in older history entries. */
+  requestId?: string;
+  /** When the request went out (Unix ms). */
+  startedAt?: number;
   request?: ApiRequestView;
   status?: number;
   statusText: string;
@@ -506,6 +540,9 @@ export interface ApiWsConnectInfo {
   tls?: ApiTlsInfo;
   route: string;
   connectMs: number;
+  timing?: ApiConnectTiming;
+  /** When connecting began (Unix ms). */
+  startedAt?: number;
 }
 
 /** Events of a WebSocket connection (Rust `ws::WsEvent`). Binary data is base64. */

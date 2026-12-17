@@ -263,3 +263,106 @@ async fn connections_are_reused_only_with_a_pool() {
     assert_eq!(r.status, 200);
     assert_eq!(counting.dials.load(Ordering::SeqCst), 5);
 }
+/// A server that answers one request with `response` and reports the head it got.
+async fn raw_server(response: &'static [u8]) -> (SocketAddr, tokio::sync::oneshot::Receiver<Vec<u8>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let (mut s, _) = listener.accept().await.unwrap();
+        let mut got = Vec::new();
+        let mut buf = [0u8; 4096];
+        while !got.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = s.read(&mut buf).await.unwrap();
+            if n == 0 {
+                break;
+            }
+            got.extend_from_slice(&buf[..n]);
+        }
+        let end = got.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        let len: usize = String::from_utf8_lossy(&got[..end])
+            .lines()
+            .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse().unwrap()))
+            .unwrap_or(0);
+        while got.len() < end + len {
+            let n = s.read(&mut buf).await.unwrap();
+            got.extend_from_slice(&buf[..n]);
+        }
+        s.write_all(response).await.unwrap();
+        s.shutdown().await.ok();
+        let _ = tx.send(got[..end].to_vec());
+    });
+    (addr, rx)
+}
+
+#[tokio::test]
+async fn wire_sizes_of_http1() {
+    const HEAD: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nX-Note:  spaced \r\nContent-Length: 5\r\n\r\n";
+    const RESPONSE: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nX-Note:  spaced \r\nContent-Length: 5\r\n\r\nhello";
+    let (addr, head) = raw_server(RESPONSE).await;
+    let req = OutgoingRequest {
+        method: "POST".into(),
+        url: format!("http://{addr}/upload?x=1"),
+        headers: vec![("X-Custom".into(), "value".into())],
+        body: RequestBody::Bytes(Bytes::from_static(b"0123456789")),
+    };
+    let before = super::now_ms();
+    let r = execute(&cfg(), req, None).await.unwrap();
+    let sent_head = head.await.unwrap();
+    let ex = &r.exchanges[0];
+    assert_eq!(ex.request_header_bytes, Some(sent_head.len() as u64));
+    assert_eq!(ex.response_header_bytes, Some(HEAD.len() as u64));
+    assert_eq!(ex.sent_bytes, Some(sent_head.len() as u64 + 10));
+    assert_eq!(ex.received_bytes, Some(RESPONSE.len() as u64));
+    assert_eq!(ex.response_body_bytes, Some(5));
+    assert!(ex.started_at >= before && r.started_at >= before);
+    assert!(ex.start_ms < 100.0, "{}", ex.start_ms);
+    // The hop's total covers its connection too.
+    let t = &ex.timings;
+    let phases = t.dns_ms.unwrap() + t.connect_ms.unwrap() + t.send_ms + t.wait_ms + t.download_ms;
+    assert!(t.total_ms + 0.01 >= phases, "{t:?}");
+    assert!(r.total_ms + 0.01 >= t.total_ms);
+}
+
+#[tokio::test]
+async fn wire_sizes_of_chunked_and_informational_responses() {
+    const FINAL_HEAD: &[u8] = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+    const RESPONSE: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n";
+    let (addr, _) = raw_server(RESPONSE).await;
+    let r = execute(&cfg(), get(format!("http://{addr}/")), None).await.unwrap();
+    assert_eq!(r.bytes().unwrap(), b"abcde");
+    let ex = &r.exchanges[0];
+    assert_eq!(ex.response_header_bytes, Some(FINAL_HEAD.len() as u64));
+    assert_eq!(ex.response_body_bytes, Some(5));
+    assert_eq!(ex.received_bytes, Some(RESPONSE.len() as u64));
+}
+
+#[tokio::test]
+async fn wire_sizes_of_http2_and_hops() {
+    let addr = server().await;
+    let mut c = cfg();
+    c.http_version = "2".into();
+    let r = execute(&c, get(format!("http://{addr}/gzip")), None).await.unwrap();
+    let ex = &r.exchanges[0];
+    assert_eq!(ex.http_version, "HTTP/2");
+    // HEADERS frames: a 9 byte frame header and an HPACK block.
+    assert!(ex.request_header_bytes.is_some_and(|n| n > 9), "{ex:?}");
+    assert!(ex.response_header_bytes.is_some_and(|n| n > 9), "{ex:?}");
+    assert_eq!(ex.response_body_bytes, Some(r.wire_size));
+    assert!(r.wire_size < r.body_size);
+    // The connection preface, settings and frames are all counted.
+    assert!(ex.sent_bytes.unwrap() > 24 + ex.request_header_bytes.unwrap());
+    assert!(ex.received_bytes.unwrap() > r.wire_size + ex.response_header_bytes.unwrap());
+
+    // A redirect: both hops measured, the second after the first on the request's clock.
+    let r = execute(&cfg(), get(format!("http://{addr}/redirect?to=/echo")), None).await.unwrap();
+    let (first, second) = (&r.exchanges[0], &r.exchanges[1]);
+    assert!(first.response_header_bytes.is_some() && second.response_header_bytes.is_some());
+    assert_eq!(first.response_body_bytes, Some(0));
+    assert!(second.reused_connection);
+    assert!(second.start_ms >= first.start_ms + first.timings.total_ms - 0.01);
+    assert!(r.total_ms + 0.01 >= second.start_ms + second.timings.total_ms);
+    // On the reused connection only this exchange's bytes count.
+    assert_eq!(second.sent_bytes, second.request_header_bytes);
+}
