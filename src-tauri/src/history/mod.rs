@@ -6,6 +6,7 @@
 pub mod archive;
 pub mod capture;
 pub mod line;
+mod screen;
 pub mod search;
 
 use std::collections::HashMap;
@@ -26,6 +27,7 @@ use search::SummaryCache;
 pub use search::{Matcher, QuerySpec};
 
 pub use archive::Limits as HistoryLimits;
+pub use screen::ScreenSnapshot;
 
 /// Bytes gathered from the channel before one parse pass.
 const BATCH: usize = 1 << 20;
@@ -48,6 +50,7 @@ enum Msg {
     Data(Vec<u8>),
     Resize(u16, u16),
     Clear,
+    Screen(screen::Request),
 }
 
 /// One pane's history. Dropping it stops the worker and deletes its spill files.
@@ -233,6 +236,7 @@ impl Recorder {
                         }
                         Msg::Resize(c, r) => lock(&worker).resize(c, r, now_ms()),
                         Msg::Clear => lock(&worker).clear(now_ms()),
+                        Msg::Screen(request) => request.answer(&lock(&worker)),
                     }
                 }
             }

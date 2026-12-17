@@ -45,10 +45,15 @@ export function snapshotWorkspace(ws: WorkspaceState, savedSessionIds: Iterable<
   const walk = (node: LayoutNode): NodeSnapshot => {
     if (node.kind === "group") {
       groupIds.push(node.id);
+      // A linked shell belongs to a specific live RDP login. Never silently
+      // restore it as an ordinary unlinked PowerShell session.
+      const tabs = node.tabs.filter((l) => !l.rdpLink);
+      const active = node.tabs.find((l) => l.paneId === node.activeTabId);
+      const activeId = active?.rdpLink?.pane ?? node.activeTabId;
       return {
         kind: "group",
-        tabs: node.tabs.map((l) => tabOf(l, saved, pluginOrigin)),
-        active: Math.max(0, node.tabs.findIndex((l) => l.paneId === node.activeTabId)),
+        tabs: tabs.map((l) => tabOf(l, saved, pluginOrigin)),
+        active: Math.max(0, tabs.findIndex((l) => l.paneId === activeId)),
       };
     }
     return { kind: "split", direction: node.direction, ratio: node.ratio, first: walk(node.first), second: walk(node.second) };

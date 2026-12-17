@@ -156,25 +156,64 @@ impl Capture {
         }
     }
 
+    /// The active grid, including a full-screen application's alternate buffer,
+    /// and the first of `scrollback` archived lines above it. A line wrapping
+    /// across the top of the screen is whole when scrollback is asked for,
+    /// otherwise only its rows on screen.
+    pub(super) fn screen(&self, scrollback: u32) -> (super::ScreenSnapshot, u64) {
+        let grid = self.term.grid();
+        let alternate = self.term.mode().contains(TermMode::ALT_SCREEN);
+        let cursor = grid.cursor.point;
+        let mut text = String::new();
+        let end = self.archive.end();
+        let mut first = end;
+        if scrollback > 0 && !alternate {
+            first = end.saturating_sub(u64::from(scrollback));
+            if self.pending.active {
+                text.push_str(self.pending.view().text);
+            }
+        }
+        self.grid_lines(&mut LineBuilder::default(), |line| {
+            text.push_str(line.text);
+            text.push('\n');
+        });
+        text.truncate(text.trim_end_matches('\n').len());
+        let snapshot = super::ScreenSnapshot {
+            text,
+            cols: grid.columns() as u32,
+            rows: grid.screen_lines() as u32,
+            cursor_x: cursor.column.0 as u32,
+            cursor_y: cursor.line.0.max(0) as u32,
+            alternate,
+        };
+        (snapshot, first)
+    }
+
     /// The lines still on screen (not yet in the archive), oldest first.
     pub fn tail(&self) -> Vec<Line> {
         let mut out = Vec::new();
         let mut pending = self.pending.clone();
         if !self.term.mode().contains(TermMode::ALT_SCREEN) {
-            let grid = self.term.grid();
-            let cols = grid.columns();
-            let last = (0..grid.screen_lines()).rev().find(|&r| !row_blank(&grid[GridLine(r as i32)], cols));
-            if let Some(last) = last {
-                for r in 0..=last {
-                    let ts = self.row_ts.get(r).copied().filter(|t| *t > 0).unwrap_or(0);
-                    take_row(&grid[GridLine(r as i32)], cols, ts, &mut pending, &mut |l| out.push(l.to_line()));
-                }
-            }
-        }
-        if pending.active {
+            self.grid_lines(&mut pending, |l| out.push(l.to_line()));
+        } else if pending.active {
             out.push(pending.view().to_line());
         }
         out
+    }
+
+    fn grid_lines(&self, pending: &mut LineBuilder, mut out: impl FnMut(LineRef)) {
+        let grid = self.term.grid();
+        let cols = grid.columns();
+        let last = (0..grid.screen_lines()).rev().find(|&r| !row_blank(&grid[GridLine(r as i32)], cols));
+        if let Some(last) = last {
+            for r in 0..=last {
+                let ts = self.row_ts.get(r).copied().filter(|t| *t > 0).unwrap_or(0);
+                take_row(&grid[GridLine(r as i32)], cols, ts, pending, &mut out);
+            }
+        }
+        if pending.active {
+            out(pending.view());
+        }
     }
 
     fn advance(&mut self, bytes: &[u8], now: i64) {

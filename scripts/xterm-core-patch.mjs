@@ -1,4 +1,4 @@
-// Fixes a decoration leak in the published @xterm/xterm 5.5.0 bundle (lib/xterm.js).
+// Fixes in the published @xterm/xterm 5.5.0 bundle (lib/xterm.js).
 // Applied at build time by vite.config.ts, like scripts/xterm-webgl-patch.mjs. Every anchor
 // must match exactly once: if xterm.js is upgraded and the minified code changes, the build
 // fails loudly instead of shipping without the fix. Still present on xterm.js master (2026-11).
@@ -16,10 +16,29 @@
 // Fix: when the lookup by key does not find the value, fall back to an identity search.
 // That only happens for these disposals (O(n) over the decorations, n is small).
 
-export const PATCH_MARKER = "/*nexterm:xterm-decoration-leak-fix*/";
+// CSI S (SU) on the full normal screen removes lines without retaining them in
+// scrollback. ConPTY on Windows 17763 emits SU when PSReadLine wraps a submitted
+// command. Route that case through BufferService.scroll, like a line feed at the
+// bottom. Keep alternate screens and restricted scroll regions unchanged.
+
+export const PATCH_MARKER = "/*nexterm:xterm-core-fixes-v2*/";
 
 /** @type {Array<{ name: string, from: string, to: string }>} */
 const REPLACEMENTS = [
+  {
+    name: "full-screen SU preserves scrollback",
+    from:
+      "scrollUp(e){let t=e.params[0]||1;for(;t--;)this._activeBuffer.lines.splice(this._activeBuffer.ybase+this._activeBuffer.scrollTop,1)," +
+      "this._activeBuffer.lines.splice(this._activeBuffer.ybase+this._activeBuffer.scrollBottom,0,this._activeBuffer.getBlankLine(this._eraseAttrData()));" +
+      "return this._dirtyRowTracker.markRangeDirty(this._activeBuffer.scrollTop,this._activeBuffer.scrollBottom),!0}",
+    to:
+      "scrollUp(e){let t=e.params[0]||1;" +
+      "if(this._activeBuffer===this._bufferService.buffers.normal&&0===this._activeBuffer.scrollTop&&this._activeBuffer.scrollBottom===this._bufferService.rows-1)" +
+      "{for(t=Math.min(t,this._bufferService.rows);t--;)this._bufferService.scroll(this._eraseAttrData())}" +
+      "else for(;t--;)this._activeBuffer.lines.splice(this._activeBuffer.ybase+this._activeBuffer.scrollTop,1)," +
+      "this._activeBuffer.lines.splice(this._activeBuffer.ybase+this._activeBuffer.scrollBottom,0,this._activeBuffer.getBlankLine(this._eraseAttrData()));" +
+      "return this._dirtyRowTracker.markRangeDirty(this._activeBuffer.scrollTop,this._activeBuffer.scrollBottom),!0}",
+  },
   {
     name: "SortedList.delete identity fallback",
     from:
@@ -54,8 +73,7 @@ export function patchXtermCore(source) {
     if (n !== 1) {
       throw new Error(
         `[xterm-core-patch] "${name}": expected 1 match in @xterm/xterm, found ${n}. ` +
-          "xterm.js was probably upgraded; check whether deleting a decoration whose marker was " +
-          "disposed still fails, and update or remove scripts/xterm-core-patch.mjs.",
+          "Check the upstream implementation and update or remove the corresponding fix in scripts/xterm-core-patch.mjs.",
       );
     }
     out = out.replace(from, () => to);

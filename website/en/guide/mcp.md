@@ -58,6 +58,8 @@ An authorized agent can inspect an RDP or VNC pane and use its mouse and keyboar
 
 `desktop_screenshot` returns a PNG and accepts a `region` for a closer look. `desktop_action` supports clicks, drags, scrolling, typing and key combinations. Coordinates refer to the last full screenshot. Pause control to handle sign-in and UAC prompts yourself.
 
+When an RDP pane has started [PowerShell over RDP](/en/guide/protocols#rdp-powershell), `list_panes` lists the linked terminal (`linkedTerminal`). The agent requests control of it separately and can then get text output and exit codes from `run_command` instead of reading screenshots. If the terminal is not open yet, the agent can ask to open it with `open_session` and `rdp_pane`, which you also approve.
+
 ## Tool reference
 
 | Task | Tools |
@@ -70,6 +72,6 @@ An authorized agent can inspect an RDP or VNC pane and use its mouse and keyboar
 | Browse directories and transfer files | `list_files`, `upload_file`, `download_file`, `transfer_status` |
 | Inspect database objects and run queries | `db_list_objects`, `db_describe`, `db_query` |
 
-[Shell integration](/en/guide/protocols#shell) provides command output and exit codes. File tools work in SSH panes and standalone file sessions.
+[Shell integration](/en/guide/protocols#shell) provides command output and exit codes. When a command times out while waiting for input, such as `Read-Host` or a confirmation, the agent can answer with `send_keys` and collect the remaining output and exit code with `wait_for`. With full scrollback history (the default), `read_screen` returns the latest output even when the window is minimized or you have scrolled up. File tools work in SSH panes and standalone file sessions.
 
 Database tools run SQL, MongoDB and Redis queries on a separate connection and respect [read-only sessions](/en/guide/database). The tool must explicitly flag operations such as dropping a table or updating rows without a filter. Taking back control cancels a running query.
