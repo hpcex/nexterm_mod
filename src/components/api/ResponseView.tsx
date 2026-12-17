@@ -1,15 +1,19 @@
 // The response of a request: status, time and size, then Body (pretty / raw / preview / hex),
-// Headers, Cookies, Timeline, and the script results when the engine reports them. Bodies are
-// fetched as raw bytes (`api_response_body`); big ones only in part, with "save as".
+// Headers, Cookies, Timeline, server-sent events, and the script results (tests, assertions,
+// console). While a response arrives its status and headers show first, events are listed live
+// and it can be stopped. Bodies are fetched as raw bytes (`api_response_body`); big ones only in
+// part, with "save as".
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, BookmarkPlus, CheckCircle2, Copy, Download, Loader2, Square, XCircle } from "lucide-react";
 import { apiBackend } from "../../services/apiBackend";
 import { backend } from "../../services/backend";
 import type { ApiSendResult } from "../../types/api";
+import { filterLogs, LOG_PHASES, testCounts, type LiveResponse } from "../../utils/apiLive";
 import { bodyKind, charsetOf, decodeText, formatBytes, formatMs, headerValue, hexRows, jsonFilter, responseCookies, sniffImage, statusClass, type BodyKind } from "../../utils/apiResponse";
 import { JsonTree } from "../JsonTree";
 import { JsonView } from "../JsonView";
+import { SseEvents } from "./SseEvents";
 import { TimelineView } from "./TimelineView";
 
 /** Bytes fetched for the viewer; bigger bodies show this much and offer "save as". */
@@ -19,33 +23,46 @@ const HEX_LIMIT = 64 * 1024;
 /** Characters shown in the raw view. */
 const RAW_LIMIT = 2 * 1024 * 1024;
 
-type Tab = "body" | "headers" | "cookies" | "timeline" | "tests" | "console";
+type Tab = "events" | "body" | "headers" | "cookies" | "timeline" | "tests" | "assertions" | "console";
 type BodyView = "pretty" | "raw" | "preview" | "hex";
 
 export interface ResponseViewProps {
   result: ApiSendResult | null;
   sending: boolean;
+  /** Stops the request (what arrived so far stays). */
   onCancel: () => void;
+  /** The response while it arrives, and its server-sent events after. */
+  live?: LiveResponse | null;
   /** The send command itself failed. */
   error?: string;
   /** Adds the response to the request's examples. */
   onSaveExample?: (bodyText: string, bodyType: string) => void;
+  /** The body when it does not come from `responseId` (a response from the history). */
+  body?: Uint8Array<ArrayBuffer> | null;
+  /** The body is only the start of the response (history keeps a part). */
+  bodyTruncated?: boolean;
 }
 
-export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onCancel, error, onSaveExample }) => {
+export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onCancel, live, error, onSaveExample, body, bodyTruncated }) => {
   const { t } = useTranslation();
   const [tab, setTab] = useState<Tab>("body");
   const [view, setView] = useState<BodyView>("pretty");
   const [bytes, setBytes] = useState<Uint8Array<ArrayBuffer> | null>(null);
   const [loadError, setLoadError] = useState("");
   const [filter, setFilter] = useState("");
+  const [logPhase, setLogPhase] = useState("");
   const summary = result?.summary;
   const contentType = headerValue(summary?.headers, "content-type");
+  const events = live?.sse ? live : null;
 
   // Fetch the body of each new response.
   useEffect(() => {
     setBytes(null);
     setLoadError("");
+    if (body !== undefined) {
+      setBytes(body);
+      return;
+    }
     const id = result?.responseId;
     if (!id || !summary) return;
     let live = true;
@@ -56,7 +73,7 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
     return () => {
       live = false;
     };
-  }, [result, summary]);
+  }, [result, summary, body]);
 
   const kind: BodyKind = useMemo(() => (bytes ? bodyKind(contentType, bytes) : "empty"), [bytes, contentType]);
   const text = useMemo(() => (bytes && kind !== "binary" && kind !== "image" ? decodeText(bytes, charsetOf(contentType)) : ""), [bytes, kind, contentType]);
@@ -84,11 +101,34 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
   useEffect(() => () => void (imageUrl && URL.revokeObjectURL(imageUrl)), [imageUrl]);
 
   const cookies = useMemo(() => responseCookies(summary?.headers ?? []), [summary]);
-  const partial = Boolean(summary && bytes && summary.bodySize > bytes.length);
-  const tests = summary?.tests;
-  const asserts = summary?.assertions;
-  const hasTests = Boolean(tests?.length || asserts?.length || summary?.scriptErrors?.length);
-  const logs = summary?.logs;
+  const partial = Boolean(summary && bytes && (summary.bodySize > bytes.length || bodyTruncated));
+  const tests = summary?.tests ?? [];
+  const asserts = summary?.assertions ?? [];
+  const scriptErrors = summary?.scriptErrors ?? [];
+  const logs = useMemo(() => summary?.logs ?? [], [summary]);
+  const shownLogs = useMemo(() => filterLogs(logs, logPhase), [logs, logPhase]);
+  const counts = testCounts(summary);
+
+  // A new response opens its events (a stream) or stays on the same tab when it has one.
+  useEffect(() => {
+    if (!summary) return;
+    if (events?.events.length) setTab("events");
+    else
+      setTab((cur) => {
+        const has: Record<Tab, boolean> = {
+          events: false,
+          body: true,
+          headers: true,
+          cookies: true,
+          timeline: true,
+          tests: Boolean(summary.tests?.length || summary.scriptErrors?.length),
+          assertions: Boolean(summary.assertions?.length),
+          console: Boolean(summary.logs?.length),
+        };
+        return has[cur] ? cur : "body";
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [summary]);
 
   // Show what makes sense for the new body.
   useEffect(() => {
@@ -109,6 +149,39 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
     }
   };
 
+  if (sending && live?.status !== undefined) {
+    // Status and headers arrived; the body (or an event stream) is still coming.
+    return (
+      <div className="api-resp">
+        <div className="api-resp-bar">
+          <span className={`api-status api-status-${statusClass(live.status)}`}>{live.status}</span>
+          <span className="api-resp-meta api-muted">
+            <Loader2 size={12} className="spin" /> {t("api.resp.receiving")} {live.received > 0 && formatBytes(live.received)}
+          </span>
+          <span className="api-spacer" />
+          <button type="button" className="btn-danger btn-xs" onClick={onCancel} title={t("api.resp.stopHint")}>
+            <Square size={11} /> {t("api.resp.stop")}
+          </button>
+        </div>
+        <div className="api-resp-body">
+          {live.sse ? (
+            <SseEvents events={live.events} dropped={live.dropped} startedAt={live.startedAt} streaming />
+          ) : (
+            <table className="api-table">
+              <tbody>
+                {live.headers.map(([k, v], i) => (
+                  <tr key={i}>
+                    <td className="api-table-key">{k}</td>
+                    <td className="api-break">{v}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+    );
+  }
   if (sending) {
     return (
       <div className="api-resp api-resp-center">
@@ -140,15 +213,19 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
   }
 
   const bodyTabs: BodyView[] = ["pretty", "raw", "preview", "hex"];
-  const tabs: [Tab, string, number?][] = [
+  const tabs: [Tab, string, number?][] = [];
+  if (events?.events.length) tabs.push(["events", t("api.resp.tab.events"), events.events.length + events.dropped]);
+  tabs.push(
     ["body", t("api.resp.tab.body")],
     ["headers", t("api.resp.tab.headers"), summary.headers.length],
     ["cookies", t("api.resp.tab.cookies"), cookies.length],
-    ["timeline", t("api.resp.tab.timeline"), summary.timeline.length > 1 ? summary.timeline.length : undefined],
-  ];
-  if (hasTests) tabs.push(["tests", t("api.resp.tab.tests"), (tests?.length ?? 0) + (asserts?.length ?? 0)]);
-  if (logs?.length) tabs.push(["console", t("api.resp.tab.console"), logs.length]);
-  const failedTests = [...(tests ?? []), ...(asserts ?? [])].filter((x) => !x.passed).length;
+    ["timeline", t("api.resp.tab.timeline"), summary.timeline.length > 1 ? summary.timeline.length : undefined]
+  );
+  if (tests.length || scriptErrors.length) tabs.push(["tests", t("api.resp.tab.tests"), tests.length]);
+  if (asserts.length) tabs.push(["assertions", t("api.resp.tab.assertions"), asserts.length]);
+  if (logs.length) tabs.push(["console", t("api.resp.tab.console"), logs.length]);
+  const failedTests = counts.failed;
+  const hasTests = counts.total > 0 || scriptErrors.length > 0;
 
   return (
     <div className="api-resp">
@@ -168,9 +245,21 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
           {summary.wireSize !== summary.bodySize && summary.wireSize > 0 && <span className="api-muted"> / {formatBytes(summary.wireSize)}</span>}
         </span>
         {summary.httpVersion && <span className="api-badge">{summary.httpVersion}</span>}
+        {summary.aborted && (
+          <span className="api-badge" title={t("api.resp.abortedHint")}>
+            {t("api.resp.aborted")}
+          </span>
+        )}
         {hasTests && (
-          <span className={`api-badge ${failedTests ? "api-badge-danger" : "api-badge-ok"}`}>
-            {failedTests ? t("api.resp.testsFailed", { count: failedTests }) : t("api.resp.testsPassed")}
+          <span
+            className={`api-badge api-badge-click ${failedTests || scriptErrors.length ? "api-badge-danger" : "api-badge-ok"}`}
+            onClick={() => setTab(tests.length || scriptErrors.length || !asserts.length ? "tests" : "assertions")}
+          >
+            {scriptErrors.length && !counts.total
+              ? t("api.resp.scriptFailed")
+              : failedTests
+                ? t("api.resp.testsFailed", { count: failedTests, total: counts.total })
+                : t("api.resp.testsPassed", { count: counts.total })}
           </span>
         )}
         <span className="api-spacer" />
@@ -230,19 +319,23 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
             )}
           </div>
           <div className="api-resp-body">
+            {tab === "events" && events && <SseEvents events={events.events} dropped={events.dropped} startedAt={events.startedAt} streaming={false} />}
             {tab === "body" && (
               <>
                 {(partial || result.spilled) && (
                   <div className="api-warn-strip">
                     <AlertTriangle size={13} />
                     <span>{t("api.resp.partial", { shown: formatBytes(bytes?.length ?? 0), total: formatBytes(summary.bodySize) })}</span>
-                    <button type="button" className="btn-ghost btn-xs" onClick={() => void saveAs()}>
-                      {t("api.resp.saveAs")}
-                    </button>
+                    {result.responseId && (
+                      <button type="button" className="btn-ghost btn-xs" onClick={() => void saveAs()}>
+                        {t("api.resp.saveAs")}
+                      </button>
+                    )}
                   </div>
                 )}
                 {loadError && <div className="api-error-card">{loadError}</div>}
-                {!bytes && !loadError && result.responseId && <Loader2 size={14} className="spin" />}
+                {!bytes && !loadError && result.responseId && body === undefined && <Loader2 size={14} className="spin" />}
+                {!bytes && !result.responseId && body === undefined && summary.bodySize === 0 && <div className="api-empty-hint">{t("api.resp.noBody")}</div>}
                 {bytes && kind === "empty" && <div className="api-empty-hint">{t("api.resp.noBody")}</div>}
                 {bytes && kind !== "empty" && view === "pretty" && (
                   <>
@@ -343,32 +436,46 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
             {tab === "timeline" && <TimelineView timeline={summary.timeline} />}
             {tab === "tests" && (
               <div className="api-tests">
-                {summary.scriptErrors?.map((e, i) => (
-                  <div key={`e${i}`} className="api-error-card">
+                {scriptErrors.map((e, i) => (
+                  <div key={`e${i}`} className="api-error-card api-script-error">
                     <XCircle size={14} />
                     <pre>{e}</pre>
                   </div>
                 ))}
-                {tests?.map((r, i) => (
-                  <div key={`t${i}`} className={`api-test ${r.passed ? "pass" : "fail"}`}>
-                    {r.passed ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
-                    <span>{r.name}</span>
-                    {r.error && <span className="api-test-error">{r.error}</span>}
-                  </div>
+                {tests.length > 0 && <TestSummary total={tests.length} failed={tests.filter((x) => !x.passed).length} />}
+                {tests.map((r, i) => (
+                  <TestRow key={`t${i}`} name={r.name} passed={r.passed} error={r.error} />
                 ))}
-                {asserts?.map((r, i) => (
-                  <div key={`a${i}`} className={`api-test ${r.passed ? "pass" : "fail"}`}>
-                    {r.passed ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
-                    <span className="mono">{r.name}</span>
-                    {r.error && <span className="api-test-error">{r.error}</span>}
-                  </div>
+              </div>
+            )}
+            {tab === "assertions" && (
+              <div className="api-tests">
+                <TestSummary total={asserts.length} failed={asserts.filter((x) => !x.passed).length} />
+                {asserts.map((r, i) => (
+                  <TestRow key={`a${i}`} name={r.name} passed={r.passed} error={r.error} mono />
                 ))}
               </div>
             )}
             {tab === "console" && (
               <div className="api-console">
-                {logs?.map((l, i) => (
+                <div className="api-seg api-console-phases">
+                  <button type="button" className={`btn-ghost btn-xs ${logPhase === "" ? "active" : ""}`} onClick={() => setLogPhase("")}>
+                    {t("api.console.all")} <span className="api-count">{logs.length}</span>
+                  </button>
+                  {LOG_PHASES.filter((p) => logs.some((l) => l.phase === p)).map((p) => (
+                    <button key={p} type="button" className={`btn-ghost btn-xs ${logPhase === p ? "active" : ""}`} onClick={() => setLogPhase(p)}>
+                      {t(`api.script.${p}`)} <span className="api-count">{logs.filter((l) => l.phase === p).length}</span>
+                    </button>
+                  ))}
+                  <span className="api-spacer" />
+                  <button type="button" className="btn-ghost btn-xs" title={t("api.console.copy")} onClick={() => void backend.writeClipboard(shownLogs.map((l) => `[${l.level}] ${l.text}`).join("\n"))}>
+                    <Copy size={12} />
+                  </button>
+                </div>
+                {shownLogs.map((l, i) => (
                   <div key={i} className={`api-log api-log-${l.level}`}>
+                    <span className={`api-log-level api-log-level-${l.level}`}>{l.level}</span>
+                    {!logPhase && <span className="api-log-phase">{t(`api.script.${l.phase}`, { defaultValue: l.phase })}</span>}
                     <pre>{l.text}</pre>
                   </div>
                 ))}
@@ -380,6 +487,23 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
     </div>
   );
 };
+
+const TestSummary: React.FC<{ total: number; failed: number }> = ({ total, failed }) => {
+  const { t } = useTranslation();
+  return (
+    <div className={`api-test-summary ${failed ? "fail" : "pass"}`}>
+      {failed ? t("api.resp.summaryFailed", { passed: total - failed, failed, total }) : t("api.resp.summaryPassed", { count: total })}
+    </div>
+  );
+};
+
+const TestRow: React.FC<{ name: string; passed: boolean; error?: string; mono?: boolean }> = ({ name, passed, error, mono }) => (
+  <div className={`api-test ${passed ? "pass" : "fail"}`}>
+    {passed ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
+    <span className={mono ? "mono" : ""}>{name}</span>
+    {error && <span className="api-test-error">{error}</span>}
+  </div>
+);
 
 function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

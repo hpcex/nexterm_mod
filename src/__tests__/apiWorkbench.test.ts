@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { getIn, sameJson, setIn, setList, stableStringify } from "../utils/apiJson";
-import { looksLikeCurl, paramsFromUrl, parseQuery, pathParamNames, splitUrl, stringifyQuery, urlWithParams, type ApiParam } from "../utils/apiUrl";
+import { snippet } from "../components/api/exportAdapter";
+import { parseCurlToItem } from "../components/api/curlAdapter";
+import { paramsFromUrl, parseQuery, pathParamNames, splitUrl, stringifyQuery, urlWithParams, type ApiParam } from "../utils/apiUrl";
 import { applyVarCompletion, buildVarIndex, completeVars, DYNAMIC_NAMES, lookupVar, tokenizeVars, varQueryAt } from "../utils/apiVars";
 import { authFields, authForKind, authKind, inheritedAuth } from "../utils/apiAuth";
 import { activeBody, addVariant, bodyMode, collectionAbsolute, collectionRelative, removeVariant, selectVariant, switchBodyMode, withActiveBody, type BodyVariant } from "../utils/apiBody";
 import { bodyKind, charsetOf, decodeText, formatBytes, formatMs, hexRows, jsonFilter, parseSetCookie, responseCookies, statusClass, timingBars } from "../utils/apiResponse";
 import { dropPositionAt, dropTarget, filterTree, findNode, folderChain, parentPath, remapPath } from "../utils/apiTree";
-import { curlBash, shellQuote } from "../components/api/exportAdapter";
 import type { ApiScopeVars, ApiTreeNode } from "../types/api";
 import { actionRows, actionsFromRows, makeExample, typedValue, withScript, withTypedValue } from "../utils/apiDoc";
 import { ASSERT_OPERATORS, kvToText, operatorTakesValue, textToKv } from "../utils/apiKv";
@@ -67,8 +68,6 @@ describe("api url and params", () => {
     ]);
     expect(urlWithParams("{{base}}/users?q=1#top", next)).toBe("{{base}}/users?q={{term}}&page=2#top");
     expect(urlWithParams("https://x/?a=1", [])).toBe("https://x/");
-    expect(looksLikeCurl("  curl -X POST https://x")).toBe(true);
-    expect(looksLikeCurl("https://curl.se")).toBe(false);
   });
 });
 
@@ -340,20 +339,12 @@ describe("api tree", () => {
 });
 
 describe("api snippets", () => {
-  it("quotes for bash", () => {
-    expect(shellQuote("https://x/a?b=1")).toBe("'https://x/a?b=1'");
-    expect(shellQuote("plain-word")).toBe("plain-word");
-    expect(shellQuote("it's")).toBe("'it'\\''s'");
-  });
-
-  it("writes a curl command", () => {
-    expect(
-      curlBash({ method: "POST", url: "https://x/api", headers: [{ name: "Content-Type", value: "application/json" }], body: { kind: "text", text: '{"a":"b"}' } })
-    ).toBe("curl https://x/api \\\n  -H 'Content-Type: application/json' \\\n  --data-raw '{\"a\":\"b\"}'");
-    expect(curlBash({ method: "DELETE", url: "https://x", headers: [], body: { kind: "none" } })).toBe("curl -X DELETE https://x");
-    expect(curlBash({ method: "PUT", url: "https://x", headers: [], body: { kind: "multipart", parts: [{ name: "f", filePath: "a b.png" }, { name: "t", value: "v" }] } })).toBe(
-      "curl -X PUT https://x \\\n  -F 'f=@a b.png' \\\n  --form-string t=v"
-    );
+  it("goes through the exporters", async () => {
+    expect(await snippet("curl", { method: "DELETE", url: "https://x", headers: [], body: { kind: "none" } })).toContain("curl");
+    expect(await snippet("powershell", { method: "GET", url: "https://x", headers: [], body: { kind: "none" } })).toContain("Invoke-");
+    const parsed = await parseCurlToItem("curl -X POST https://x/api -H 'A: b' -d '{\"a\":1}'");
+    expect(parsed?.item).toMatchObject({ http: { method: "POST", url: "https://x/api" } });
+    expect(await parseCurlToItem("not curl at all")).toBeNull();
   });
 });
 

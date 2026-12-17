@@ -88,8 +88,3 @@ export function urlWithParams(url: string, params: ApiParam[]): string {
   const q = stringifyQuery(params.filter((p) => p.type === "query" && !p.disabled));
   return `${base}${q ? `?${q}` : ""}${hash !== null ? `#${hash}` : ""}`;
 }
-
-/** Whether the text pasted into the URL bar looks like a curl command. */
-export function looksLikeCurl(text: string): boolean {
-  return /^\s*curl(\.exe)?\s/i.test(text);
-}

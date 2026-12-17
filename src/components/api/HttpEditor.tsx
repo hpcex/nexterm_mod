@@ -6,7 +6,6 @@ import { useTranslation } from "react-i18next";
 import { AlertTriangle, Code2, Copy, Loader2, RotateCw, Save, Send, Square, Trash2 } from "lucide-react";
 import { apiBackend } from "../../services/apiBackend";
 import { backend } from "../../services/backend";
-import type { ApiSendResult } from "../../types/api";
 import { authKind, inheritedAuth, type AuthKind, type AuthLevel } from "../../utils/apiAuth";
 import { activeBody, bodyMode } from "../../utils/apiBody";
 import { actionRows, actionsFromRows, makeExample, typedValue, VALUE_TYPES, withTypedValue, type ActionRow } from "../../utils/apiDoc";
@@ -14,11 +13,11 @@ import { getIn, isObject, list, setIn, setList, str, type Json } from "../../uti
 import { ASSERT_OPERATORS, COMMON_HEADERS, operatorTakesValue, type KvRow } from "../../utils/apiKv";
 import { methodClass, needsProtectedConfirm } from "../../utils/apiSession";
 import { findNode, folderChain } from "../../utils/apiTree";
-import { looksLikeCurl, paramsFromUrl, urlWithParams, type ApiParam } from "../../utils/apiUrl";
+import { paramsFromUrl, urlWithParams, type ApiParam } from "../../utils/apiUrl";
 import { AuthEditor } from "./AuthEditor";
 import { BodyEditor } from "./BodyEditor";
 import { VarIndexContext, useApiPane, type RequestEditorProps } from "./context";
-import { parseCurlToItem } from "./curlAdapter";
+import { looksLikeCurl, parseCurlToItem } from "./curlAdapter";
 import { DocsEditor } from "./DocsEditor";
 import { snippet } from "./exportAdapter";
 import { KvTable } from "./KvTable";
@@ -26,6 +25,7 @@ import { ResponseView } from "./ResponseView";
 import { ScriptsEditor } from "./ScriptsEditor";
 import { useApiDocument } from "./useApiDocument";
 import { useRequestVars } from "./useRequestVars";
+import { useSender } from "./useSender";
 import { VarInput } from "./VarInput";
 
 export const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
@@ -84,12 +84,10 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, visible,
   const pane = useApiPane();
   const d = useApiDocument(path, onDirty);
   const [sub, setSub] = useState<SubTab>("params");
-  const [sending, setSending] = useState<string | null>(null);
-  const [result, setResult] = useState<ApiSendResult | null>(null);
-  const [sendError, setSendError] = useState("");
-  const [sent, setSent] = useState(0);
+  const sender = useSender(tabId);
+  const { sending, result } = sender;
   const [split, setSplit] = useState(0.5);
-  const vars = useRequestVars(path, d.doc, sent);
+  const vars = useRequestVars(path, d.doc, sender.sent);
   const box = useRef<HTMLDivElement>(null);
   const urlInput = useRef<HTMLInputElement | null>(null);
   const horizontal = pane.layout === "horizontal";
@@ -123,21 +121,9 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, visible,
       });
       if (!a.ok) return;
     }
-    const requestId = `${tabId}-${Date.now().toString(36)}`;
-    setSending(requestId);
-    setSendError("");
-    try {
-      const r = await apiBackend.send(pane.paneId, { root: pane.root, path, item: d.doc, environment: pane.environment || undefined, requestId });
-      setResult(r);
-    } catch (e) {
-      setResult(null);
-      setSendError(String(e));
-    } finally {
-      setSending(null);
-      setSent((n) => n + 1);
-    }
+    await sender.send({ root: pane.root, path, item: d.doc, environment: pane.environment || undefined });
   };
-  const cancel = () => sending && void apiBackend.cancel(pane.paneId, sending).catch(() => undefined);
+  const cancel = sender.stop;
 
   const copyCurl = async () => {
     try {
@@ -170,7 +156,8 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, visible,
     const el = e.currentTarget;
     const start = el.selectionStart ?? url.length;
     const end = el.selectionEnd ?? url.length;
-    void parseCurlToItem(text).then((item) => {
+    void parseCurlToItem(text).then((parsed) => {
+      const item = parsed?.item;
       if (!item) {
         setUrl(url.slice(0, start) + text + url.slice(end));
         return;
@@ -181,7 +168,7 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, visible,
         if (isObject(item.runtime)) n = { ...n, runtime: item.runtime };
         return n;
       });
-      pane.toast(t("api.url.curlImported"));
+      pane.toast(parsed.warnings.length ? `${t("api.url.curlImported")}\n${parsed.warnings.join("\n")}` : t("api.url.curlImported"));
     });
   };
 
@@ -413,7 +400,7 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, visible,
           </div>
           <div className="api-splitter" onMouseDown={startDrag} />
           <div className="api-resp-pane">
-            <ResponseView result={result} sending={Boolean(sending)} onCancel={cancel} error={sendError} onSaveExample={ro ? undefined : saveExample} />
+            <ResponseView result={result} sending={Boolean(sending)} onCancel={cancel} live={sender.live} error={sender.error} onSaveExample={ro ? undefined : saveExample} />
           </div>
         </div>
       </div>
