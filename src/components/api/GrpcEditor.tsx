@@ -88,7 +88,7 @@ export const GrpcEditor: React.FC<RequestEditorProps> = ({ path, visible, onDirt
   const [descError, setDescError] = useState("");
   const [sourceChoice, setSourceChoice] = useState<GrpcSource | null>(null);
   const [exampleBusy, setExampleBusy] = useState(false);
-  const { log, push, clear } = useMessageLog();
+  const { log, push, clear, skipped } = useMessageLog();
   const confirmProtected = useProtectedConfirm();
   const box = useRef<HTMLDivElement>(null);
   const horizontal = pane.layout === "horizontal";
@@ -324,7 +324,7 @@ export const GrpcEditor: React.FC<RequestEditorProps> = ({ path, visible, onDirt
     const connectId = `grpc-${g}-${Date.now().toString(36)}`;
     connecting.current = connectId;
     try {
-      id = (await apiBackend.grpcStart(pane.paneId, { ...args(), connectId }, (ev) => onEvent(g, ev))).id;
+      id = (await apiBackend.grpcStart(pane.paneId, { ...args(), connectId }, (ev) => onEvent(g, ev), (count) => g === gen.current && skipped(count))).id;
     } catch (e) {
       if (g !== gen.current) return;
       setCall((c) => ({ ...c, phase: "done", error: String(e), endedAt: Date.now() }));
@@ -619,6 +619,7 @@ export const GrpcEditor: React.FC<RequestEditorProps> = ({ path, visible, onDirt
                 <MessageLog
                   log={log}
                   onClear={clear}
+                  exportName="grpc"
                   head={
                     call.error && !call.status ? (
                       <div className="api-error-card">

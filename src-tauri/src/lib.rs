@@ -2702,6 +2702,7 @@ pub fn run() {
             api::streams::api_forward_start,
             api::streams::api_forward_list,
             api::streams::api_forward_stop,
+            api::flow::api_stream_ack,
             files_disconnect,
             transfer_enqueue,
             transfer_list,

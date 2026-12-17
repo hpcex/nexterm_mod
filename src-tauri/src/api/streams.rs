@@ -257,17 +257,17 @@ pub struct StreamStarted {
 #[tauri::command]
 pub async fn api_grpc_start(app: AppHandle, ctx: State<'_, AppContext>, instance_id: String, args: StreamArgs, events: Channel<Value>) -> Result<StreamStarted, String> {
     let (call, vars) = cancellable(&ctx, &instance_id, &args, grpc_open(&app, ctx.clone(), &instance_id, &args)).await?;
-    let (sender, mut stream) = call.split();
+    let (sender, stream) = call.split();
     let id = uuid::Uuid::new_v4().simple().to_string();
     streams().insert(id.clone(), Entry { instance_id: instance_id.clone(), handle: Handle::Grpc { sender, vars } });
     let done_id = id.clone();
     tauri::async_runtime::spawn(async move {
-        while let Some(ev) = stream.next().await {
-            let last = matches!(ev, grpc::CallEvent::Trailers(_) | grpc::CallEvent::Error { .. });
-            if events.send(serde_json::to_value(&ev).unwrap_or(Value::Null)).is_err() || last {
-                break;
-            }
-        }
+        // Batched, with flow control (`flow.rs`): messages may be skipped, the end always goes.
+        let size = |ev: &grpc::CallEvent| match ev {
+            grpc::CallEvent::Message { size, .. } => Some(*size as u64),
+            _ => None,
+        };
+        super::flow::forward(&done_id, stream, events, size, grpc::CallEvent::is_final).await;
         streams().remove(&done_id);
     });
     Ok(StreamStarted { id })
@@ -348,16 +348,17 @@ pub struct WsStarted {
 pub async fn api_ws_connect(app: AppHandle, ctx: State<'_, AppContext>, instance_id: String, args: StreamArgs, events: Channel<Value>) -> Result<WsStarted, String> {
     let (conn, vars) = cancellable(&ctx, &instance_id, &args, ws_open(&app, &ctx, &instance_id, &args)).await?;
     let id = uuid::Uuid::new_v4().simple().to_string();
-    let ws::WsConnection { info, sender, events: mut incoming } = conn;
+    let ws::WsConnection { info, sender, events: incoming } = conn;
     streams().insert(id.clone(), Entry { instance_id, handle: Handle::Ws { sender, vars } });
     let done_id = id.clone();
     tauri::async_runtime::spawn(async move {
-        while let Some(ev) = incoming.recv().await {
-            let last = matches!(ev, ws::WsEvent::Closed { .. });
-            if events.send(serde_json::to_value(&ev).unwrap_or(Value::Null)).is_err() || last {
-                break;
-            }
-        }
+        // Batched, with flow control (`flow.rs`): messages may be skipped, the close always goes.
+        let size = |ev: &ws::WsEvent| match ev {
+            ws::WsEvent::Message { size, .. } => Some(*size as u64),
+            _ => None,
+        };
+        let last = |ev: &ws::WsEvent| matches!(ev, ws::WsEvent::Closed { .. });
+        super::flow::forward(&done_id, incoming, events, size, last).await;
         streams().remove(&done_id);
     });
     Ok(WsStarted { id, info })

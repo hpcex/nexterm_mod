@@ -51,6 +51,8 @@ export interface ApiPaneContextValue {
   showImport: (parent?: string) => void;
   /** The collection export dialog. */
   showExport: () => void;
+  /** The pane's console (requests sent and script output, `ApiConsole.tsx`). */
+  console?: import("../../utils/apiConsole").ConsoleStore;
 }
 
 export const ApiPaneContext = createContext<ApiPaneContextValue | null>(null);

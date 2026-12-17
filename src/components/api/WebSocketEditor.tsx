@@ -14,6 +14,8 @@ import { COMMON_HEADERS, type KvRow } from "../../utils/apiKv";
 import { logEntry, selectedMessage, type MessageVariant } from "../../utils/apiMessages";
 import { formatMs } from "../../utils/apiResponse";
 import { wsCloseName, wsEventEntry, wsPayload, wsVariantsFromFile, wsVariantsToFile } from "../../utils/apiWs";
+import { wsClosedEntry, wsFailedEntry, wsOpenEntry } from "../../utils/apiConsole";
+import { findNode } from "../../utils/apiTree";
 import { AuthEditor } from "./AuthEditor";
 import { VarIndexContext, useApiPane, type RequestEditorProps } from "./context";
 import { DocsEditor } from "./DocsEditor";
@@ -57,7 +59,7 @@ export const WebSocketEditor: React.FC<RequestEditorProps> = ({ path, visible, o
   const [split, setSplit] = useState(0.5);
   const [conn, setConn] = useState<Conn>({ phase: "idle" });
   const [binError, setBinError] = useState<string | null>(null);
-  const { log, push, clear } = useMessageLog();
+  const { log, push, clear, skipped } = useMessageLog();
   const confirmProtected = useProtectedConfirm();
   const box = useRef<HTMLDivElement>(null);
   const horizontal = pane.layout === "horizontal";
@@ -104,6 +106,9 @@ export const WebSocketEditor: React.FC<RequestEditorProps> = ({ path, visible, o
   const open = conn.phase === "open";
   const busy = conn.phase === "connecting" || conn.phase === "closing";
 
+  // The pane's console gets the handshake, failures and the close.
+  const requestName = () => findNode(pane.snapshot.tree, path)?.name || path;
+  const connUrl = useRef("");
   const onEvent = useCallback(
     (g: number, ev: ApiWsEvent) => {
       if (g !== gen.current) return;
@@ -113,9 +118,11 @@ export const WebSocketEditor: React.FC<RequestEditorProps> = ({ path, visible, o
         connId.current = undefined;
         setConn((c) => ({ ...c, phase: "closed", code: ev.code, reason: ev.reason, closedAt: ev.at }));
         push(entry, true);
+        pane.console?.push([wsClosedEntry(requestName(), connUrl.current || url, entry.text, t("api.paneConsole.ws.closed"), ev.code === 1000)]);
       } else push(entry, ev.type === "error");
     },
-    [push]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [push, pane.console, url, t]
   );
 
   const connect = async () => {
@@ -130,7 +137,12 @@ export const WebSocketEditor: React.FC<RequestEditorProps> = ({ path, visible, o
     const connectId = `ws-${g}-${Date.now().toString(36)}`;
     connecting.current = connectId;
     try {
-      const r = await apiBackend.wsConnect(pane.paneId, { root: pane.root, path, item: d.doc, environment: pane.environment || undefined, connectId }, (ev) => onEvent(g, ev));
+      const r = await apiBackend.wsConnect(
+        pane.paneId,
+        { root: pane.root, path, item: d.doc, environment: pane.environment || undefined, connectId },
+        (ev) => onEvent(g, ev),
+        (count) => g === gen.current && skipped(count)
+      );
       if (g !== gen.current || !mounted.current) {
         // Given up while connecting (or the tab closed).
         void apiBackend.wsClose(r.id, 1000, "").catch(() => undefined);
@@ -138,12 +150,15 @@ export const WebSocketEditor: React.FC<RequestEditorProps> = ({ path, visible, o
       }
       const closedAlready = closedGen.current === g;
       if (!closedAlready) connId.current = r.id;
+      connUrl.current = r.info.url;
       setConn((c) => (closedAlready ? { ...c, info: r.info } : { phase: "open", info: r.info, openedAt: Date.now() }));
       push(logEntry({ kind: "open", text: r.info.url }), true);
+      pane.console?.push([wsOpenEntry(requestName(), r.info, t("api.paneConsole.ws.connectTime"))]);
     } catch (e) {
       if (g !== gen.current) return;
       setConn({ phase: "failed", error: String(e) });
       push(logEntry({ kind: "error", text: String(e) }), true);
+      pane.console?.push([wsFailedEntry(requestName(), url, String(e))]);
     } finally {
       if (connecting.current === connectId) connecting.current = undefined;
     }
@@ -358,6 +373,7 @@ export const WebSocketEditor: React.FC<RequestEditorProps> = ({ path, visible, o
                 <MessageLog
                   log={log}
                   onClear={clear}
+                  exportName="websocket"
                   head={
                     conn.phase === "failed" && conn.error ? (
                       <div className="api-error-card">

@@ -14,6 +14,7 @@ import { sftpSyncResources } from "./i18n.sftpSync";
 import { viaResources } from "./i18n.via";
 import { apiResources } from "./i18n.api";
 import { apiStreamResources } from "./i18n.apiStreams";
+import { apiViewResources } from "./i18n.apiView";
 import { linkResources } from "./i18n.link";
 
 export const resources = {
@@ -1426,6 +1427,7 @@ for (const lng of ["zh-CN", "en-US"] as const) {
   deepMerge(resources[lng].translation as Record<string, unknown>, viaResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, apiResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, apiStreamResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, apiViewResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, linkResources[lng]);
 }
 

@@ -256,11 +256,13 @@ fn send_one(
     match out.response.as_ref().map(|r| &r.body) {
         Some(ResponseBody::Memory(b)) => {
             let ct = s.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-type")).map(|(_, v)| v.to_ascii_lowercase()).unwrap_or_default();
-            let textual = ct.contains("json") || ct.contains("text") || ct.contains("xml") || ct.contains("javascript") || ct.contains("x-www-form") || std::str::from_utf8(b).is_ok();
+            let textual = ct.contains("json") || ct.contains("text") || ct.contains("xml") || ct.contains("javascript") || ct.contains("x-www-form") || std::str::from_utf8(b).is_ok() || crate::api::live::textual(&ct, b);
             if b.is_empty() {
                 text.push_str("（空响应体）");
             } else if textual {
-                let mut body = Value::String(String::from_utf8_lossy(b).into_owned());
+                // In its charset (Content-Type, the document's declaration, or a guess such as GBK).
+                let raw_ct = s.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-type")).map(|(_, v)| v.as_str());
+                let mut body = Value::String(nexterm_api::charset::decode(raw_ct, b));
                 mask(&mut body, &secret_list);
                 let body = body.as_str().unwrap_or("").to_string();
                 // Pretty JSON reads better.

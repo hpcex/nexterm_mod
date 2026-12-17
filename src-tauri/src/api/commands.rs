@@ -331,6 +331,9 @@ pub struct SendResult {
     pub summary: RunSummary,
     /// The response body is in a temporary file (too large to keep in memory).
     pub spilled: bool,
+    /// Charset of a text body (`live.rs`): the viewer decodes with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub charset: Option<super::live::Charset>,
 }
 
 fn environment_chain(s: &CollectionState, environment: Option<&str>) -> Vec<Environment> {
@@ -427,21 +430,24 @@ pub async fn api_send(app: AppHandle, ctx: State<'_, AppContext>, instance_id: S
                 runtime_after: None,
                 next: None,
             };
-            return Ok(SendResult { response_id: None, summary, spilled: false });
+            return Ok(SendResult { response_id: None, summary, spilled: false, charset: None });
         }
     };
     let mut client = ClientConfig::new(connector);
     client.cookies = Some(Arc::clone(&s.cookies));
     client.spill_dir = Some(super::spill_dir());
     client.cancel = ctx.apis.start(&instance_id, &args.request_id);
-    stream_events(&mut client, events);
+    let live = super::live::LiveStream::attach(&mut client, events, &args.request_id);
     if let Err(e) = tls_setup(&s, &chain, &scopes, &mut client) {
         ctx.apis.finish(&instance_id, &args.request_id);
+        live.finish();
         return Err(err(e));
     }
     let name = item_ctx.item.pointer("/info/name").and_then(Value::as_str).unwrap_or("").to_string();
     let setup = script_setup(&s, &args.path, args.environment.as_deref(), nexterm_api::script::ExecutionMode::Standalone);
     let out = run::run_http(RunInput { ctx: item_ctx, scopes, client, auth: hooks, script: setup }).await;
+    live.finish();
+    let charset = out.response.as_ref().and_then(super::live::body_charset);
     s.apply_changes(args.environment.as_deref(), &out.changes);
     ctx.apis.finish(&instance_id, &args.request_id);
     if out.summary.error.as_deref().is_some_and(|e| e.contains("跳板机") || e.contains("节点")) {
@@ -467,7 +473,7 @@ pub async fn api_send(app: AppHandle, ctx: State<'_, AppContext>, instance_id: S
         }
         None => (None, false),
     };
-    Ok(SendResult { response_id, summary: out.summary, spilled })
+    Ok(SendResult { response_id, summary: out.summary, spilled, charset })
 }
 
 #[tauri::command]
@@ -643,36 +649,6 @@ pub fn api_oauth2_list(ctx: State<'_, AppContext>, root: String) -> Result<Vec<V
     let s = ctx.apis.by_root(&root).map_err(err)?;
     let store = super::oauth::CollectionTokens { key: s.key.clone() };
     Ok(store.list().into_iter().map(|c| serde_json::json!({ "url": c.url, "credentialsId": c.credentials_id, "credentials": c.credentials })).collect())
-}
-
-/// Live events of a request while its response arrives: `start` (status, headers), `sse` (each
-/// server-sent event) and `progress` (bytes received).
-fn stream_events(client: &mut ClientConfig, events: tauri::ipc::Channel<Value>) {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::sync::Mutex;
-    let parser: Arc<Mutex<Option<nexterm_api::sse::SseParser>>> = Arc::new(Mutex::new(None));
-    let start_parser = Arc::clone(&parser);
-    let start_events = events.clone();
-    client.on_response_start = Some(Arc::new(move |status, headers| {
-        let ct = headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-type")).map(|(_, v)| v.as_str()).unwrap_or("");
-        let sse = nexterm_api::sse::is_event_stream(ct);
-        *start_parser.lock().unwrap_or_else(|e| e.into_inner()) = sse.then(nexterm_api::sse::SseParser::new);
-        let _ = start_events.send(serde_json::json!({ "type": "start", "status": status, "headers": headers, "sse": sse }));
-    }));
-    let received = Arc::new(AtomicU64::new(0));
-    let reported = Arc::new(AtomicU64::new(0));
-    client.on_chunk = Some(Arc::new(move |chunk: &[u8]| {
-        if let Some(p) = parser.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-            for ev in p.push(chunk) {
-                let _ = events.send(serde_json::json!({ "type": "sse", "event": ev }));
-            }
-        }
-        let total = received.fetch_add(chunk.len() as u64, Ordering::Relaxed) + chunk.len() as u64;
-        if total - reported.load(Ordering::Relaxed) >= 256 * 1024 {
-            reported.store(total, Ordering::Relaxed);
-            let _ = events.send(serde_json::json!({ "type": "progress", "received": total }));
-        }
-    }));
 }
 
 /// The standard introspection query (graphql-js `getIntrospectionQuery()` with descriptions).

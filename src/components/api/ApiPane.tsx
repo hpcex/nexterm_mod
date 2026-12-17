@@ -53,6 +53,8 @@ import { RunnerTab } from "./RunnerTab";
 import { ImportDialog } from "./ImportDialog";
 import { ExportDialog } from "./ExportDialog";
 import { ForwardsMenu, type ApiForward } from "./ForwardsMenu";
+import { ApiConsole } from "./ApiConsole";
+import { createConsoleStore } from "../../utils/apiConsole";
 import "../../styles/db.css";
 import "../../styles/api.css";
 
@@ -132,6 +134,8 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
   const [importAt, setImportAt] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  // The pane's console: requests sent and script output, in memory while the pane is open.
+  const consoleStore = useRef(createConsoleStore()).current;
   const aiControl = extras.aiControls[paneId];
   const routeRef = useRef(route);
   routeRef.current = route;
@@ -482,6 +486,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
             openInBrowser: (path, item) => void openInBrowser(path, item),
             showImport: (parent) => setImportAt(parent ?? ""),
             showExport: () => setExporting(true),
+            console: consoleStore,
           }
         : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -739,6 +744,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
               </div>
             </div>
           </div>
+          <ApiConsole store={consoleStore} />
           {code && <CodeDialog path={code.path} item={code.item} onClose={() => setCode(null)} />}
           {importAt !== null && <ImportDialog parent={importAt} onClose={() => setImportAt(null)} onOpenCollection={host?.onOpenCollection} />}
           {exporting && <ExportDialog onClose={() => setExporting(false)} />}

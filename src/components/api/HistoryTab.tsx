@@ -220,7 +220,13 @@ export const HistoryTab: React.FC<{ visible: boolean }> = ({ visible }) => {
               </details>
             )}
             <div className="api-resp-pane">
-              <ResponseView result={{ summary: detail.summary, spilled: false }} sending={false} onCancel={() => undefined} body={body} bodyTruncated={detail.bodyTruncated} />
+              <ResponseView
+                result={{ summary: detail.summary, spilled: false, charset: detail.charset ? { name: detail.charset } : undefined }}
+                sending={false}
+                onCancel={() => undefined}
+                body={body}
+                bodyTruncated={detail.bodyTruncated}
+              />
             </div>
           </>
         )}

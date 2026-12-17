@@ -213,6 +213,45 @@ export interface LogEntry {
   status?: { code: number; name: string; message: string; details?: unknown };
   /** Ping / pong frames: from the server (else sent by us). */
   incoming?: boolean;
+  /** Server-sent event name / GraphQL message type. */
+  name?: string;
+  /** Server-sent event id. */
+  eventId?: string;
+  /** A line about the stream rather than a message (shown localized, `api.view.marker.<key>`). */
+  marker?: LogMarker;
+}
+
+/**
+ * `skipped`: messages left out while the view was behind (`count`); `reconnect`: an event stream
+ * connected again (`attempt`, `lastId`); `complete`: a subscription ended.
+ */
+export interface LogMarker {
+  key: "skipped" | "reconnect" | "complete";
+  count?: number;
+  attempt?: number;
+  lastId?: string;
+}
+
+/** UTF-8 length of a string (without encoding it). */
+export function utf8Length(s: string): number {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length && (s.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
+      n += 4;
+      i++;
+    } else n += 3;
+  }
+  return n;
+}
+
+/** Distinct entry names (server-sent event names ...), in order of first appearance. */
+export function entryNames(entries: LogEntry[]): string[] {
+  const seen = new Set<string>();
+  for (const e of entries) if (e.name) seen.add(e.name);
+  return [...seen];
 }
 
 export interface LogState {
@@ -267,18 +306,36 @@ export function entryDirection(e: LogEntry): "out" | "in" | "event" {
   }
 }
 
-/** Entries matching the direction and text filter, newest first. */
-export function filterLog(entries: LogEntry[], query: string, dir: LogFilter): LogEntry[] {
+/** Entries matching the direction, text and name filter (`name` "" for all), newest first. Markers always show. */
+export function filterLog(entries: LogEntry[], query: string, dir: LogFilter, name = ""): LogEntry[] {
   const q = query.trim().toLowerCase();
   const out: LogEntry[] = [];
   for (let i = entries.length - 1; i >= 0; i--) {
     const e = entries[i];
-    if (dir === "sent" && entryDirection(e) !== "out") continue;
-    if (dir === "received" && entryDirection(e) !== "in") continue;
-    if (q && !e.text.toLowerCase().includes(q) && !(e.pairs ?? []).some(([k, v]) => k.toLowerCase().includes(q) || v.toLowerCase().includes(q))) continue;
+    if (!e.marker) {
+      if (dir === "sent" && entryDirection(e) !== "out") continue;
+      if (dir === "received" && entryDirection(e) !== "in") continue;
+      if (name && e.name !== name) continue;
+      if (
+        q &&
+        !e.text.toLowerCase().includes(q) &&
+        !(e.name ?? "").toLowerCase().includes(q) &&
+        !(e.eventId ?? "").toLowerCase().includes(q) &&
+        !(e.pairs ?? []).some(([k, v]) => k.toLowerCase().includes(q) || v.toLowerCase().includes(q))
+      )
+        continue;
+    }
     out.push(e);
   }
   return out;
+}
+
+/** How many of `entries` came after the last of `seen` (the entries a paused view does not show yet). */
+export function newerThan(entries: LogEntry[], seen: LogEntry[]): number {
+  const last = seen.length ? seen[seen.length - 1].id : 0;
+  let n = 0;
+  for (let i = entries.length - 1; i >= 0 && entries[i].id > last; i--) if (!entries[i].marker) n++;
+  return n;
 }
 
 /** `HH:MM:SS.mmm` in local time. */
@@ -307,13 +364,37 @@ export function entryCopyText(e: LogEntry): string {
 
 const ARROWS = { out: "↑", in: "↓", event: "•" } as const;
 
-/** The whole log as text (oldest first), one entry a line. */
-export function logToText(entries: LogEntry[], label: (kind: LogKind) => string): string {
+/** The whole log as text (oldest first), one entry a line; `markerText` words marker lines. */
+export function logToText(entries: LogEntry[], label: (kind: LogKind) => string, markerText?: (m: LogMarker) => string): string {
   return entries
     .map((e) => {
+      if (e.marker) return `${formatClock(e.at)} -- ${markerText ? markerText(e.marker) : e.marker.key} --`;
       const body = e.status ? `${e.status.code} ${e.status.name}${e.status.message ? ` ${e.status.message}` : ""}` : e.text;
       const extra = e.pairs?.length ? ` ${e.pairs.map(([k, v]) => `${k}=${v}`).join(", ")}` : "";
-      return `${formatClock(e.at)} ${e.kind === "error" ? "!" : ARROWS[entryDirection(e)]} [${label(e.kind)}] ${body}${extra}`.trimEnd();
+      const name = e.name ? ` ${e.name}${e.eventId !== undefined ? `#${e.eventId}` : ""}` : "";
+      return `${formatClock(e.at)} ${e.kind === "error" ? "!" : ARROWS[entryDirection(e)]} [${label(e.kind)}${name}] ${body}${extra}`.trimEnd();
+    })
+    .join("\n");
+}
+
+/**
+ * The log as JSON Lines (oldest first), one object an entry: ISO time, kind, direction, and the
+ * payload (`text`, or `base64` for binary; `json` when decoded), size, name / id, headers, status.
+ */
+export function logToJsonLines(entries: LogEntry[]): string {
+  return entries
+    .map((e) => {
+      const o: Record<string, unknown> = { time: new Date(e.at).toISOString(), kind: e.kind, direction: entryDirection(e) };
+      if (e.marker) o.marker = e.marker;
+      if (e.name) o.name = e.name;
+      if (e.eventId !== undefined) o.id = e.eventId;
+      if (e.size !== undefined) o.size = e.size;
+      if (e.format === "binary") o.base64 = e.text;
+      else if (e.text) o.text = e.text;
+      if (e.json !== undefined) o.json = e.json;
+      if (e.pairs?.length) o.headers = e.pairs;
+      if (e.status) o.status = e.status;
+      return JSON.stringify(o);
     })
     .join("\n");
 }

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import i18n from "../i18n";
 import type { ApiHistoryDetail, ApiRunnerItem, ApiTreeNode } from "../types/api";
-import { applySendEvent, eventJson, eventNames, eventsToText, filterEvents, filterLogs, liveSnapshot, liveStart, testCounts } from "../utils/apiLive";
+import { applySendEvent, filterLogs, liveSnapshot, liveStart, testCounts } from "../utils/apiLive";
+import { entryNames, filterLog } from "../utils/apiMessages";
 import {
   base64Bytes,
   collectionData,
@@ -44,23 +45,23 @@ describe("live responses", () => {
   it("folds send events and caps the event list", () => {
     const s = liveStart(1000);
     applySendEvent(s, { type: "start", status: 200, headers: [["content-type", "text/event-stream"]], sse: true }, 1001);
-    for (let i = 0; i < 30; i++) applySendEvent(s, { type: "sse", event: { event: i % 2 ? "delta" : "", data: `{"n":${i}}`, id: String(i) } }, 1002 + i, 10);
+    for (let i = 0; i < 30; i++) applySendEvent(s, { type: "sse", seq: i + 1, events: [{ event: i % 2 ? "delta" : "", data: `{"n":${i}}`, id: String(i) }] }, 1002 + i, 10);
     applySendEvent(s, { type: "progress", received: 4096 }, 1100);
     applySendEvent(s, { type: "progress", received: 10 }, 1101);
     expect(s.status).toBe(200);
     expect(s.sse).toBe(true);
     expect(s.received).toBe(4096);
+    expect(s.seq).toBe(30);
     const snap = liveSnapshot(s, 10);
     expect(snap.events).toHaveLength(10);
     expect(snap.dropped).toBe(20);
-    expect(snap.events[9].data).toBe('{"n":29}');
-    expect(snap.events[0].event).toBe("message");
-    expect(eventNames(snap.events)).toEqual(["message", "delta"]);
-    expect(filterEvents(snap.events, "", "message")).toHaveLength(5);
-    expect(filterEvents(snap.events, "n\":29")).toHaveLength(1);
-    expect(eventJson('{"a":1}')).toEqual({ ok: true, value: { a: 1 } });
-    expect(eventJson("[DONE]")).toEqual({ ok: false });
-    expect(eventsToText([{ at: 0, event: "message", data: "a\nb" }, { at: 0, event: "x", data: "c", id: "7" }])).toBe("data: a\ndata: b\n\nevent: x\nid: 7\ndata: c");
+    expect(snap.eventCount).toBe(30);
+    expect(snap.events[9].text).toBe('{"n":29}');
+    expect(snap.events[9].eventId).toBe("29");
+    expect(snap.events[0].name).toBe("message");
+    expect(entryNames(snap.events)).toEqual(["message", "delta"]);
+    expect(filterLog(snap.events, "", "all", "message")).toHaveLength(5);
+    expect(filterLog(snap.events, "n\":29", "all")).toHaveLength(1);
   });
 
   it("counts tests and filters console output", () => {

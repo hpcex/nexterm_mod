@@ -1,21 +1,27 @@
 // A GraphQL subscription over WebSocket (graphql-transport-ws): connects through the pane's
 // route with the request's URL, headers and auth (`api_ws_connect`), sends connection_init,
-// subscribes after the ack, answers pings, and lists what arrives (next / error / complete) like
-// server-sent events.
+// subscribes after the ack, answers pings, and logs what goes each way (connection_init,
+// subscribe, next / error / complete, pings) in the shared message log. The connection goes to
+// the pane's console too.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { apiBackend } from "../../services/apiBackend";
 import type { ApiWsEvent } from "../../types/api";
+import { wsClosedEntry, wsFailedEntry, wsOpenEntry } from "../../utils/apiConsole";
 import type { Json } from "../../utils/apiJson";
 import { completeMessage, connectionInit, parseTransport, subscribeMessage, subscriptionItem } from "../../utils/apiGraphqlWire";
-import { LIVE_EVENT_CAP, type LiveEvent } from "../../utils/apiLive";
+import { logEntry, utf8Length, type LogState } from "../../utils/apiMessages";
+import { findNode } from "../../utils/apiTree";
+import { wsEventEntry } from "../../utils/apiWs";
+import { useMessageLog } from "./MessageLog";
 import { useApiPane } from "./context";
 
 export type SubscriptionState = "idle" | "connecting" | "subscribing" | "open" | "closed";
 
 export interface GqlSubscription {
   state: SubscriptionState;
-  events: LiveEvent[];
-  dropped: number;
+  log: LogState;
+  clear: () => void;
   startedAt: number;
   /** Why it ended (close code / reason, or an error). */
   ended: string;
@@ -25,53 +31,51 @@ export interface GqlSubscription {
 
 const SUB_ID = "1";
 
+/** A protocol message as a log entry (`kind` sent / received, named by its `type`). */
+function wireEntry(kind: "sent" | "received", text: string, type: string, payload?: unknown) {
+  return logEntry({ kind, format: "text", text, size: utf8Length(text), name: type, json: payload });
+}
+
 export function useGqlSubscription(): GqlSubscription {
+  const { t } = useTranslation();
   const pane = useApiPane();
   const [state, setState] = useState<SubscriptionState>("idle");
-  const [events, setEvents] = useState<LiveEvent[]>([]);
-  const [dropped, setDropped] = useState(0);
   const [startedAt, setStartedAt] = useState(0);
   const [ended, setEnded] = useState("");
+  const { log, push, clear, skipped } = useMessageLog();
   const conn = useRef<string | null>(null);
   // The handshake in progress, so stopping cancels it.
   const connecting = useRef<string | null>(null);
   const gen = useRef(0);
-  const buffer = useRef<LiveEvent[]>([]);
-  const frame = useRef(0);
 
-  const flush = useCallback(() => {
-    frame.current = 0;
-    const add = buffer.current;
-    buffer.current = [];
-    if (!add.length) return;
-    setEvents((list) => {
-      const next = list.concat(add);
-      if (next.length <= LIVE_EVENT_CAP) return next;
-      setDropped((d) => d + next.length - LIVE_EVENT_CAP);
-      return next.slice(next.length - LIVE_EVENT_CAP);
-    });
-  }, []);
-  const push = useCallback(
-    (event: string, data: string) => {
-      buffer.current.push({ at: Date.now(), event, data });
-      if (!frame.current) frame.current = requestAnimationFrame(flush);
-    },
-    [flush]
+  /** Sends a protocol message and logs it. */
+  const sendWire = useCallback(
+    (id: string, text: string, type: string) =>
+      apiBackend.wsSend(id, "json", text).then(
+        (s) => push(wireEntry("sent", s.text, type)),
+        (err) => {
+          push(logEntry({ kind: "error", text: String(err) }), true);
+          throw err;
+        }
+      ),
+    [push]
   );
 
-  const close = useCallback((id: string | null) => {
-    const c = connecting.current;
-    connecting.current = null;
-    if (c) void apiBackend.cancel(pane.paneId, c).catch(() => undefined);
-    if (!id) return;
-    void apiBackend.wsSend(id, "json", completeMessage(SUB_ID)).catch(() => undefined);
-    void apiBackend.wsClose(id, 1000, "").catch(() => undefined);
-  }, [pane.paneId]);
+  const close = useCallback(
+    (id: string | null) => {
+      const c = connecting.current;
+      connecting.current = null;
+      if (c) void apiBackend.cancel(pane.paneId, c).catch(() => undefined);
+      if (!id) return;
+      void apiBackend.wsSend(id, "json", completeMessage(SUB_ID)).catch(() => undefined);
+      void apiBackend.wsClose(id, 1000, "").catch(() => undefined);
+    },
+    [pane.paneId]
+  );
 
   useEffect(
     () => () => {
       gen.current++;
-      if (frame.current) cancelAnimationFrame(frame.current);
       close(conn.current);
     },
     [close]
@@ -82,74 +86,81 @@ export function useGqlSubscription(): GqlSubscription {
       close(conn.current);
       conn.current = null;
       const g = ++gen.current;
-      buffer.current = [];
-      setEvents([]);
-      setDropped(0);
+      clear();
       setEnded("");
       setStartedAt(Date.now());
       setState("connecting");
+      const request = findNode(pane.snapshot.tree, path)?.name || path;
+      let url = "";
       const onEvent = (e: ApiWsEvent) => {
         if (g !== gen.current) return;
         const id = conn.current;
         switch (e.type) {
           case "message": {
             if (e.kind !== "text") {
-              push("binary", e.data);
+              push(wsEventEntry(e));
               return;
             }
             const m = parseTransport(e.data);
+            const payload = m.type === "next" || m.type === "error" ? m.payload : undefined;
+            if (m.type === "error") push(logEntry({ at: e.at, kind: "error", text: e.data, size: e.size, name: "error", json: payload }), true);
+            else push(logEntry({ at: e.at, kind: "received", format: "text", text: e.data, size: e.size, name: m.type === "other" ? undefined : m.type, json: payload }));
             if (m.type === "connection_ack") {
               setState("subscribing");
-              if (id) void apiBackend.wsSend(id, "json", subscribeMessage(SUB_ID, query, variables, operationName)).then(
-                () => g === gen.current && setState("open"),
-                (err) => push("error", String(err))
-              );
+              if (id)
+                void sendWire(id, subscribeMessage(SUB_ID, query, variables, operationName), "subscribe").then(
+                  () => g === gen.current && setState("open"),
+                  () => undefined
+                );
             } else if (m.type === "ping") {
-              if (id) void apiBackend.wsSend(id, "json", JSON.stringify({ type: "pong" })).catch(() => undefined);
-            } else if (m.type === "next" || m.type === "error") {
-              push(m.type, JSON.stringify(m.payload));
+              if (id) void sendWire(id, JSON.stringify({ type: "pong" }), "pong").catch(() => undefined);
             } else if (m.type === "complete") {
-              push("complete", "");
+              push(logEntry({ kind: "info", text: "", marker: { key: "complete" } }));
               close(id);
-            } else if (m.type === "other") {
-              push("message", m.raw);
             }
             return;
           }
           case "closed":
-            if (frame.current) cancelAnimationFrame(frame.current);
-            flush();
+            push(wsEventEntry(e), true);
             setEnded(`${e.code}${e.reason ? ` ${e.reason}` : ""}`);
             setState("closed");
             conn.current = null;
-            return;
-          case "error":
-            push("error", e.message);
+            pane.console?.push([wsClosedEntry(request, url, `${e.code}${e.reason ? ` ${e.reason}` : ""}`, t("api.paneConsole.ws.closed"), e.code === 1000)]);
             return;
           default:
+            push(wsEventEntry(e), e.type === "error");
             return;
         }
       };
       const connectId = `gql-${g}-${Date.now().toString(36)}`;
       connecting.current = connectId;
       try {
-        const r = await apiBackend.wsConnect(pane.paneId, { root: pane.root, path, item: subscriptionItem(doc), environment: pane.environment || undefined, connectId }, onEvent);
+        const r = await apiBackend.wsConnect(
+          pane.paneId,
+          { root: pane.root, path, item: subscriptionItem(doc), environment: pane.environment || undefined, connectId },
+          onEvent,
+          (count) => g === gen.current && skipped(count)
+        );
         if (connecting.current === connectId) connecting.current = null;
         if (g !== gen.current) {
           void apiBackend.wsClose(r.id, 1000, "").catch(() => undefined);
           return;
         }
         conn.current = r.id;
-        if (r.info.subprotocol && r.info.subprotocol !== "graphql-transport-ws") push("error", `subprotocol: ${r.info.subprotocol}`);
-        await apiBackend.wsSend(r.id, "json", connectionInit());
+        url = r.info.url;
+        pane.console?.push([wsOpenEntry(request, r.info, t("api.paneConsole.ws.connectTime"))]);
+        push(logEntry({ kind: "open", text: r.info.url }), true);
+        if (r.info.subprotocol && r.info.subprotocol !== "graphql-transport-ws") push(logEntry({ kind: "error", text: `subprotocol: ${r.info.subprotocol}` }));
+        await sendWire(r.id, connectionInit(), "connection_init");
       } catch (e) {
         if (connecting.current === connectId) connecting.current = null;
         if (g !== gen.current) return;
+        if (!conn.current) pane.console?.push([wsFailedEntry(request, url || path, String(e))]);
         setEnded(String(e));
         setState("closed");
       }
     },
-    [pane.paneId, pane.root, pane.environment, close, push, flush]
+    [pane.paneId, pane.root, pane.environment, pane.snapshot, pane.console, close, push, clear, skipped, sendWire, t]
   );
 
   const stop = useCallback(() => {
@@ -157,10 +168,8 @@ export function useGqlSubscription(): GqlSubscription {
     const id = conn.current;
     conn.current = null;
     close(id);
-    if (frame.current) cancelAnimationFrame(frame.current);
-    flush();
     setState("closed");
-  }, [close, flush]);
+  }, [close]);
 
-  return { state, events, dropped, startedAt, ended, start, stop };
+  return { state, log, clear, startedAt, ended, start, stop };
 }

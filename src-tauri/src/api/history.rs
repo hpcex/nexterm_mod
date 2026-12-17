@@ -53,6 +53,23 @@ pub struct Detail {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
     pub body_truncated: bool,
+    /// Charset of a text body (`UTF-8` once secrets were masked in it); worked out on reading
+    /// when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charset: Option<String>,
+}
+
+/// Charset of a stored body from the summary's `Content-Type` (none for binary bodies).
+fn body_charset(summary: &Value, body: &[u8]) -> Option<String> {
+    let ct = summary.get("headers").and_then(Value::as_array).and_then(|hs| {
+        hs.iter().find_map(|h| {
+            let pair = h.as_array()?;
+            pair.first()?.as_str()?.eq_ignore_ascii_case("content-type").then(|| pair.get(1)?.as_str().map(str::to_string)).flatten()
+        })
+    });
+    let ct = ct.unwrap_or_default();
+    let head = &body[..body.len().min(64 * 1024)];
+    (!head.is_empty() && super::live::textual(&ct, head)).then(|| nexterm_api::charset::detect(Some(&ct), head).name().to_string())
 }
 
 fn read_index() -> Vec<Entry> {
@@ -124,25 +141,27 @@ pub fn record(r: Record<'_>) {
         error: r.summary.error.clone(),
     };
     let mut summary = serde_json::to_value(r.summary).unwrap_or(Value::Null);
+    let charset = r.body.and_then(|b| body_charset(&summary, b));
     mask(&mut summary, r.secrets);
-    let (body, truncated) = match r.body {
+    let (body, truncated, charset) = match r.body {
         Some(b) => {
             let cut = b.len() > MAX_BODY;
             let part = if cut { &b[..MAX_BODY] } else { b };
-            // A body that contains a secret is masked as text.
-            let mut text_value = Value::String(String::from_utf8_lossy(part).into_owned());
+            // A body that contains a secret is masked as text (decoded in its charset, kept as UTF-8).
+            let encoding = charset.as_deref().and_then(|c| nexterm_api::charset::encoding_rs::Encoding::for_label(c.as_bytes())).unwrap_or(nexterm_api::charset::encoding_rs::UTF_8);
+            let mut text_value = Value::String(encoding.decode_with_bom_removal(part).0.into_owned());
             let had_secret = r.secrets.iter().any(|s| text_value.as_str().is_some_and(|t| t.contains(s.as_str())));
-            let bytes = if had_secret {
+            let (bytes, charset) = if had_secret {
                 mask(&mut text_value, r.secrets);
-                text_value.as_str().unwrap_or("").as_bytes().to_vec()
+                (text_value.as_str().unwrap_or("").as_bytes().to_vec(), Some("UTF-8".to_string()))
             } else {
-                part.to_vec()
+                (part.to_vec(), charset)
             };
-            (Some(base64::engine::general_purpose::STANDARD.encode(bytes)), cut)
+            (Some(base64::engine::general_purpose::STANDARD.encode(bytes)), cut, charset)
         }
-        None => (None, false),
+        None => (None, false, None),
     };
-    let detail = Detail { entry: entry.clone(), summary, body, body_truncated: truncated };
+    let detail = Detail { entry: entry.clone(), summary, body, body_truncated: truncated, charset };
     let _ = std::fs::create_dir_all(dir());
     if let Ok(v) = serde_json::to_value(&detail) {
         let _ = crate::local_secrets::write_atomic(&dir().join(format!("{id}.json")), &v);
@@ -165,7 +184,12 @@ pub fn get(id: &str) -> Option<Detail> {
     if !id.chars().all(|c| c.is_ascii_alphanumeric()) {
         return None;
     }
-    std::fs::read(dir().join(format!("{id}.json"))).ok().and_then(|b| serde_json::from_slice(&b).ok())
+    let mut d: Detail = std::fs::read(dir().join(format!("{id}.json"))).ok().and_then(|b| serde_json::from_slice(&b).ok())?;
+    if d.charset.is_none() {
+        let body = d.body.as_deref().and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok());
+        d.charset = body.and_then(|b| body_charset(&d.summary, &b));
+    }
+    Some(d)
 }
 
 pub fn delete(id: &str) {

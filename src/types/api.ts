@@ -219,6 +219,14 @@ export interface ApiSendResult {
   summary: ApiRunSummary;
   /** The body is in a temporary file (large). */
   spilled: boolean;
+  /** Charset of a text body (WHATWG name, a `TextDecoder` label) and where it came from. */
+  charset?: ApiCharset;
+}
+
+export interface ApiCharset {
+  name: string;
+  /** Unknown for responses from the history. */
+  source?: "bom" | "header" | "document" | "guess";
 }
 
 export interface ApiSendArgs {
@@ -272,11 +280,31 @@ export interface ApiManagedCollection {
   root: string;
 }
 
-/** Live events while a response arrives (`apiBackend.send`'s `onEvent`). */
+/** Live events while a response arrives (`apiBackend.send`'s `onEvent`; `src-tauri/src/api/live.rs`). */
 export type ApiSendEvent =
   | { type: "start"; status: number; headers: [string, string][]; sse: boolean }
-  | { type: "sse"; event: ApiSseEvent }
+  /**
+   * Server-sent events of a chunk, with flow control: acknowledge `seq` (`apiBackend.streamAck`
+   * with the request id); `skipped` entries stand where events were left out. `lastId` / `retry`:
+   * the stream's state for reconnecting.
+   */
+  | { type: "sse"; seq: number; events: (ApiSseEvent | ApiSkipped)[]; lastId?: string; retry?: number }
+  /** Text of a text body as it arrives (its start only: `cut` after that). */
+  | { type: "body"; text: string; cut?: boolean }
   | { type: "progress"; received: number };
+
+/** Messages left out of a stream while the webview was behind (`flow.rs`). */
+export interface ApiSkipped {
+  type: "skipped";
+  count: number;
+}
+
+/** A batch of a gRPC / WebSocket stream's events (`flow.rs`); `apiBackend` unpacks it. */
+export interface ApiStreamBatch<E> {
+  type: "batch";
+  seq: number;
+  events: (E | ApiSkipped)[];
+}
 
 export interface ApiSseEvent {
   event: string;
@@ -375,6 +403,8 @@ export interface ApiHistoryDetail {
   /** Base64 of (the start of) the body; secret values masked. */
   body?: string;
   bodyTruncated: boolean;
+  /** Charset of a text body. */
+  charset?: string;
 }
 
 export type ApiFolderKind = "opencollection" | "bru" | "empty" | "other" | "missing";
