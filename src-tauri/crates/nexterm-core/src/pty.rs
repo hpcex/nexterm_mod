@@ -674,6 +674,88 @@ Write-Host "NX_PSRL=$((Get-Module PSReadLine).Version)"
             assert!(text.contains(&mark), "missing {mark:?} in {text:?}");
         }
     }
+
+    /// Type each command as soon as its prompt arrives, answering cursor
+    /// queries. Returns everything the console printed.
+    fn run_commands(command: portable_pty::CommandBuilder, cols: u16, commands: &[&str]) -> String {
+        use portable_pty::{native_pty_system, PtySize};
+        use std::io::{Read, Write};
+        use std::time::{Duration, Instant};
+        const PROMPT: &str = "\x1b]133;A\x07";
+
+        let pair = native_pty_system().openpty(PtySize { rows: 24, cols, pixel_width: 0, pixel_height: 0 }).unwrap();
+        let mut child = pair.slave.spawn_command(command).unwrap();
+        drop(pair.slave);
+        let mut reader = pair.master.try_clone_reader().unwrap();
+        let mut writer = pair.master.take_writer().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        std::thread::spawn(move || {
+            let mut buffer = [0u8; 4096];
+            while let Ok(n) = reader.read(&mut buffer) {
+                if n == 0 || tx.send(buffer[..n].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut bytes = Vec::new();
+        let mut submitted = 0;
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(20) {
+            let Ok(chunk) = rx.recv_timeout(Duration::from_millis(200)) else { continue };
+            let previous = bytes.len();
+            bytes.extend_from_slice(&chunk);
+            if bytes[previous.saturating_sub(3)..].windows(4).any(|x| x == b"\x1b[6n") {
+                writer.write_all(b"\x1b[1;1R").unwrap();
+            }
+            let output = String::from_utf8_lossy(&bytes);
+            if output.matches(PROMPT).count() <= submitted {
+                continue;
+            }
+            if submitted == commands.len() {
+                break;
+            }
+            for key in commands[submitted].bytes().chain([b'\r']) {
+                writer.write_all(&[key]).unwrap();
+            }
+            submitted += 1;
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        let output = String::from_utf8_lossy(&bytes).into_owned();
+        assert_eq!(output.matches(PROMPT).count(), commands.len() + 1, "{output:?}");
+        output
+    }
+
+    /// $LASTEXITCODE outlives the native program that set it. A later failing
+    /// cmdlet or parse error is PowerShell's own failure (1), while a native
+    /// program failing again with the same code still reports that code.
+    #[test]
+    #[ignore]
+    fn exit_codes_never_come_from_an_older_native_program() {
+        let mut c = portable_pty::CommandBuilder::new("powershell.exe");
+        c.args(["-NoLogo", "-NoProfile"]);
+        c.args(crate::shell_integration::powershell_args());
+        let steps = [
+            ("cmd /c exit 3", 3),
+            ("Get-Item C:\\nexterm-no-such-file", 1),
+            ("Write-Output )", 1),
+            ("cmd /c exit 3", 3),
+            ("cmd /c exit 0", 0),
+            ("throw 'x'", 1),
+            ("cmd /c exit 5", 5),
+            ("'ok'", 0),
+        ];
+        let commands: Vec<_> = steps.iter().map(|s| s.0).collect();
+        let output = run_commands(c, 160, &commands);
+        let codes: Vec<i32> = output
+            .split("\x1b]133;D;")
+            .skip(1)
+            .filter_map(|s| s.split('\x07').next()?.parse().ok())
+            .collect();
+        // The first D is the initial prompt's.
+        let expected: Vec<i32> = steps.iter().map(|s| s.1).collect();
+        assert_eq!(codes.get(1..), Some(&expected[..]), "{output:?}");
+    }
 }
 
 #[cfg(test)]
