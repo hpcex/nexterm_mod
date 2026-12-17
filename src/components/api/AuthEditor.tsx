@@ -1,10 +1,11 @@
 // The Auth sub-tab of requests, folders and the collection: a kind picker and the kind's form
 // (`utils/apiAuth.ts` maps it to the OpenCollection fields).
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Info } from "lucide-react";
 import { AUTH_KINDS, authFields, authForKind, authKind, type AuthField, type AuthKind } from "../../utils/apiAuth";
 import { isObject } from "../../utils/apiJson";
+import { isNtlmWindowsLogon, withNtlmWindowsLogon } from "../../utils/apiTrust";
 import { OAuth2Panel } from "./OAuth2Panel";
 import { VarInput } from "./VarInput";
 
@@ -24,7 +25,13 @@ export const AuthEditor: React.FC<AuthEditorProps> = ({ auth, onChange, allowInh
   const { t } = useTranslation();
   const kind = authKind(auth);
   const obj = isObject(auth) ? auth : {};
-  const fields = authFields(auth).filter((f) => !f.when || f.when(obj));
+  // NTLM with no user name and password signs in as the Windows logon (SSPI); unticking shows the
+  // (still empty) account fields.
+  const [ntlmManual, setNtlmManual] = useState(false);
+  useEffect(() => setNtlmManual(false), [filePath]);
+  const ntlmLogon = kind === "ntlm" && isNtlmWindowsLogon(auth);
+  const windowsLogon = ntlmLogon && !ntlmManual;
+  const fields = windowsLogon ? [] : authFields(auth).filter((f) => !f.when || f.when(obj));
   const kinds = AUTH_KINDS.filter((k) => allowInherit || k !== "inherit");
 
   const optionLabel = (v: string) => {
@@ -87,6 +94,29 @@ export const AuthEditor: React.FC<AuthEditorProps> = ({ auth, onChange, allowInh
         </div>
       )}
       {kind === "none" && <div className="api-hint">{t("api.auth.noneHint")}</div>}
+      {kind === "ntlm" && (
+        <div className="api-form-row">
+          <span className="api-form-label" />
+          <label className="checkbox-row api-auth-bool">
+            <input
+              type="checkbox"
+              checked={windowsLogon}
+              disabled={readOnly}
+              onChange={(e) => {
+                setNtlmManual(!e.target.checked);
+                if (e.target.checked) onChange(withNtlmWindowsLogon(obj, true));
+              }}
+            />
+            <span>{t("api.security.ntlm.windowsLogon")}</span>
+          </label>
+        </div>
+      )}
+      {windowsLogon && (
+        <div className="api-hint">
+          <Info size={13} />
+          {t("api.security.ntlm.windowsLogonHint")}
+        </div>
+      )}
       {fields.map((f) =>
         f.kind === "bool" ? (
           <div key={f.key} className="api-form-row">
@@ -100,6 +130,7 @@ export const AuthEditor: React.FC<AuthEditorProps> = ({ auth, onChange, allowInh
           </div>
         )
       )}
+      {ntlmLogon && !windowsLogon && <div className="api-muted api-section-hint">{t("api.security.ntlm.emptyMeansLogon")}</div>}
       {kind === "oauth2" && filePath !== undefined && <OAuth2Panel auth={obj} path={filePath} />}
     </div>
   );

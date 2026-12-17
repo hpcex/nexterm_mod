@@ -239,6 +239,9 @@ fn send_one(
     if !s.unresolved.is_empty() {
         text.push_str(&format!("⚠ 未定义的变量：{}\n", s.unresolved.join(", ")));
     }
+    if let Some(ignored) = s.timeline.iter().find_map(|e| e.tls.as_ref().filter(|t| !t.ignored.is_empty())).map(|t| t.ignored.join(", ")) {
+        text.push_str(&format!("⚠ 集合未受信任，未采用这些 TLS 设置：{ignored}\n"));
+    }
     if let Some(e) = &s.error {
         let mut ev = Value::String(e.clone());
         mask(&mut ev, &secret_list);

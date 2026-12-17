@@ -18,6 +18,7 @@ import { DocsEditor } from "./DocsEditor";
 import { ConflictBanner, VariablesTable } from "./HttpEditor";
 import { KvTable } from "./KvTable";
 import { ScriptsEditor } from "./ScriptsEditor";
+import { TrustSection } from "./TrustPanel";
 import { useApiDocument } from "./useApiDocument";
 import { useRequestVars } from "./useRequestVars";
 
@@ -31,6 +32,16 @@ export interface FolderSettingsTabProps {
   visible: boolean;
   onDirty: (dirty: boolean) => void;
 }
+
+/** Settings an untrusted collection has that are not applied yet. */
+const UntrustedSettings: React.FC = () => {
+  const { t } = useTranslation();
+  return (
+    <div className="api-hint">
+      <ShieldAlert size={13} className="api-danger" /> {t("api.security.settingsIgnored")}
+    </div>
+  );
+};
 
 export const FolderSettingsTab: React.FC<FolderSettingsTabProps> = ({ mode, path = "", visible, onDirty }) => {
   const { t } = useTranslation();
@@ -153,6 +164,7 @@ export const FolderSettingsTab: React.FC<FolderSettingsTabProps> = ({ mode, path
                 </div>
               )}
               <div className="api-muted api-section-hint">{folder ? t("api.folder.hint") : t("api.collection.hint")}</div>
+              {!folder && !pane.managed && <TrustSection />}
             </div>
           )}
           {section === "headers" && (
@@ -174,6 +186,7 @@ export const FolderSettingsTab: React.FC<FolderSettingsTabProps> = ({ mode, path
           {section === "docs" && <DocsEditor value={str(doc.docs)} onChange={(text) => d.setDoc((x) => setIn(x, ["docs"], text.trim() ? text : undefined))} readOnly={ro} />}
           {section === "certs" && (
             <div className="api-scroll api-certs">
+              {!pane.trusted && certs.length > 0 && <UntrustedSettings />}
               <div className="api-muted api-section-hint">{t("api.certs.hint")}</div>
               {certs.map((c, i) => {
                 const set = (patch: Json) => setCerts(certs.map((x, j) => (j === i ? { ...x, ...patch } : x)));
@@ -266,6 +279,7 @@ export const FolderSettingsTab: React.FC<FolderSettingsTabProps> = ({ mode, path
           )}
           {section === "tls" && (
             <div className="api-scroll api-settings">
+              {!pane.trusted && (settings.insecureTls || settings.caCertificate) && <UntrustedSettings />}
               <div className="api-muted api-section-hint">{t("api.tls.hint")}</div>
               <label className="checkbox-row">
                 <input type="checkbox" disabled={ro} checked={settings.insecureTls === true} onChange={(e) => void saveNexterm({ insecureTls: e.target.checked || undefined })} />

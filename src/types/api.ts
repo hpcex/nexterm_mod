@@ -90,6 +90,8 @@ export interface ApiTlsInfo {
   alpn?: string;
   certificate?: ApiCertInfo;
   insecure: boolean;
+  /** TLS settings of an untrusted collection that were left out (`insecureTls`, `caCertificate`, `clientCertificates`). */
+  ignored?: string[];
 }
 
 /** One request / response on the wire (a hop of a redirect or authentication). */
@@ -168,8 +170,26 @@ export interface ApiTrustState {
   trusted: boolean;
   /** The collection has script code. */
   hasScripts: boolean;
+  /** What trusting the collection turns on. */
+  features: ApiTrustFeatures;
+  /** Something in the collection only works once it is trusted. */
+  needsTrust: boolean;
   /** In Nexterm's data folder (always trusted). */
   managed: boolean;
+}
+
+/** What only works in a trusted collection (`api/trust.rs` `Features`). */
+export interface ApiTrustFeatures {
+  scripts: boolean;
+  /** The collection proxy, `host:port`. */
+  proxy?: string;
+  insecureTls: boolean;
+  caCertificate: boolean;
+  clientCertificates: boolean;
+  /** NTLM with no user name and password (the Windows logon). */
+  windowsLogon: boolean;
+  /** `process.env` names its `.env` files don't define. */
+  systemEnv: string[];
 }
 
 export interface ApiRunnerArgs {

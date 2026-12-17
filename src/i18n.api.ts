@@ -507,11 +507,6 @@ const API_ZH = {
       closed: "已结束",
     },
   },
-  trust: {
-    banner: "此集合包含脚本，信任后才会运行。",
-    trust: "信任此集合",
-    hint: "未信任时脚本不运行、集合的代理设置不生效；断言和响应后变量照常运行。",
-  },
   draft: {
     failed: "无法创建传入的请求：{{error}}",
   },
@@ -1193,11 +1188,6 @@ const API_EN: typeof API_ZH = {
       open: "Subscribed",
       closed: "Ended",
     },
-  },
-  trust: {
-    banner: "This collection has scripts; they run only after you trust it.",
-    trust: "Trust this collection",
-    hint: "Untrusted: scripts don't run and the collection's proxy setting is ignored; assertions and post-response variables still run.",
   },
   draft: {
     failed: "Could not create the request handed over: {{error}}",

@@ -281,6 +281,7 @@ pub(crate) fn init_json(phase: &str, env: &ScriptEnv, request: Option<&RequestIn
         "collectionName": env.collection_name,
         "collectionPath": env.collection_dir.as_ref().map(|d| d.to_string_lossy().into_owned()),
         "executionMode": env.execution_mode.as_str(),
+        "trusted": env.trusted,
         "request": request.map(|r| request_json(r, env)),
         "response": response.map(response_json),
         "assertionResults": assertions.iter().map(|a| json!({

@@ -61,6 +61,10 @@ sha2 = { version = "0.11", features = ["oid"] }
 rquickjs = { version = "0.15", default-features = false, features = ["std"] }
 encoding_rs = "0.8"
 
+# NTLM with the Windows logon (auth/sspi.rs): SSPI, no password needed.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_Security_Authentication_Identity"] }
+
 [dev-dependencies]
 tempfile = "3"
 hyper = { version = "1", features = ["server", "http1", "http2"] }

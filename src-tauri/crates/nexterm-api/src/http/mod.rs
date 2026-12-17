@@ -106,6 +106,12 @@ pub struct ClientConfig {
     pub omit_headers: Vec<String>,
     /// Called when the final response's status and headers arrive, before its body (streams).
     pub on_response_start: Option<Arc<dyn Fn(u16, &[(String, String)]) + Send + Sync>>,
+    /// NTLM without a user name may sign in as the Windows logon (SSPI). Off by default: the
+    /// collection must be trusted.
+    pub windows_logon: bool,
+    /// TLS settings of the collection that were not applied because it is not trusted
+    /// (`insecureTls`, `caCertificate`, `clientCertificates`); the timeline's TLS section names them.
+    pub ignored_tls_settings: Vec<String>,
 }
 
 impl ClientConfig {
@@ -128,6 +134,8 @@ impl ClientConfig {
             default_headers: true,
             omit_headers: Vec::new(),
             on_response_start: None,
+            windows_logon: false,
+            ignored_tls_settings: Vec::new(),
         }
     }
 }
@@ -304,7 +312,8 @@ async fn open_conn(cfg: &ClientConfig, url: &Url) -> Result<Conn> {
         };
         let opts = TlsOptions { insecure: cfg.insecure, alpn, identity: identity_for(cfg, &host, port), roots: cfg.roots.clone() };
         let started = Instant::now();
-        let (s, info) = tls_connect(stream, &host, &opts).await?;
+        let (s, mut info) = tls_connect(stream, &host, &opts).await?;
+        info.ignored = cfg.ignored_tls_settings.clone();
         tls_time = Some(started.elapsed());
         use_h2 = info.alpn.as_deref() == Some("h2");
         stream = s;

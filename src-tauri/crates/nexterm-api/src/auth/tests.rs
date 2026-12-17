@@ -396,6 +396,34 @@ async fn ntlm_handshake_on_one_connection() {
     assert_eq!(statuses, [401, 302, 401, 401, 200]);
 }
 
+#[tokio::test]
+async fn ntlm_windows_logon_needs_permission() {
+    // No user name and no password: the Windows logon, which the client must allow (trusted
+    // collections only).
+    let mut c = client();
+    let store = MemoryOAuth2Store::default();
+    let auth = json!({ "type": "ntlm", "username": "", "password": "", "domain": "" });
+    let mut req = get("http://intranet.test/".into());
+    let cx = AuthContext { client: &c, oauth2: &store, interactive: None, collection_dir: None };
+    let e = apply(&auth, &mut req, &cx).await.err().expect("refused");
+    assert!(e.to_string().contains("受信任"), "{e}");
+    // A password with no user name is not the Windows logon.
+    let with_password = json!({ "type": "ntlm", "username": "", "password": "pw" });
+    assert!(apply(&with_password, &mut req, &cx).await.unwrap().is_some());
+    c.windows_logon = true;
+    let cx = AuthContext { client: &c, oauth2: &store, interactive: None, collection_dir: None };
+    let r = apply(&auth, &mut req, &cx).await;
+    if cfg!(windows) {
+        // SSPI made the negotiate message up front.
+        let mut ch = r.expect("SSPI credentials of the logged-on user").expect("a challenge handler");
+        let (name, value) = ch.initial(&req).unwrap();
+        assert_eq!(name, "Authorization");
+        assert!(value.starts_with("NTLM TlRMTVNTUAAB"), "{value}");
+    } else {
+        assert!(r.is_err());
+    }
+}
+
 fn oauth(addr: SocketAddr, flow: &str, extra: Value) -> Value {
     let mut a = json!({
         "type": "oauth2", "flow": flow,

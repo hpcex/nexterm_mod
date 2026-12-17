@@ -1,6 +1,8 @@
 //! `nexterm.exe api run <collection> [options]`: the collection runner for CI and scripts,
 //! without the window. Exit code 0 when every request passed, 1 when some failed, 2 for usage
-//! errors. Scripts run (the user started the run); requests go out directly (no session route).
+//! errors. The user named the folder on the command line, so the collection counts as trusted
+//! (`trust.rs`): scripts run, `process.env` includes this machine's environment and NTLM may sign
+//! in as the Windows logon. Requests go out directly (no session route).
 //! Secret variables and OAuth 2 tokens come from this machine's Nexterm data folder.
 //!
 //! The release exe is a GUI program: run it as `nexterm.exe api run ... | Out-Host` (PowerShell)
@@ -206,7 +208,7 @@ pub fn main(args: &[String]) -> i32 {
         let scopes = nexterm_api::vars::Scopes {
             global: super::store::global_values(),
             environment,
-            process_env: nexterm_api::run::process_env(collection.root(), &chain),
+            process_env: nexterm_api::run::process_env(collection.root(), &chain, true),
             oauth2: nexterm_api::auth::oauth2_variables(&tokens),
             ..Default::default()
         };
@@ -219,6 +221,7 @@ pub fn main(args: &[String]) -> i32 {
             c.timeout = timeout;
             c.cookies = Some(Arc::clone(&jar));
             c.spill_dir = Some(super::spill_dir());
+            c.windows_logon = true;
             c
         };
         let hooks = AuthHooks { oauth2: Arc::new(tokens), interactive: None };
