@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { AlignLeft, Download, FileInput, FolderOpen, History, Pin, Play, PlayCircle, Save, Square, Trash2, X } from "lucide-react";
 import { db } from "../services/db";
 import { backend } from "../services/backend";
-import type { DbInfo, QueryEvent, ResultSet, StmtInfo } from "../types/db";
+import type { DbInfo, QueryEvent, ResultSet, StmtInfo, TableRef } from "../types/db";
 import type { DbEngine } from "../types/domain";
 import { DbSqlEditor, editorCommands, textToRun, type EditorLanguage, type SqlEditorHandle } from "./DbSqlEditor";
 import type { EditorView } from "@codemirror/view";
@@ -11,7 +11,7 @@ import { useContextMenu, type MenuItem } from "./ContextMenu";
 import { canExplain, explainSql, type RunMode } from "../utils/dbEditorRun";
 import { DbResultGrid } from "./DbResultGrid";
 import { DbCellViewer, DbExportDialog } from "./DbDialogs";
-import { completionSchema, formatterLanguage, type SchemaTable } from "../utils/dbDialect";
+import { formatterLanguage, type SchemaTable } from "../utils/dbDialect";
 import { clearHistory, filterHistory, loadHistory, pushHistory, saveHistory, type HistoryEntry } from "../utils/dbHistory";
 import { confirmAsk } from "../utils/confirm";
 
@@ -55,6 +55,8 @@ interface Props {
   onTitle: (title: string) => void;
   /** A statement changed the schema (the object tree reloads). */
   onSchemaChange: () => void;
+  reloadKey: number;
+  onOpenTable: (table: TableRef) => void;
 }
 
 function editorLanguage(engine: DbEngine, variant: string): EditorLanguage {
@@ -65,7 +67,7 @@ function editorLanguage(engine: DbEngine, variant: string): EditorLanguage {
 
 /** A SQL editor with its own connection: statements, results, history, transactions. */
 export const DbEditorTab: React.FC<Props> = ({
-  paneId, tabId, sessionId, info, databases, initialDatabase, initialSchema, initialSql, visible, onToast, onDirty, onSqlChange, onTitle, onSchemaChange,
+  paneId, tabId, sessionId, info, databases, initialDatabase, initialSchema, initialSql, visible, onToast, onDirty, onSqlChange, onTitle, onSchemaChange, reloadKey, onOpenTable,
 }) => {
   const { t } = useTranslation();
   const engine = info.engine as DbEngine;
@@ -86,7 +88,9 @@ export const DbEditorTab: React.FC<Props> = ({
   const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory(sessionId));
   const [showHistory, setShowHistory] = useState(false);
   const [historyQuery, setHistoryQuery] = useState("");
-  const [tables, setTables] = useState<SchemaTable[]>([]);
+  const activeSchema = schema || (engine === "postgres" ? "public" : engine === "sqlserver" ? "dbo" : "");
+  const scope = useMemo(() => ({ paneId, database, schema: activeSchema, engine }), [paneId, database, activeSchema, engine, reloadKey]);
+  const [catalog, setCatalog] = useState<{ scope: typeof scope; tables: SchemaTable[] }>();
   const [viewer, setViewer] = useState<{ set: ResultSet; row: number; col: number } | null>(null);
   const [exportSql, setExportSql] = useState<string | null>(null);
   const [split, setSplit] = useState(0.45);
@@ -109,14 +113,19 @@ export const DbEditorTab: React.FC<Props> = ({
   useEffect(() => {
     let alive = true;
     void db
-      .completion(paneId, database, schema || (engine === "postgres" ? "public" : engine === "sqlserver" ? "dbo" : ""))
-      .then((list) => alive && setTables(list.map((x) => ({ name: x.name, parent: schema || database, columns: x.columns, kind: x.kind }))))
-      .catch(() => alive && setTables([]));
+      .completion(scope.paneId, scope.database, scope.schema)
+      .then((list) => {
+        if (alive) setCatalog({ scope, tables: list.map((x) => ({ ...x, parent: scope.schema || scope.database })) });
+      })
+      .catch(() => alive && setCatalog(undefined));
     return () => {
       alive = false;
     };
-  }, [paneId, database, schema, engine]);
-  const completion = useMemo(() => completionSchema(engine, tables, schema || database), [engine, tables, schema, database]);
+  }, [scope]);
+  // Invalidate links immediately, even while the next database is loading.
+  const query = useMemo(() => catalog?.scope === scope
+    ? { ...scope, tables: catalog.tables, onOpenTable, t }
+    : undefined, [scope, catalog, onOpenTable, t]);
 
   const record = (entry: Omit<HistoryEntry, "at">) => {
     setHistory((h) => {
@@ -429,8 +438,7 @@ export const DbEditorTab: React.FC<Props> = ({
               value={sql}
               onChange={setSql}
               language={editorLanguage(engine, info.variant)}
-              schema={completion}
-              defaultSchema={schema || undefined}
+              query={query}
               placeholder={t("db.editorPlaceholder")}
               onRun={(mode) => void run(mode)}
               onRunNewTab={() => void run("statement", true)}

@@ -1,4 +1,4 @@
-import type { SessionConfig, SessionFolderMeta } from "../types/domain";
+import type { SessionConfig, SessionFolderMeta, SessionSections } from "../types/domain";
 
 export interface SessionGroupFolder {
   kind: "folder";
@@ -113,6 +113,37 @@ export function rankSessionsByUse(
     .map(([id]) => id);
 }
 
+/** Manual choices take precedence. Fill remaining places with sessions opened at least twice. */
+export function frequentSessions<T extends Pick<SessionConfig, "id">>(
+  sessions: T[],
+  usage: SessionUsage,
+  sections: SessionSections
+) {
+  const byId = new Map(sessions.map((s) => [s.id, s]));
+  const pinned = new Set(Array.isArray(sections.pinned) ? sections.pinned : []);
+  const excluded = new Set(Array.isArray(sections.excluded) ? sections.excluded : []);
+  const rows: T[] = [];
+  for (const id of pinned) {
+    const session = byId.get(id);
+    if (session) rows.push(session);
+  }
+  if (rows.length < 5) {
+    const candidates = sessions.filter((s) => !pinned.has(s.id) && !excluded.has(s.id));
+    for (const id of rankSessionsByUse(candidates, usage, "frequent", 5 - rows.length, 2)) {
+      rows.push(byId.get(id)!);
+    }
+  }
+  return { rows, pinned };
+}
+
+export function setSessionFrequent(sections: SessionSections, id: string, add: boolean): SessionSections {
+  const pinned = (Array.isArray(sections.pinned) ? sections.pinned : []).filter((key) => key !== id);
+  const excluded = (Array.isArray(sections.excluded) ? sections.excluded : []).filter((key) => key !== id);
+  if (add) pinned.unshift(id);
+  else excluded.push(id);
+  return { ...sections, pinned, excluded };
+}
+
 /**
  * Build WindTerm-compatible hierarchical folder tree where `session.group` uses `>` as path separator
  * (e.g. `"Production>CN-East>Gateways"`). Folders the user created (`folders[path].keep`) show
@@ -128,7 +159,7 @@ export function buildSessionTree(
   const q = filterQuery.trim().toLowerCase();
   const filtered = q
     ? sessions.filter((s) => {
-        const hay = `${s.label} ${s.group} ${s.host} ${s.username} ${s.protocol}`.toLowerCase();
+        const hay = `${s.label} ${s.group} ${s.host} ${s.username} ${s.protocol} ${s.notes ?? ""}`.toLowerCase();
         return hay.includes(q);
       })
     : sessions;

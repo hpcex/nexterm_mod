@@ -9,20 +9,23 @@ if ($Host.Name -eq 'ConsoleHost' -and -not $Global:__wtSi) {
         $e = [char]27; $b = [char]7
         $cwd = ''
         if ($PWD.Provider.Name -eq 'FileSystem' -and $PWD.ProviderPath -match '^[a-z]:\\') {
-            $path = $PWD.ProviderPath.Replace('\', '/').Replace('%', '%25').Replace(' ', '%20')
+            $path = $PWD.ProviderPath.Replace('\', '/').Replace('%', '%25').Replace(' ', '%20').Replace('#', '%23')
             $cwd = "$e]7;file:///$path$b"
         }
         "$e]133;D;$code$b$cwd$e]133;A$b" + (& $Global:__wtPrompt)
     }
-    if (Get-Module PSReadLine) {
-        # Called for every accepted line, right before it runs; the profile's handler still decides.
-        $Global:__wtHist = (Get-PSReadLineOption).AddToHistoryHandler
-        Set-PSReadLineOption -AddToHistoryHandler {
-            param([string]$line)
-            $bs = [string][char]92
-            $c = $line.Replace($bs, $bs + $bs).Replace(';', $bs + 'x3b') -replace "`r?`n", ' '
-            [Console]::Write("$([char]27)]633;E;$c$([char]7)$([char]27)]133;C$([char]7)")
-            if ($Global:__wtHist) { & $Global:__wtHist $line } else { $true }
+    # PSReadLine 2.0 calls AddToHistoryHandler for every saved line on startup.
+    # Wrap the host's interactive read instead, leaving its history policy intact.
+    if ((Get-Module PSReadLine) -and $function:PSConsoleHostReadLine -and -not (Test-Path variable:global:__wtReadLine)) {
+        $Global:__wtReadLine = $function:PSConsoleHostReadLine
+        function Global:PSConsoleHostReadLine {
+            $line = & $Global:__wtReadLine
+            if (-not [string]::IsNullOrWhiteSpace($line)) {
+                $bs = [string][char]92
+                $c = $line.Replace($bs, $bs + $bs).Replace(';', $bs + 'x3b') -replace "`r?`n", ' '
+                [Console]::Write("$([char]27)]633;E;$c$([char]7)$([char]27)]133;C$([char]7)")
+            }
+            $line
         }
     }
 }

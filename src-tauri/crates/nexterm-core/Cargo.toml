@@ -1,6 +1,6 @@
 [package]
 name = "nexterm-core"
-version = "0.5.0"
+version = "0.5.1"
 license = "MIT OR Apache-2.0"
 description = "Nexterm core: connections and helpers shared by the app and the remote node (no Tauri / WebView2)"
 authors = ["Nexterm Contributors"]
@@ -39,7 +39,7 @@ tempfile = "3"
 # as the default provider by itself.
 [target.'cfg(windows)'.dependencies]
 tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
-windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_LibraryLoader", "Win32_Security_Cryptography"] }
+windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Security", "Win32_System_Registry", "Win32_System_LibraryLoader", "Win32_Security_Cryptography"] }
 
 [target.'cfg(not(windows))'.dependencies]
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots", "rustls-tls-webpki-roots"] }

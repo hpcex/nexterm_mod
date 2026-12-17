@@ -428,6 +428,8 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
                           onSqlChange={sqlFor(tab.id, tab.id === firstEditor)}
                           onTitle={titleFor(tab.id)}
                           onSchemaChange={schemaChanged}
+                          reloadKey={schemaVersion}
+                          onOpenTable={openObject}
                         />
                       );
                     case "table":

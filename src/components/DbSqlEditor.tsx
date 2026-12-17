@@ -12,6 +12,7 @@ import { json } from "@codemirror/lang-json";
 import { tags } from "@lezer/highlight";
 import { changeCase, runText, type CaseMode, type Range, type RunMode } from "../utils/dbEditorRun";
 import { backend } from "../services/backend";
+import { sqlQuerySupport, type SqlQuery } from "./dbSqlQuery";
 
 export type EditorLanguage = "mysql" | "mariadb" | "postgres" | "sqlite" | "sqlserver" | "clickhouse" | "sql" | "json" | "mongo";
 
@@ -121,9 +122,8 @@ interface DbSqlEditorProps {
   value: string;
   onChange: (text: string) => void;
   language: EditorLanguage;
-  /** Completion namespace (`utils/dbDialect.completionSchema`). */
-  schema?: Record<string, unknown>;
-  defaultSchema?: string;
+  schema?: { collections?: string[] };
+  query?: SqlQuery;
   placeholder?: string;
   /** Ctrl+Enter (statement), Ctrl+\ (line), Ctrl+Shift+\ (to cursor), F5 / Ctrl+Shift+Enter (all). */
   onRun?: (mode: RunMode) => void;
@@ -146,7 +146,7 @@ interface DbSqlEditorProps {
 
 /** A CodeMirror 6 editor for SQL or JSON. */
 export const DbSqlEditor: React.FC<DbSqlEditorProps> = ({
-  value, onChange, language, schema, defaultSchema, placeholder, onRun, onExplain, onFormat, onOpenFile, onSaveFile, onRunNewTab, onContextMenu, handle, readOnly, mark, autoFocus,
+  value, onChange, language, schema, query, placeholder, onRun, onExplain, onFormat, onOpenFile, onSaveFile, onRunNewTab, onContextMenu, handle, readOnly, mark, autoFocus,
 }) => {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -159,8 +159,8 @@ export const DbSqlEditor: React.FC<DbSqlEditorProps> = ({
     language === "json"
       ? json()
       : language === "mongo"
-        ? [javascript(), javascriptLanguage.data.of({ autocomplete: mongoCompletion(((schema as { collections?: string[] } | undefined)?.collections) ?? []) })]
-        : sql({ dialect: dialect(language), schema: schema as never, defaultSchema, upperCaseKeywords: true });
+        ? [javascript(), javascriptLanguage.data.of({ autocomplete: mongoCompletion(schema?.collections ?? []) })]
+        : [sql({ dialect: dialect(language), upperCaseKeywords: true }), query ? sqlQuerySupport(dialect(language), query) : []];
 
   useEffect(() => {
     if (!host.current) return;
@@ -250,7 +250,7 @@ export const DbSqlEditor: React.FC<DbSqlEditorProps> = ({
   useEffect(() => {
     view.current?.dispatch({ effects: langSlot.current.reconfigure(langExtension()) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [language, schema, defaultSchema]);
+  }, [language, schema, query]);
 
   useEffect(() => {
     view.current?.dispatch({ effects: roSlot.current.reconfigure(EditorState.readOnly.of(Boolean(readOnly))) });

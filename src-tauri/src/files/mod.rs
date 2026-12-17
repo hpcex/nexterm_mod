@@ -8,6 +8,7 @@
 //! queue and editing look the pane up here first (`lib.rs::with_sftp`, `transfer.rs`).
 
 pub mod ftp;
+pub mod node;
 mod ftp_list;
 mod http;
 #[cfg(test)]
@@ -44,13 +45,26 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 pub trait RemoteFs: Send + Sync {
     /// "ftp" | "webdav" | "s3": `Listing::mode`, what the browser offers depends on it.
     fn mode(&self) -> &'static str;
+    /// A node transfer or local edit may resume only against the authenticated original node.
+    fn node_identity(&self) -> Option<[u8; 32]> { None }
+    fn node_epoch(&self) -> Option<&str> { None }
     /// The folder the browser starts in.
     fn home(&self) -> Fut<'_, String>;
     /// The entries of a folder, and its canonical path.
     fn list<'a>(&'a self, path: &'a str) -> Fut<'a, (String, Vec<RemoteEntry>)>;
+    fn browser_list<'a>(&'a self, path: &'a str) -> Fut<'a, crate::sftp::Listing> {
+        Box::pin(async move {
+            let (path, entries) = self.list(path).await?;
+            Ok(crate::sftp::Listing { path, entries, virtual_dir: false, node_epoch: None, mode: self.mode().into() })
+        })
+    }
     /// None: nothing there.
     fn stat<'a>(&'a self, path: &'a str) -> Fut<'a, Option<RemoteEntry>>;
     fn mkdir<'a>(&'a self, path: &'a str) -> Fut<'a, ()>;
+    /// Create an empty file without replacing an existing one.
+    fn touch<'a>(&'a self, path: &'a str) -> Fut<'a, ()> {
+        Box::pin(xfer::touch(self, path))
+    }
     /// Move a file or folder (`to` must not exist).
     fn rename<'a>(&'a self, from: &'a str, to: &'a str) -> Fut<'a, ()>;
     fn remove_file<'a>(&'a self, path: &'a str) -> Fut<'a, ()>;
@@ -65,6 +79,10 @@ pub trait RemoteFs: Send + Sync {
     }
     /// Read a file from `offset`.
     fn open_read<'a>(&'a self, path: &'a str, offset: u64) -> Fut<'a, Box<dyn Reader>>;
+    /// A preview may cap the number of bytes sent over the wire.
+    fn open_range<'a>(&'a self, path: &'a str, offset: u64, _length: Option<u64>) -> Fut<'a, Box<dyn Reader>> {
+        self.open_read(path, offset)
+    }
     /// Write a file of `size` bytes (replacing what is there).
     fn open_write<'a>(&'a self, path: &'a str, size: u64) -> Fut<'a, Box<dyn Writer>>;
     /// Keep a file's modification time after an upload; ignored where it cannot be set.
@@ -88,6 +106,11 @@ pub trait Writer: Send {
     fn write<'a>(&'a mut self, data: &'a [u8]) -> Fut<'a, ()>;
     /// Complete the file; it exists only once this succeeds (S3, WebDAV).
     fn finish(self: Box<Self>) -> Fut<'static, ()>;
+    /// A committed file can still have a cleanup warning.
+    fn finish_with_warning(self: Box<Self>) -> Fut<'static, Option<String>> {
+        let finish = self.finish();
+        Box::pin(async move { finish.await.map(|_| None) })
+    }
     /// Give up (cancelled, failed): S3 drops the multipart upload.
     fn abort(self: Box<Self>) -> BoxFuture<'static, ()>;
 }

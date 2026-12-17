@@ -127,10 +127,7 @@ impl Fs {
                 l.mode = "adb".into();
                 l
             }),
-            Fs::Remote(r) => {
-                let (path, entries) = r.list(path).await?;
-                Ok(Listing { path, entries, mode: r.mode().into() })
-            }
+            Fs::Remote(r) => r.browser_list(path).await,
         }
     }
     pub async fn stat(&self, path: &str) -> Result<RemoteEntry> {
@@ -154,7 +151,7 @@ impl Fs {
             Fs::Sftp(s) => touch(s, path).await,
             Fs::Shell(l) => crate::scp::shell_touch(l, path).await,
             Fs::Adb(d) => crate::scp::shell_touch(d, path).await,
-            Fs::Remote(r) => crate::files::xfer::touch(r.as_ref(), path).await,
+            Fs::Remote(r) => r.touch(path).await,
         }
     }
     pub async fn rename(&self, from: &str, to: &str) -> Result<()> {
@@ -406,6 +403,8 @@ pub struct LocalListing {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Listing {
+    pub virtual_dir: bool,
+    pub node_epoch: Option<String>,
     /// Canonical path of the folder.
     pub path: String,
     pub entries: Vec<RemoteEntry>,
@@ -435,7 +434,7 @@ pub async fn list(sftp: &SftpSession, path: &str) -> Result<Listing> {
             }
         }
     }
-    Ok(Listing { path: canonical, entries, mode: "sftp".into() })
+    Ok(Listing { path: canonical, entries, virtual_dir: false, node_epoch: None, mode: "sftp".into() })
 }
 
 pub async fn stat(sftp: &SftpSession, path: &str) -> Result<RemoteEntry> {
@@ -838,9 +837,11 @@ pub struct EditInfo {
     pub uploads: u32,
     pub last_upload: Option<u64>,
     pub error: Option<String>,
+    pub warning: Option<String>,
 }
 
 struct Edit {
+    node_identity: Option<[u8;32]>,
     info: EditInfo,
     stop: Arc<tokio::sync::Notify>,
 }
@@ -886,9 +887,14 @@ pub enum EditTarget {
 /// Download a remote file to a private folder, open it with the program Windows uses for
 /// it, and upload it again whenever it is saved, until stopped or the pane closes.
 pub async fn edit_start(app: AppHandle, instance_id: &str, target: EditTarget, remote: &str, open_with: Option<String>) -> Result<EditInfo> {
+    // Never hand an open local editor to a different node after a pane reconnects.
+    let node_identity = match &target {
+        EditTarget::Remote(fs) => fs.node_identity(),
+        _ => None,
+    };
     let existing = lock(edits())
         .iter()
-        .find(|e| e.info.instance_id == instance_id && e.info.remote_path == remote && e.info.state != "stopped")
+        .find(|e| e.node_identity == node_identity && e.info.instance_id == instance_id && e.info.remote_path == remote && e.info.state != "stopped")
         .map(|e| e.info.clone());
     if let Some(info) = existing {
         open_for_edit(&info.local_path, open_with.as_deref())?;
@@ -934,9 +940,10 @@ pub async fn edit_start(app: AppHandle, instance_id: &str, target: EditTarget, r
         uploads: 0,
         last_upload: None,
         error: None,
+        warning: None,
     };
     let stop = Arc::new(tokio::sync::Notify::new());
-    lock(edits()).push(Edit { info: info.clone(), stop: Arc::clone(&stop) });
+    lock(edits()).push(Edit { node_identity, info: info.clone(), stop: Arc::clone(&stop) });
     emit_edit(&app, &info);
     if let Err(e) = open_for_edit(&info.local_path, open_with.as_deref()) {
         edit_stop(&app, &id);
@@ -983,7 +990,8 @@ pub async fn edit_start(app: AppHandle, instance_id: &str, target: EditTarget, r
                 continue;
             }
             if is_remote {
-                let Some(fs) = app.state::<crate::AppContext>().files.remote(&instance) else {
+                let Some(fs) = app.state::<crate::AppContext>().remote_fs(&instance)
+                    .filter(|f| crate::transfer::same_node(node_identity, Some(f.as_ref()))) else {
                     patch_edit(&app, &id, |i| {
                         i.state = "error".into();
                         i.error = Some("连接已断开，修改未上传（重新连接后点重试）".into());
@@ -993,7 +1001,10 @@ pub async fn edit_start(app: AppHandle, instance_id: &str, target: EditTarget, r
                 patch_edit(&app, &id, |i| i.state = "uploading".into());
                 let mut m = Meter::detached(crate::transfer::Policy::Overwrite, false);
                 let result = crate::files::xfer::put_file(fs.as_ref(), &local, &remote, &mut m).await;
-                patch_edit(&app, &id, |i| finish_upload(i, result));
+                patch_edit(&app, &id, |i| {
+                    finish_upload(i, result);
+                    i.warning = m.warning.take();
+                });
                 continue;
             }
             let Ok(link) = app.state::<crate::AppContext>().ssh_link(&instance) else {

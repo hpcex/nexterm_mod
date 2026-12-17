@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { FolderOpen, Link } from "lucide-react";
 import { backend } from "../services/backend";
 import type { DbConfig, DbTlsMode, ProxyConfig } from "../types/domain";
+import { PasswordInput } from "./PasswordInput";
 import { DB_ENGINE_LABELS, DB_VARIANTS, dbDefaultPort, parseDbUrl, type ParsedDbUrl } from "../utils/dbSession";
 
 interface Props {
@@ -54,7 +55,7 @@ export const DbProxyFields: React.FC<{ proxy: ProxyConfig; onChange: (p: ProxyCo
           </label>
           <label className="field">
             <span>{t("sessionModal.pwdLabel")}</span>
-            <input type="password" className="text-input" value={proxy.password ?? ""} onChange={(e) => set({ password: e.target.value })} />
+            <PasswordInput value={proxy.password ?? ""} onChange={(password) => set({ password })} />
           </label>
         </div>
       )}

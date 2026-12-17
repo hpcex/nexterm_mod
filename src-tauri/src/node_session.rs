@@ -52,7 +52,7 @@ fn describe(session: &SessionConfig) -> String {
     }
 }
 
-pub fn spawn_node_session(instance_id: String, session: SessionConfig, cols: u16, rows: u16, sink: Arc<dyn TerminalSink>) -> RuntimeControl {
+pub fn spawn_node_session(instance_id: String, session: SessionConfig, cols: u16, rows: u16, sink: Arc<dyn TerminalSink>, files: crate::files::node::Slot) -> RuntimeControl {
     let (write_tx, mut write_rx) = mpsc::unbounded_channel::<Vec<u8>>();
     let (resize_tx, mut resize_rx) = mpsc::unbounded_channel::<(u16, u16)>();
     let (close_tx, mut close_rx) = mpsc::unbounded_channel::<()>();
@@ -73,8 +73,15 @@ pub fn spawn_node_session(instance_id: String, session: SessionConfig, cols: u16
             Ok(o) => o,
             Err(e) => return sink.emit_state(&instance_id, "error", Some(format!("{e:#}"))),
         };
-        let crate::node_manager::NodeOpened { stream, ctrl, ctrl_rx, .. } = opened;
-        let mut ctrl_rx = ctrl_rx;
+        // Only native Windows shells share the node's filesystem and path namespace.
+        let _files_session = match session.protocol {
+            ProtocolType::Powershell | ProtocolType::Cmd => opened.bind_files(&files),
+            ProtocolType::Custom if session.shell_command.as_deref().unwrap_or("").trim().is_empty() => {
+                opened.bind_files(&files)
+            }
+            _ => None,
+        };
+        let crate::node_manager::NodeOpened { stream, ctrl, mut ctrl_rx, .. } = opened;
         let (mut rd, mut wr) = tokio::io::split(stream);
         sink.emit_state(&instance_id, "connected", None);
 

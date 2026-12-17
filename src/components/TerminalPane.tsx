@@ -76,6 +76,8 @@ import { codexDetachedFromTerminal, detectFromScreen, needsQuietConfirm, parseOs
 import { looksLikePrompt, osc133Exit, type CommandDone } from "../utils/commandWatch";
 import { hostFromOsc7, hostFromPrompt, hostFromTitle } from "../utils/hostname";
 import { cwdFromOsc7 } from "../utils/sftpPaths";
+import { nodeShell, nodeFileAccess, nodeCwd, nativePath, nodeDropDir, nodePromptTracker } from "../utils/nodeFiles";
+import { windowsPromptCwd } from "../utils/directoryCompletion";
 import { paneCwd } from "../utils/paneCwd";
 import { withFooter } from "../utils/agentUsage";
 import { canInjectShellIntegration, CommandTracker, type RunningCommand } from "../utils/runningCommand";
@@ -217,7 +219,8 @@ export interface PaneExtras {
   onPauseLog: (paneId: string, paused: boolean) => void;
   /** X / Y / ZModem transfers started from the pane menu. */
   onModemTransfer: (leaf: TerminalLeafNode, protocol: "xmodem" | "ymodem" | "zmodem", send: boolean) => void;
-  /** Open the SFTP file browser on this SSH pane (at its current directory when known). */
+  onNodeDrop: (leaf: TerminalLeafNode, dt: DataTransfer, dir?: string) => void;
+  /** Open the file browser at the current directory when known. */
   onOpenFileBrowser: (paneId: string) => void;
   /** Quick commands, for auto completion. */
   quickCommands: QuickCommand[];
@@ -736,7 +739,10 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
       trackAgentShell(data);
       return false;
     });
+    const psPrompt = leaf.session.node && (leaf.session.protocol === "powershell" ||
+      (leaf.session.protocol === "custom" && !leaf.session.shellCommand?.trim())) ? nodePromptTracker() : null;
     const osc133Disp = term.parser.registerOscHandler(133, (data) => {
+      if (psPrompt?.clearOnMark(data)) paneCwd.forget(leaf.paneId);
       // C comes in the same chunk as the newline: take the command line before it starts.
       if (data.startsWith("C")) readEnterLine();
       tracker.onShellMark(data);
@@ -832,7 +838,10 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
     const osc7Disp = term.parser.registerOscHandler(7, (data) => {
       reportHost(hostFromOsc7(data));
       const cwd = cwdFromOsc7(data);
-      if (cwd) paneCwd.set(leaf.paneId, cwd);
+      if (cwd) {
+        if (nodeCwd(cwd)) psPrompt?.report();
+        paneCwd.set(leaf.paneId, cwd);
+      }
       return false;
     });
     const titleDisp = term.onTitleChange((title) => reportHost(hostFromTitle(title)));
@@ -841,6 +850,10 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
       const alt = term.buffer.active.type !== "normal";
       const before = alt ? "" : textBeforeCursor(term);
       if (!alt) reportHost(hostFromPrompt(before));
+      if (!alt && leaf.session.node && (leaf.session.protocol === "cmd" || leaf.session.protocol === "powershell")) {
+        const dir = nodeCwd(windowsPromptCwd(before));
+        if (dir) paneCwd.set(leaf.paneId, dir);
+      }
       tracker.onQuiet(before, alt);
     };
     const parsedDisp = term.onWriteParsed(() => {
@@ -1317,6 +1330,10 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
 
   // Through a node whose owner has to allow the connection first.
   const nodeStatus = useNodeStore().status;
+  const nodeInfo = nodeStatus[leaf.session.node ?? ""];
+  const nativeShell = nodeShell(leaf.session, nodeInfo);
+  const fileAccess = nodeFileAccess(nodeInfo);
+  const fileBlock = fileAccess === "off" ? t("sftp.nodeDenied") : fileAccess === "upgrade" ? t("sftp.nodeUpgrade") : null;
   const waitingForOwner = leaf.status === "connecting" && Boolean(leaf.session.node) && isWaitingForOwner(nodeStatus[leaf.session.node ?? ""]);
 
   // Through a node that needs its password (no trusted device, or it was revoked): ask for it
@@ -1717,10 +1734,10 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
           onClick: () => extras.onPauseLog(leaf.paneId, !extras.pausedLogs[leaf.paneId]),
         },
         { label: t("menu.openLogFolder"), onClick: () => extras.onRevealLog(leaf.paneId) },
-        (leaf.session.protocol === "ssh" || leaf.session.protocol === "adb") && {
-          label: t(leaf.session.protocol === "adb" ? "adb.filesHere" : "sftp.openHere"),
+        (nativeShell || leaf.session.protocol === "ssh" || leaf.session.protocol === "adb") && {
+          label: t(nativeShell ? "sftp.nodeHere" : leaf.session.protocol === "adb" ? "adb.filesHere" : "sftp.openHere"),
           disabled: !connected,
-          onClick: () => extras.onOpenFileBrowser(leaf.paneId),
+          onClick: () => nativeShell && fileBlock ? extras.onToast(fileBlock) : extras.onOpenFileBrowser(leaf.paneId),
         },
         leaf.session.protocol === "ssh" &&
           Boolean(extras.onRemoteAdb) && {
@@ -1805,7 +1822,19 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
   };
 
 
-  // Files dragged from Explorer: upload with ZModem (type `rz`, then send them).
+  // Use the actual prompt for CMD (it has no OSC 7). A stale path must never become a drop destination.
+  const dropDir = () => {
+    const term = xtermRef.current;
+    if (!term || term.buffer.active.type !== "normal") return;
+    return nodeDropDir(nativeShell, textBeforeCursor(term), paneCwd.get(leaf.paneId));
+  };
+  const dropHint = () => {
+    if (!nativeShell) return t("zmodem.dropHint", { cmd: modemOf(settings).zmodemUploadCommand });
+    if (fileBlock) return fileBlock;
+    if (fileAccess === "read") return t("sftp.nodeRead");
+    const dir = dropDir();
+    return dir ? t("sftp.nodeDrop", { path: nativePath(dir) }) : t("sftp.nodeChoose");
+  };
   const [fileOver, setFileOver] = useState(false);
   const dragDepth = useRef(0);
   const isFileDrag = (e: React.DragEvent) => e.dataTransfer.types.includes("Files");
@@ -1834,6 +1863,13 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
       dragDepth.current = 0;
       setFileOver(false);
       onActivate(leaf.paneId);
+      if (nativeShell) {
+        if (leaf.status !== "connected") return extras.onToast(t("sftp.notConnected"));
+        if (fileBlock) return extras.onToast(fileBlock);
+        if (fileAccess === "read") return extras.onToast(t("sftp.nodeRead"));
+        extras.onNodeDrop(leaf, e.dataTransfer, dropDir());
+        return;
+      }
       // Folders cannot be sent with ZModem.
       const entries = Array.from(e.dataTransfer.items).map((it) => it.webkitGetAsEntry?.());
       const files = Array.from(e.dataTransfer.files).filter((_, i) => !entries[i]?.isDirectory);
@@ -1870,7 +1906,7 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
           <div className="pane-drop-card">
             <Upload size={22} />
             <strong>{t("zmodem.dropTitle")}</strong>
-            <span>{t("zmodem.dropHint", { cmd: modemOf(settings).zmodemUploadCommand })}</span>
+            <span>{dropHint()}</span>
           </div>
         </div>
       )}
