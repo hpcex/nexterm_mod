@@ -19,11 +19,16 @@ const DEVICE: u32 = 1;
 const SHARE: &str = "N";
 const LABEL: &str = "Nexterm";
 const SCRIPT_NAME: &str = "nexterm-rdp-console.ps1";
-const FILES: [(&str, &[u8]); 1] = [
+// Keep the share flat. The host puts OpenConsole in the layout expected by
+// Microsoft's DLL before it opens the channel and the drive is removed.
+const FILES: [(&str, &[u8]); 4] = [
     (
         SCRIPT_NAME,
         include_bytes!("../../../resources/rdp/nexterm-rdp-console.ps1"),
     ),
+    ("conpty.dll", include_bytes!("../../../resources/conpty/conpty.dll")),
+    ("OpenConsole.exe", include_bytes!("../../../resources/conpty/x64/OpenConsole.exe")),
+    ("ConPTY-LICENSE.txt", include_bytes!("../../../resources/conpty/LICENSE.txt")),
 ];
 
 /// The script as the remote session sees it. A redirected share does not
@@ -285,6 +290,7 @@ fn volume_info(
     level: FileSystemInformationClassLevel,
 ) -> Result<FileSystemInformationClass, NtStatus> {
     use FileSystemInformationClassLevel as L;
+    let units = || FILES.iter().map(|(_, bytes)| bytes.len().div_ceil(4096) as i64).sum();
     Ok(match level {
         L::FILE_FS_VOLUME_INFORMATION => FileFsVolumeInformation {
             volume_creation_time: 0,
@@ -308,14 +314,14 @@ fn volume_info(
         }
         .into(),
         L::FILE_FS_SIZE_INFORMATION => FileFsSizeInformation {
-            total_alloc_units: 16,
+            total_alloc_units: units(),
             available_alloc_units: 0,
             sectors_per_alloc_unit: 8,
             bytes_per_sector: 512,
         }
         .into(),
         L::FILE_FS_FULL_SIZE_INFORMATION => FileFsFullSizeInformation {
-            total_alloc_units: 16,
+            total_alloc_units: units(),
             caller_available_alloc_units: 0,
             actual_available_alloc_units: 0,
             sectors_per_alloc_unit: 8,

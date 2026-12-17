@@ -28,9 +28,8 @@ pub(crate) use launch::command as launch_command;
 pub(super) use launch::Launch;
 use messages::Wire;
 
-/// Keep in sync with the host script. The "2" keeps hosts left over from
-/// earlier builds off this channel.
-const NAME: &str = "Nexterm::RdpConPty::2";
+/// A v3 host can only use the system ConPTY. Never attach it to a v4 console.
+const NAME: &str = "Nexterm::RdpConPty::4";
 /// The host pings every 3 seconds.
 const FRESH: Duration = Duration::from_secs(12);
 /// After typing the command, how long to wait before asking for a manual start.
@@ -63,6 +62,8 @@ struct Peer {
     seen: Instant,
     /// PowerShell has printed something.
     ready: bool,
+    /// The host's ConPTY report, for display only.
+    pty: Option<String>,
     end: Option<End>,
     /// The attached terminal tab.
     output: Option<mpsc::Sender<Event>>,
@@ -78,6 +79,7 @@ impl Peer {
             id,
             seen: Instant::now(),
             ready: false,
+            pty: None,
             end: None,
             output: None,
             buffered: Vec::new(),
@@ -104,6 +106,14 @@ impl Peer {
 
     fn handle(&mut self, message: Wire) {
         match message {
+            Wire::Runtime { pty }
+                if self.pty.is_none()
+                    && self.end.is_none()
+                    && pty.len() <= 64
+                    && pty.bytes().all(|b| b.is_ascii_graphic() || b == b' ') =>
+            {
+                self.pty = Some(pty);
+            }
             Wire::Output { d } => {
                 let Ok(data) = BASE64.decode(d) else { return };
                 self.ready = true;
@@ -356,6 +366,10 @@ impl Projection {
         lock(&self.state).peer.as_ref().is_some_and(|p| p.ready && p.live())
     }
 
+    pub(crate) fn pty(&self) -> Option<String> {
+        lock(&self.state).peer.as_ref().filter(|p| p.live()).and_then(|p| p.pty.clone())
+    }
+
     pub fn phase(&self) -> &'static str {
         let s = lock(&self.state);
         match &s.peer {
@@ -473,7 +487,7 @@ impl DvcProcessor for View {
         s.peer = Some(Peer::new(self.id));
         s.channel = Some(channel_id);
         s.launch_pending = false;
-        // The script is loaded by now: stop sharing the files.
+        // The host has staged the runtime (or selected the system one).
         s.end_drive(drive::Status::Off);
         let (c, r) = s.size;
         drop(s);

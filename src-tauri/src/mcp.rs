@@ -898,6 +898,9 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
                 v["consoleReady"] = json!(console.ready());
                 v["consoleState"] = json!(console.phase());
                 v["consoleDrive"] = json!(console.drive_phase());
+                if let Some(pty) = console.pty() {
+                    v["consolePty"] = json!(pty);
+                }
                 if let Some(terminal) = panes.iter().find(|p| p["parentPane"] == id) {
                     v["linkedTerminal"] = terminal["pane"].clone();
                 }

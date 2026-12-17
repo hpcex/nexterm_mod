@@ -186,7 +186,9 @@ export function RdpDriveControl({ pane, extras, visible, active, held }: Props) 
 
   const { icon: Icon, hint: stateHint } = VIEW[state];
   const label = t("desktop.shell." + state);
-  const hint = t("desktop.shell." + (held ? "held" : linked && canOpen ? "focus" : stateHint));
+  const actionHint = t("desktop.shell." + (held ? "held" : linked && canOpen ? "focus" : stateHint));
+  const runtime = status.consolePty ? t("desktop.shell.ptyRuntime", { pty: status.consolePty }) : "";
+  const hint = canOpen && runtime ? actionHint + "\n" + runtime : actionHint;
   const stopLabel = t("desktop.shell." + (state === "mounting" || state === "starting" ? "cancel" : "stop"));
   const content = <><Icon size={14} aria-hidden /><span className="rdp-drive-label">{label}</span></>;
   return (

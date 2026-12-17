@@ -55,11 +55,11 @@ AI Agent 可以通过视觉截图与键鼠操作直接操控 Nexterm 中打开�
 
 点击挂载按钮后，按钮原位显示挂载进度，鼠标移开时跟随工具栏收起。可拖动顶部把手或固定工具栏。较窄的窗格只显示图标，悬停可查看名称和当前状态。
 
-1. 在允许使用内置未签名脚本的 Windows 桌面中点击 **挂载启动盘**。Nexterm 通过当前 RDP 临时提供只读盘 N，其中只有 `nexterm-rdp-console.ps1`，不共享本机目录，不改变剪贴板。
+1. 在允许运行内置脚本和微软 ConPTY 组件的 Windows 桌面中点击 **挂载启动盘**。只读盘 N 仅提供 `nexterm-rdp-console.ps1`、`conpty.dll`、`OpenConsole.exe` 和 `ConPTY-LICENSE.txt`，不共享本机目录，不改变剪贴板。
 2. 挂载确认后，Nexterm 直接在远端「运行」窗口键入 PowerShell 命令并回车启动脚本；键入期间桌面画面暂停、不接收键鼠输入，「运行」窗口和命令不会显示出来。命令通过 `-WindowStyle Hidden` 隐藏控制台窗口。请等独立终端标签页出现后再操作远端桌面。同一登录会话只允许一个宿主。
 3. 若约 20 秒内未连接，工具栏会提示 **需手动启动**。可能是远端桌面已锁定、有弹窗，或脚本被策略拦截。可按帮助说明在远端手动打开「运行」并输入命令，或在「此电脑」中打开启动盘 N 运行 `nexterm-rdp-console.ps1`。
-4. 连接后，终端输入、输出、窗口尺寸和进程退出码都经 RDP 动态虚拟通道（DVC）传输，无需保持远端窗口在前台。
-5. 关闭终端标签页只解除关联，重新打开标签页可以接着使用仍在运行的远端 PowerShell。点击 **停止控制台共享** 结束。
+4. x64 宿主在打开通道前，将两个微软组件复制到远端用户的 `%TEMP%\Nexterm-ConPTY-<随机标识>` 后加载。通道打开后即卸载只读盘。终端输入、输出、窗口尺寸和进程退出码经 RDP 动态虚拟通道（DVC）传输。
+5. 关闭终端标签页只解除关联，重新打开标签页可以接着使用仍在运行的远端 PowerShell。点击 **停止控制台共享** 结束。宿主正常退出时清理临时组件，异常终止时可能留下文件。切换旧版宿主时请先停止旧版共享，再挂载新版启动盘。
 
 **Windows 提示脚本未签名？**
 
@@ -68,6 +68,7 @@ AI Agent 可以通过视觉截图与键鼠操作直接操控 Nexterm 中打开�
 **状态和权限**
 
 - `list_panes` 中的 `consoleDrive` 表示挂载状态。`consoleState` 为 `ready` 才表示 PowerShell 已产生输出。
+- 在 RDP 工具栏悬停 PowerShell 按钮可查看远端 ConPTY 来源。`list_panes` 中的 `consolePty` 在宿主报告后出现：`bundled <版本>` 表示使用随附组件；`system (<原因>)` 表示回退到了系统 ConPTY，原因为 `architecture`（架构不适用）、`copy`（复制失败）、`load`（加载失败）或 `create`（终端创建失败）。
 - 已有 `linkedTerminal` 时，单独对该终端调用 `request_control`。终端的 `transport` 为 `rdp`，`parentPane` 指回原桌面。仅当 `consoleReady` 为真且尚无关联标签时，可用 `open_session` 传 `rdp_pane` 和 `reason` 申请打开。不要同时传 `session` 或 `target`。
 - 关联终端须本机单独确认，仅限获批的 stdio 客户端。归还桌面控制权后再使用终端的 `run_command`、`wait_for`、`read_screen`，结束时调用 `release_control`。
 

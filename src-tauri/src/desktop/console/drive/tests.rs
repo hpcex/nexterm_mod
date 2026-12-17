@@ -92,6 +92,36 @@ fn explorer_lists_only_the_embedded_files_once_per_root_handle() {
 }
 
 #[test]
+fn runtime_files_round_trip_in_chunks() {
+    let mut v = volume();
+    v.projection.share().unwrap();
+    for (name, served) in &FILES[1..3] {
+        let id = v.open(&open(&format!("\\{name}"))).unwrap();
+        let mut bytes = vec![];
+        loop {
+            let r = DeviceReadRequest {
+                device_io_request: request(id),
+                length: 65536,
+                offset: bytes.len() as u64,
+            };
+            match v.read(&r) {
+                Ok(chunk) => {
+                    assert!(!chunk.is_empty());
+                    bytes.extend(chunk);
+                }
+                Err(NtStatus::END_OF_FILE) => break,
+                Err(other) => panic!("read failed: {other:?}"),
+            }
+        }
+        assert!(bytes == *served, "{name} changed in transit");
+    }
+    assert!(v.open(&open(r"\ConPTY-LICENSE.txt")).is_ok());
+    for path in [r"\x64\OpenConsole.exe", r"\..\conpty.dll", r"\conpty.dll:stream"] {
+        assert_eq!(v.open(&open(path)), Err(NtStatus::NO_SUCH_FILE));
+    }
+}
+
+#[test]
 fn the_script_path_is_the_served_file_on_the_announced_share() {
     assert_eq!(script_path(), format!(r"\\tsclient\{SHARE}\{}", FILES[0].0));
 }

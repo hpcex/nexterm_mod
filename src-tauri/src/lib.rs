@@ -1983,7 +1983,7 @@ fn rdp_console_control(ctx: State<'_, AppContext>, instance_id: String, action: 
         "status" => {}
         _ => return Err("无效的控制台操作".into()),
     }
-    Ok(serde_json::json!({ "console": console.phase(), "consoleDrive": console.drive_phase() }))
+    Ok(serde_json::json!({ "console": console.phase(), "consoleDrive": console.drive_phase(), "consolePty": console.pty() }))
 }
 
 /// The command the RDP pane types into the remote Run dialog; help shows it for a manual start.

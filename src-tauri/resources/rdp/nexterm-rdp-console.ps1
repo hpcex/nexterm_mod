@@ -36,13 +36,17 @@ namespace Nexterm {
         [DllImport("kernel32.dll", SetLastError = true)]
         static extern bool CreatePipe(out IntPtr hRead, out IntPtr hWrite, ref SECURITY_ATTRIBUTES sa, uint size);
         [DllImport("kernel32.dll", SetLastError = true)]
-        static extern bool SetHandleInformation(IntPtr hObject, uint mask, uint flags);
-        [DllImport("kernel32.dll", SetLastError = true)]
         static extern int CreatePseudoConsole(COORD size, IntPtr hInput, IntPtr hOutput, uint flags, out IntPtr phpc);
         [DllImport("kernel32.dll", SetLastError = true)]
         static extern int ResizePseudoConsole(IntPtr hpc, COORD size);
         [DllImport("kernel32.dll")]
         static extern void ClosePseudoConsole(IntPtr hpc);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+        static extern IntPtr LoadLibraryExW(string path, IntPtr reserved, uint flags);
+        [DllImport("kernel32.dll", ExactSpelling = true)]
+        static extern IntPtr GetProcAddress(IntPtr library, string name);
+        [DllImport("kernel32.dll")]
+        static extern bool FreeLibrary(IntPtr library);
         [DllImport("kernel32.dll", SetLastError = true)]
         static extern bool InitializeProcThreadAttributeList(IntPtr list, int count, int flags, ref IntPtr size);
         [DllImport("kernel32.dll", SetLastError = true)]
@@ -147,6 +151,89 @@ namespace Nexterm {
         const uint CREATE_UNICODE_ENVIRONMENT = 0x400;
         static readonly IntPtr PSEUDOCONSOLE_ATTRIBUTE = new IntPtr(0x00020016);
 
+        // The channel opening removes the redirected drive. Copy the two
+        // Microsoft binaries first, then use one API for the entire HPCON.
+        sealed class ConsoleApi : IDisposable {
+            const uint LOAD_LIBRARY_SEARCH_SYSTEM32 = 0x800;
+            public delegate int CreateFn(COORD size, IntPtr input, IntPtr output, uint flags, out IntPtr handle);
+            public delegate int ResizeFn(IntPtr handle, COORD size);
+            public delegate void CloseFn(IntPtr handle);
+            public CreateFn Create = CreatePseudoConsole;
+            public ResizeFn Resize = ResizePseudoConsole;
+            public CloseFn Close = ClosePseudoConsole;
+            IntPtr library;
+            string directory, version, reason;
+            public bool Bundled { get { return library != IntPtr.Zero; } }
+
+            // Shown in the RDP toolbar and list_panes. Keep the reasons in
+            // sync with docs/mcp.zh-CN.md.
+            public string Report() {
+                string pty = Bundled ? "bundled " + version : "system (" + reason + ")";
+                return "{\"t\":\"pty\",\"pty\":\"" + pty + "\"}";
+            }
+
+            // Plain reads: the redirected drive serves file data, nothing else.
+            static void Copy(string source, string destination) {
+                using (var src = File.OpenRead(source))
+                using (var dst = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    src.CopyTo(dst, 65536);
+            }
+
+            // conpty.dll starts x64\OpenConsole.exe beside itself. Never load
+            // a DLL by an unqualified name.
+            public ConsoleApi(string source) {
+                if (!Environment.Is64BitProcess || Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE") != "AMD64") {
+                    reason = "architecture";
+                    return;
+                }
+                string stage = "copy";
+                try {
+                    directory = Path.Combine(Path.GetTempPath(), "Nexterm-ConPTY-" + Guid.NewGuid().ToString("N"));
+                    string arch = Path.Combine(directory, "x64");
+                    Directory.CreateDirectory(arch);
+                    string path = Path.Combine(directory, "conpty.dll");
+                    Copy(Path.Combine(source, "conpty.dll"), path);
+                    Copy(Path.Combine(source, "OpenConsole.exe"), Path.Combine(arch, "OpenConsole.exe"));
+                    stage = "load";
+                    version = System.Diagnostics.FileVersionInfo.GetVersionInfo(path).FileVersion;
+                    library = LoadLibraryExW(path, IntPtr.Zero, LOAD_LIBRARY_SEARCH_SYSTEM32);
+                    if (!Bundled) throw new Win32Exception(Marshal.GetLastWin32Error());
+                    Create = (CreateFn)Marshal.GetDelegateForFunctionPointer(GetProcAddress(library, "CreatePseudoConsole"), typeof(CreateFn));
+                    Resize = (ResizeFn)Marshal.GetDelegateForFunctionPointer(GetProcAddress(library, "ResizePseudoConsole"), typeof(ResizeFn));
+                    Close = (CloseFn)Marshal.GetDelegateForFunctionPointer(GetProcAddress(library, "ClosePseudoConsole"), typeof(CloseFn));
+                } catch (Exception) { UseSystem(stage); }
+            }
+
+            public void UseSystem(string failure) {
+                reason = failure;
+                Dispose();
+            }
+
+            public void Dispose() {
+                Create = CreatePseudoConsole;
+                Resize = ResizePseudoConsole;
+                Close = ClosePseudoConsole;
+                if (Bundled) { FreeLibrary(library); library = IntPtr.Zero; }
+                if (directory == null) return;
+                // OpenConsole may still be exiting: its image stays locked and
+                // its folder is not empty until it is gone. Remove only our two
+                // files, waiting up to 3 seconds.
+                string arch = Path.Combine(directory, "x64");
+                for (int retry = 0; retry < 60; retry++) {
+                    try {
+                        File.Delete(Path.Combine(directory, "conpty.dll"));
+                        File.Delete(Path.Combine(arch, "OpenConsole.exe"));
+                        if (Directory.Exists(arch)) Directory.Delete(arch);
+                        if (Directory.Exists(directory)) Directory.Delete(directory);
+                        directory = null;
+                        break;
+                    } catch (IOException) { Thread.Sleep(50); }
+                      catch (UnauthorizedAccessException) { Thread.Sleep(50); }
+                }
+            }
+        }
+
+        readonly ConsoleApi api;
         readonly BlockingCollection<string> outbound = new BlockingCollection<string>(4096);
         readonly ChannelOperation receive, transmit;
         readonly byte[] readChunk = new byte[2048];
@@ -163,19 +250,19 @@ namespace Nexterm {
         public bool Done { get { return done || channel == IntPtr.Zero; } }
         public bool ChildExited { get { return childExited; } }
 
-        public DvcConPty(string channelName) {
-            channel = WTSVirtualChannelOpenEx(uint.MaxValue, channelName, 1);
-            if (channel == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot open the Nexterm console channel");
+        public DvcConPty(string channelName, string source) {
+            api = new ConsoleApi(source);
             try {
+                channel = WTSVirtualChannelOpenEx(uint.MaxValue, channelName, 1);
+                if (channel == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot open the Nexterm console channel");
                 IntPtr file = ChannelFile(channel);
                 receive = new ChannelOperation(file);
                 transmit = new ChannelOperation(file);
+                StartWorkers();
             } catch {
-                if (receive != null) receive.Dispose();
-                WTSVirtualChannelClose(channel);
+                Dispose();
                 throw;
             }
-            StartWorkers();
         }
 
         void StartWorkers() {
@@ -278,22 +365,20 @@ namespace Nexterm {
             return String.IsNullOrEmpty(profile) ? IntPtr.Zero : Marshal.StringToHGlobalUni(profile);
         }
 
-        static void Spawn(string application, string commandLine, short columns, short lines,
+        void Spawn(string application, string commandLine, short columns, short lines,
                           out IntPtr conpty, out IntPtr inputWrite, out IntPtr outputRead, out IntPtr child) {
             conpty = IntPtr.Zero; inputWrite = IntPtr.Zero; outputRead = IntPtr.Zero; child = IntPtr.Zero;
             SECURITY_ATTRIBUTES sa = new SECURITY_ATTRIBUTES();
             sa.nLength = Marshal.SizeOf(typeof(SECURITY_ATTRIBUTES));
             sa.bInheritHandle = false;
-            IntPtr inRead, inWrite, outRead, outWrite;
-            if (!CreatePipe(out inRead, out inWrite, ref sa, 0)) throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot create the ConPTY input pipe");
-            if (!SetHandleInformation(inWrite, 1, 0)) throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot configure the ConPTY input pipe");
-            if (!CreatePipe(out outRead, out outWrite, ref sa, 0)) throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot create the ConPTY output pipe");
-            if (!SetHandleInformation(outRead, 1, 0)) throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot configure the ConPTY output pipe");
+            IntPtr inRead = IntPtr.Zero, inWrite = IntPtr.Zero, outRead = IntPtr.Zero, outWrite = IntPtr.Zero;
             IntPtr pty = IntPtr.Zero;
             IntPtr profile = IntPtr.Zero;
             try {
+                if (!CreatePipe(out inRead, out inWrite, ref sa, 0)) throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot create the ConPTY input pipe");
+                if (!CreatePipe(out outRead, out outWrite, ref sa, 0)) throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot create the ConPTY output pipe");
                 int hr;
-                try { hr = CreatePseudoConsole(new COORD(columns, lines), inRead, outWrite, 0, out pty); }
+                try { hr = api.Create(new COORD(columns, lines), inRead, outWrite, 0, out pty); }
                 catch (EntryPointNotFoundException) { throw new InvalidOperationException("ConPTY requires Windows 10 version 1809 / Windows Server 2019 or newer"); }
                 if (hr < 0) throw new InvalidOperationException(String.Format("CreatePseudoConsole failed (HRESULT 0x{0:X8})", hr));
                 CloseHandle(inRead); CloseHandle(outWrite);
@@ -330,7 +415,7 @@ namespace Nexterm {
                     if (profile != IntPtr.Zero) Marshal.FreeHGlobal(profile);
                 }
             } finally {
-                if (pty != IntPtr.Zero) ClosePseudoConsole(pty);
+                if (pty != IntPtr.Zero) api.Close(pty);
                 if (inRead != IntPtr.Zero) CloseHandle(inRead);
                 if (outWrite != IntPtr.Zero) CloseHandle(outWrite);
                 if (inWrite != IntPtr.Zero) CloseHandle(inWrite);
@@ -346,10 +431,20 @@ namespace Nexterm {
 
         void StartShell(string ps, string command, int columns, int lines) {
             IntPtr conpty, inWrite, outRead, child;
-            Spawn(ps, command, (short)Math.Max(1, columns), (short)Math.Max(1, lines), out conpty, out inWrite, out outRead, out child);
+            short width = (short)Math.Max(1, columns), height = (short)Math.Max(1, lines);
+            try {
+                Spawn(ps, command, width, height, out conpty, out inWrite, out outRead, out child);
+            } catch (Exception) {
+                // Spawn transfers ownership only after CreateProcess succeeds.
+                // Retry with fresh pipes, never replay a running shell's input.
+                if (!api.Bundled) throw;
+                api.UseSystem("create");
+                Spawn(ps, command, width, height, out conpty, out inWrite, out outRead, out child);
+            }
+            hpc = conpty; childProcess = child;
             input = new FileStream(new SafeFileHandle(inWrite, true), FileAccess.Write, 4096, false);
             output = new FileStream(new SafeFileHandle(outRead, true), FileAccess.Read, 8192, false);
-            hpc = conpty; childProcess = child;
+            Enqueue(api.Report());
             readerThread = new Thread(ReadOutput); readerThread.IsBackground = true; readerThread.Name = "Nexterm ConPTY reader"; readerThread.Start();
         }
 
@@ -387,7 +482,7 @@ namespace Nexterm {
 
         public void Resize(int columns, int lines) {
             if (hpc == IntPtr.Zero) return;
-            try { ResizePseudoConsole(hpc, new COORD((short)Math.Max(1, columns), (short)Math.Max(1, lines))); } catch (Exception) { }
+            try { api.Resize(hpc, new COORD((short)Math.Max(1, columns), (short)Math.Max(1, lines))); } catch (Exception) { }
         }
 
         public void Dispose() {
@@ -398,36 +493,37 @@ namespace Nexterm {
                 cancelWrite = true;
                 writerThread.Join();
             }
-            transmit.Dispose();
-            receive.Dispose();
+            if (transmit != null) transmit.Dispose();
+            if (receive != null) receive.Dispose();
             if (childProcess != IntPtr.Zero && !childExited) {
                 TerminateProcess(childProcess, 1);
                 WaitForSingleObject(childProcess, 1000);
             }
-            if (hpc != IntPtr.Zero) { ClosePseudoConsole(hpc); hpc = IntPtr.Zero; }
+            if (hpc != IntPtr.Zero) { api.Close(hpc); hpc = IntPtr.Zero; }
             if (readerThread != null) readerThread.Join(3000);
             try { if (input != null) input.Dispose(); } catch (Exception) { }
             try { if (output != null) output.Dispose(); } catch (Exception) { }
             if (childProcess != IntPtr.Zero) { CloseHandle(childProcess); childProcess = IntPtr.Zero; }
             if (channel != IntPtr.Zero) { WTSVirtualChannelClose(channel); channel = IntPtr.Zero; }
+            api.Dispose();
         }
     }
 }
 '@
 }
-# Allow one host per logon session. Acquire before opening the channel so
-# start and input messages cannot be split between two hosts.
+# Allow one host per logon session and channel version. Acquire before opening
+# the channel so start and input messages cannot be split between two hosts.
 $hostMutex = $null
 $hostMutexOwned = $false
 try {
-    $hostMutex = [System.Threading.Mutex]::new($false, 'Local\Nexterm.RdpConPty.Host')
+    $hostMutex = [System.Threading.Mutex]::new($false, 'Local\Nexterm.RdpConPty.Host.4')
     try { $hostMutexOwned = $hostMutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $hostMutexOwned = $true }
 } catch { $hostMutexOwned = $true }
 if (-not $hostMutexOwned) { return }
 $dvc = $null
 try {
     # Keep the channel name in sync with desktop/console.rs.
-    $dvc = New-Object Nexterm.DvcConPty 'Nexterm::RdpConPty::2'
+    $dvc = [Nexterm.DvcConPty]::new('Nexterm::RdpConPty::4', $PSScriptRoot)
     while (-not $dvc.Done) {
         $line = $dvc.ReadLine()
         if ($dvc.ChildExited) { break }

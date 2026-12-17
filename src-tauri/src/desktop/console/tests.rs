@@ -42,6 +42,42 @@ fn sent(p: &Projection, outbox: &mut mpsc::UnboundedReceiver<Pending>) -> Vec<Op
     std::iter::from_fn(|| outbox.try_recv().ok()).map(|m| p.resolve(m)).collect()
 }
 
+/// Hosts left over from earlier builds must not join: bump the name on both sides.
+#[test]
+fn the_host_script_opens_the_registered_channel() {
+    let script = include_str!("../../../resources/rdp/nexterm-rdp-console.ps1");
+    assert!(script.contains(NAME), "the host script must open {NAME}");
+    let version = NAME.rsplit("::").next().unwrap();
+    assert!(script.contains(&format!("Nexterm.RdpConPty.Host.{version}'")));
+}
+
+#[test]
+fn runtime_is_per_host_and_never_treated_as_terminal_output() {
+    let p = Projection::default();
+    p.share().unwrap();
+    let (mut first, _) = host(&p);
+    // Display text only: nothing long or with control characters.
+    send(&mut first, &Wire::Runtime { pty: "x".repeat(65) });
+    send(&mut first, &Wire::Runtime { pty: "bundled\u{1b}[2J".into() });
+    assert_eq!(p.pty(), None);
+    first.process(CHANNEL, b"{\"t\":\"pty\",\"pty\":\"bundled 1.25.1\"}\n").unwrap();
+    assert_eq!(p.pty().as_deref(), Some("bundled 1.25.1"));
+    assert!(!p.ready());
+    let mut rx = p.subscribe(first.id).unwrap();
+    output(&mut first, b"PS> ");
+    assert_eq!(drain(&mut rx), b"PS> ");
+    p.stop();
+    assert_eq!(p.pty(), None);
+    p.share().unwrap();
+    let (mut next, _) = host(&p);
+    send(&mut first, &Wire::Runtime { pty: "system (load)".into() });
+    assert_eq!(p.pty(), None);
+    next.process(CHANNEL, b"{\"t\":\"pty\",\"pty\":\"system (create)\"}\n").unwrap();
+    assert_eq!(p.pty().as_deref(), Some("system (create)"));
+    next.close(CHANNEL);
+    assert_eq!(p.pty(), None);
+}
+
 #[test]
 fn only_an_armed_console_accepts_one_host() {
     let p = Projection::default();

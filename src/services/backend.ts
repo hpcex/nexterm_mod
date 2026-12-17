@@ -108,6 +108,8 @@ export interface HostKeyPromptPayload {
 export interface RdpConsoleStatus {
   console: "off" | "waiting" | "starting" | "ready" | "error" | "manual";
   consoleDrive: "off" | "mounting" | "mounted" | "unavailable";
+  /** The remote host's ConPTY, e.g. "bundled 1.25.2611.09001" or "system (load)". */
+  consolePty?: string | null;
 }
 
 /** An MCP agent's mouse on a remote desktop (`mcp_desktop.rs`), in remote pixels. */

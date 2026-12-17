@@ -1,7 +1,7 @@
 //! Messages carried on the console channel, one JSON object per line.
 //! Terminal bytes are base64 so they may straddle UTF-8 characters.
 //!
-//! Host -> client: `o` output, `x` exited, `e` error, `p` heartbeat.
+//! Host -> client: `o` output, `x` exited, `e` error, `p` heartbeat, `pty` runtime.
 //! Client -> host: `i` start, `d` input, `z` resize, `s` stop.
 //! Keep in sync with `resources/rdp/nexterm-rdp-console.ps1`.
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,10 @@ pub(super) enum Wire {
     Resize { c: u16, r: u16 },
     #[serde(rename = "o")]
     Output { d: String },
+    /// Which ConPTY the shell runs in, e.g. `bundled 1.25.2611.09001` or
+    /// `system (load)`. Sent once, after PowerShell started.
+    #[serde(rename = "pty")]
+    Runtime { pty: String },
     /// `c` is the exit code, -1 when unknown.
     #[serde(rename = "x")]
     Exit { c: i32 },
@@ -58,6 +62,7 @@ mod tests {
             Wire::Data { d: "AAEC".into() },
             Wire::Resize { c: 80, r: 24 },
             Wire::Output { d: "/w==".into() },
+            Wire::Runtime { pty: "system (create)".into() },
             Wire::Exit { c: 7 },
             Wire::Error { m: "denied".into() },
             Wire::Ping,
