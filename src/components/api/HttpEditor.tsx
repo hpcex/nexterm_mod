@@ -1,9 +1,13 @@
 // The editor of an HTTP request: method + URL bar, the request's sub-tabs (Params, Headers, Body,
 // Auth, Vars, Assert, Script, Settings, Docs, Examples) and its last response. Ctrl+Enter
 // sends, Ctrl+S saves; the request file is edited as OpenCollection JSON (`useApiDocument`).
-import React, { useCallback, useEffect, useRef, useState } from "react";
+// GraphQL requests use the same editor on their `graphql` block, with a Query tab (query,
+// operation picker, variables), schema docs and subscriptions over WebSocket; the parts that
+// need the `graphql` library are loaded lazily.
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Code2, Copy, Globe, Loader2, RotateCw, Save, Send, Square, Trash2 } from "lucide-react";
+import type { GraphQLSchema } from "graphql";
+import { AlertTriangle, BookOpen, Code2, Copy, Globe, Loader2, RadioTower, RotateCw, Save, Send, Square, Trash2 } from "lucide-react";
 import { apiBackend } from "../../services/apiBackend";
 import { backend } from "../../services/backend";
 import { authKind, inheritedAuth, type AuthKind, type AuthLevel } from "../../utils/apiAuth";
@@ -27,10 +31,20 @@ import { useApiDocument } from "./useApiDocument";
 import { useRequestVars } from "./useRequestVars";
 import { useSender } from "./useSender";
 import { VarInput } from "./VarInput";
+import { SseEvents } from "./SseEvents";
+import { useGqlSubscription, type GqlSubscription } from "./useGqlSubscription";
+import type { GqlOperation } from "../../utils/apiGraphql";
+import { formatBytes } from "../../utils/apiResponse";
+
+const GraphqlQueryPanel = lazy(() => import("./GraphqlQueryPanel"));
+const GraphqlDocs = lazy(() => import("./GraphqlDocs"));
+
+/** Schemas fetched in this session, per collection and URL (they can be large: memory only). */
+const schemaCache = new Map<string, GraphQLSchema>();
 
 export const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
 
-type SubTab = "params" | "headers" | "body" | "auth" | "vars" | "assert" | "script" | "settings" | "docs" | "examples";
+type SubTab = "params" | "query" | "headers" | "body" | "auth" | "vars" | "assert" | "script" | "settings" | "docs" | "examples";
 
 /** The banner shown when the file changed elsewhere, or saving found it changed. */
 export const ConflictBanner: React.FC<{ kind: "disk" | "save"; onReload: () => void; onKeep: () => void; onOverwrite: () => void }> = ({ kind, onReload, onKeep, onOverwrite }) => {
@@ -79,12 +93,23 @@ export function useSplitter(box: React.RefObject<HTMLElement>, horizontal: boole
   );
 }
 
-export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, visible, onDirty }) => {
+export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, kind, visible, onDirty }) => {
   const { t } = useTranslation();
   const pane = useApiPane();
   const d = useApiDocument(path, onDirty);
-  const [sub, setSub] = useState<SubTab>("params");
+  const gql = kind === "graphql";
+  const blockKey = gql ? "graphql" : "http";
+  const [sub, setSub] = useState<SubTab>(gql ? "query" : "params");
   const sender = useSender(tabId);
+  const subscription = useGqlSubscription();
+  const [respMode, setRespMode] = useState<"http" | "subscription">("http");
+  const [ops, setOps] = useState<GqlOperation[] | null>([]);
+  const [operation, setOperation] = useState("");
+  const [schema, setSchema] = useState<GraphQLSchema | null>(null);
+  const [schemaLoading, setSchemaLoading] = useState(false);
+  const [schemaError, setSchemaError] = useState("");
+  const [docsOpen, setDocsOpen] = useState(false);
+  const [docsTarget, setDocsTarget] = useState<{ type?: string; field?: string; seq: number } | null>(null);
   const { sending, result } = sender;
   const [split, setSplit] = useState(0.5);
   const vars = useRequestVars(path, d.doc, sender.sent);
@@ -95,33 +120,97 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, visible,
   const ro = pane.readOnly;
 
   const doc = d.doc ?? {};
-  const http: Json = isObject(doc.http) ? doc.http : {};
-  const method = str(http.method) || "GET";
+  const http: Json = isObject(doc[blockKey]) ? (doc[blockKey] as Json) : {};
+  const method = str(http.method) || (gql ? "POST" : "GET");
   const url = str(http.url);
   const params = list<ApiParam>(http.params);
   const update = d.setDoc;
-  const setHttp = (key: string, value: unknown) => update((x) => setIn(x, ["http", key], value));
+  const setHttp = (key: string, value: unknown) => update((x) => setIn(x, [blockKey, key], value));
 
   const setUrl = (v: string) =>
     update((x) => {
-      const old = list<ApiParam>(getIn(x, ["http", "params"]));
-      return setList(setIn(x, ["http", "url"], v), ["http", "params"], paramsFromUrl(v, old));
+      const old = list<ApiParam>(getIn(x, [blockKey, "params"]));
+      return setList(setIn(x, [blockKey, "url"], v), [blockKey, "params"], paramsFromUrl(v, old));
     });
   const setParams = (next: ApiParam[]) =>
-    update((x) => setList(setIn(x, ["http", "url"], urlWithParams(str(getIn(x, ["http", "url"])), next)), ["http", "params"], next));
+    update((x) => setList(setIn(x, [blockKey, "url"], urlWithParams(str(getIn(x, [blockKey, "url"])), next)), [blockKey, "params"], next));
+
+  // ---- GraphQL: query, variables, operation, schema
+  const gqlBody: Json = isObject(http.body) ? http.body : {};
+  const gqlQuery = str(gqlBody.query);
+  const gqlVariables = str(gqlBody.variables);
+  const setGqlBody = (key: "query" | "variables", text: string) => update((x) => setIn(x, [blockKey, "body", key], text));
+  const op = ops?.find((o) => o.name === operation) ?? ops?.[0];
+  const subscribing = gql && op?.type === "subscription";
+  const subActive = subscription.state === "connecting" || subscription.state === "subscribing" || subscription.state === "open";
+  const schemaKey = `${pane.root}|${url}`;
+  useEffect(() => {
+    if (gql) setSchema(schemaCache.get(schemaKey) ?? null);
+  }, [gql, schemaKey]);
+
+  const fetchSchema = async () => {
+    if (!d.doc) return;
+    setSchemaLoading(true);
+    setSchemaError("");
+    try {
+      const data = await apiBackend.graphqlSchema(pane.paneId, { root: pane.root, path, item: d.doc, environment: pane.environment || undefined });
+      const { schemaFromIntrospection } = await import("../../utils/apiGraphql");
+      const s = schemaFromIntrospection(data);
+      schemaCache.set(schemaKey, s);
+      setSchema(s);
+    } catch (e) {
+      setSchemaError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSchemaLoading(false);
+    }
+  };
+  const loadSchemaFile = async (text: string) => {
+    try {
+      const { schemaFromText } = await import("../../utils/apiGraphql");
+      const s = schemaFromText(text);
+      schemaCache.set(schemaKey, s);
+      setSchema(s);
+      setSchemaError("");
+    } catch (e) {
+      setSchemaError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const showInDocs = useCallback((type?: string, field?: string) => {
+    setDocsOpen(true);
+    setDocsTarget((p) => ({ type, field, seq: (p?.seq ?? 0) + 1 }));
+  }, []);
 
   const send = async () => {
     if (!d.doc || sending) return;
-    if (needsProtectedConfirm(method, pane.environment, pane.settings.protectedEnvironments)) {
+    if (subscribing && subActive) return;
+    // A GraphQL query only reads: in a protected environment only mutations ask.
+    const confirmMethod = gql ? (op?.type === "mutation" ? "POST" : "GET") : method;
+    if (needsProtectedConfirm(confirmMethod, pane.environment, pane.settings.protectedEnvironments)) {
       const a = await pane.ask({
         title: t("api.protected.title"),
-        message: t("api.protected.message", { env: pane.environment, method }),
+        message: t("api.protected.message", { env: pane.environment, method: gql ? "mutation" : method }),
         okLabel: t("api.protected.send"),
         danger: true,
       });
       if (!a.ok) return;
     }
-    await sender.send({ root: pane.root, path, item: d.doc, environment: pane.environment || undefined });
+    if (subscribing) {
+      setRespMode("subscription");
+      await subscription.start(d.doc, path, gqlQuery, gqlVariables, op?.name || undefined);
+      return;
+    }
+    let item: Json = d.doc;
+    // Several operations: send the chosen one (with its fragments); the body has no operationName.
+    if (gql && ops && ops.length > 1 && op?.name) {
+      try {
+        const { queryForOperation } = await import("../../utils/apiGraphql");
+        item = setIn(item, [blockKey, "body", "query"], queryForOperation(gqlQuery, op.name));
+      } catch {
+        /* sent as written; the server reports the ambiguity */
+      }
+    }
+    setRespMode("http");
+    await sender.send({ root: pane.root, path, item, environment: pane.environment || undefined });
   };
   const cancel = sender.stop;
 
@@ -151,7 +240,7 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, visible,
   /** A pasted curl command replaces the request (when the importer understands it). */
   const pasteUrl = (e: React.ClipboardEvent<HTMLInputElement>) => {
     const text = e.clipboardData.getData("text");
-    if (!looksLikeCurl(text)) return;
+    if (gql || !looksLikeCurl(text)) return;
     e.preventDefault();
     const el = e.currentTarget;
     const start = el.selectionStart ?? url.length;
@@ -206,17 +295,24 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, visible,
   const scriptCount = list(runtime.scripts).filter((s) => str(s.code).trim()).length;
   const tags = list<string>(getIn(doc, ["info", "tags"]));
 
-  const subTabs: [SubTab, string, number | boolean][] = [
-    ["params", t("api.req.params"), params.filter((p) => !p.disabled).length],
-    ["headers", t("api.req.headers"), headers.filter((h) => !h.disabled).length],
-    ["body", t("api.req.body"), bodyMode(activeBody(http.body)) !== "none"],
+  const subTabs: [SubTab, string, number | boolean][] = gql
+    ? [
+        ["query", t("api.gql.query"), Boolean(gqlQuery.trim())],
+        ["headers", t("api.req.headers"), headers.filter((h) => !h.disabled).length],
+      ]
+    : [
+        ["params", t("api.req.params"), params.filter((p) => !p.disabled).length],
+        ["headers", t("api.req.headers"), headers.filter((h) => !h.disabled).length],
+        ["body", t("api.req.body"), bodyMode(activeBody(http.body)) !== "none"],
+      ];
+  subTabs.push(
     ["auth", t("api.req.auth"), authKindNow !== "none" && authKindNow !== "inherit"],
     ["vars", t("api.req.vars"), list(runtime.variables).length + actionRows(runtime.actions).length],
     ["assert", t("api.req.assert"), assertions.length],
     ["script", t("api.req.script"), scriptCount],
     ["settings", t("api.req.settings"), false],
-    ["docs", t("api.req.docs"), Boolean(str(doc.docs).trim())],
-  ];
+    ["docs", t("api.req.docs"), Boolean(str(doc.docs).trim())]
+  );
   if (examples.length) subTabs.push(["examples", t("api.req.examples"), examples.length]);
 
   const saveExample = (bodyText: string, bodyType: string) => {
@@ -253,18 +349,30 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, visible,
       <div className="api-editor" style={{ display: visible ? "flex" : "none" }} onKeyDownCapture={keyDown}>
         {d.conflict && <ConflictBanner kind={d.conflict} onReload={() => void d.reload()} onKeep={d.keepMine} onOverwrite={() => void d.save(true)} />}
         <div className="api-urlbar">
-          <select className={`text-input api-method api-m-${methodClass(method)}`} value={method} disabled={ro} onChange={(e) => setHttp("method", e.target.value)}>
-            {METHODS.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-            {custom && <option value={method}>{method}</option>}
-          </select>
-          <VarInput className="api-url" inputRef={urlInput} value={url} onChange={setUrl} onPaste={pasteUrl} readOnly={ro} placeholder={t("api.url.placeholder")} />
+          {gql ? (
+            <span className="api-method api-gql-method api-m-graphql">GraphQL</span>
+          ) : (
+            <select className={`text-input api-method api-m-${methodClass(method)}`} value={method} disabled={ro} onChange={(e) => setHttp("method", e.target.value)}>
+              {METHODS.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+              {custom && <option value={method}>{method}</option>}
+            </select>
+          )}
+          <VarInput className="api-url" inputRef={urlInput} value={url} onChange={setUrl} onPaste={pasteUrl} readOnly={ro} placeholder={gql ? "https://api.example.com/graphql" : t("api.url.placeholder")} />
           {sending ? (
             <button type="button" className="btn-ghost btn-sm api-send" onClick={cancel}>
               <Square size={12} /> {t("api.resp.cancel")}
+            </button>
+          ) : subscribing && subActive ? (
+            <button type="button" className="btn-danger btn-sm api-send" onClick={subscription.stop}>
+              <Square size={12} /> {t("api.gql.unsubscribe")}
+            </button>
+          ) : subscribing ? (
+            <button type="button" className="btn-primary btn-sm api-send" onClick={() => void send()} title={`Ctrl+Enter\n${t("api.gql.subscribeHint")}`}>
+              <RadioTower size={12} /> {t("api.gql.subscribe")}
             </button>
           ) : (
             <button type="button" className="btn-primary btn-sm api-send" onClick={() => void send()} title="Ctrl+Enter">
@@ -280,134 +388,207 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, visible,
           <button type="button" className="btn-ghost btn-sm" title={t("api.code.generate")} onClick={() => pane.showCode(path, d.doc ?? undefined)}>
             <Code2 size={13} />
           </button>
-          <button type="button" className="btn-ghost btn-sm" title={`${t("api.forward.openInBrowser")}\n${t("api.forward.note")}`} onClick={() => pane.openInBrowser(path, d.doc ?? undefined)}>
-            <Globe size={13} />
-          </button>
+          {gql ? (
+            <button type="button" className={`btn-ghost btn-sm ${docsOpen ? "active" : ""}`} title={t("api.gql.docsHint")} onClick={() => setDocsOpen((o) => !o)}>
+              {schemaLoading ? <Loader2 size={13} className="spin" /> : <BookOpen size={13} />}
+            </button>
+          ) : (
+            <button type="button" className="btn-ghost btn-sm" title={`${t("api.forward.openInBrowser")}\n${t("api.forward.note")}`} onClick={() => pane.openInBrowser(path, d.doc ?? undefined)}>
+              <Globe size={13} />
+            </button>
+          )}
         </div>
-        <div ref={box} className={`api-split ${horizontal ? "horizontal" : "vertical"}`}>
-          <div className="api-req" style={{ flexBasis: `${split * 100}%` }}>
-            <div className="api-subtabs">
-              {subTabs.map(([k, label, n]) => (
-                <button key={k} type="button" className={`api-subtab ${sub === k ? "active" : ""}`} onClick={() => setSub(k)}>
-                  {label}
-                  {typeof n === "number" ? n > 0 && <span className="api-count">{n}</span> : n && <span className="api-dot" />}
-                </button>
-              ))}
-            </div>
-            <div className="api-req-body">
-              {sub === "params" && (
-                <div className="api-scroll">
-                  <div className="api-section-title">{t("api.req.query")}</div>
-                  <KvTable rows={queryRows} newRow={() => ({ type: "query" as const })} onChange={(rows) => setParams([...rows, ...pathRows])} description bulk readOnly={ro} />
-                  <div className="api-section-title">{t("api.req.pathParams")}</div>
-                  <KvTable rows={pathRows} onChange={(rows) => setParams([...queryRows, ...rows])} fixedNames noToggle description readOnly={ro} emptyHint={t("api.req.pathHint")} />
-                </div>
-              )}
-              {sub === "headers" && (
-                <div className="api-scroll">
-                  <KvTable rows={headers} onChange={(rows) => setHttp("headers", rows.length ? rows : undefined)} suggestions={COMMON_HEADERS} description bulk readOnly={ro} />
-                </div>
-              )}
-              {sub === "body" && <BodyEditor body={http.body} onChange={(b) => setHttp("body", b)} readOnly={ro} />}
-              {sub === "auth" && (
-                <div className="api-scroll">
-                  <AuthEditor auth={http.auth} onChange={(a) => setHttp("auth", a)} allowInherit inherited={inherited} readOnly={ro} filePath={path} />
-                </div>
-              )}
-              {sub === "vars" && (
-                <div className="api-scroll">
-                  <div className="api-section-title">{t("api.vars.request")}</div>
-                  <VariablesTable rows={list<KvRow>(runtime.variables)} onChange={(rows) => setRuntime("variables", rows)} readOnly={ro} />
-                  <div className="api-section-title">{t("api.vars.postResponse")}</div>
-                  <div className="api-muted api-section-hint">{t("api.vars.postResponseHint")}</div>
-                  <KvTable<ActionRow>
-                    rows={actionRows(runtime.actions)}
-                    onChange={(rows) => setRuntime("actions", actionsFromRows(runtime.actions, rows))}
-                    namePlaceholder={t("api.vars.varName")}
-                    valuePlaceholder="res.body.id"
-                    readOnly={ro}
-                  />
-                </div>
-              )}
-              {sub === "assert" && (
-                <div className="api-scroll">
-                  <AssertTable rows={assertions} onChange={(rows) => setRuntime("assertions", rows)} readOnly={ro} />
-                </div>
-              )}
-              {sub === "script" && <ScriptsEditor scripts={runtime.scripts} onChange={(s) => setRuntime("scripts", s)} readOnly={ro} />}
-              {sub === "settings" && (
-                <div className="api-scroll api-settings">
-                  <label className="checkbox-row">
-                    <input type="checkbox" disabled={ro} checked={settings.encodeUrl !== false} onChange={(e) => setSetting("encodeUrl", e.target.checked)} />
-                    <span>{t("api.settings.encodeUrl")}</span>
-                  </label>
-                  <label className="checkbox-row">
-                    <input type="checkbox" disabled={ro} checked={settings.followRedirects !== false} onChange={(e) => setSetting("followRedirects", e.target.checked)} />
-                    <span>{t("api.settings.followRedirects")}</span>
-                  </label>
-                  <div className="api-form-row">
-                    <span className="api-form-label">{t("api.settings.maxRedirects")}</span>
-                    <input className="text-input api-num" type="number" min={0} disabled={ro} value={typeof settings.maxRedirects === "number" ? settings.maxRedirects : 5} onChange={(e) => setSetting("maxRedirects", Math.max(0, Number(e.target.value) || 0))} />
+        <div className="api-gql-main">
+          <div ref={box} className={`api-split ${horizontal ? "horizontal" : "vertical"}`}>
+            <div className="api-req" style={{ flexBasis: `${split * 100}%` }}>
+              <div className="api-subtabs">
+                {subTabs.map(([k, label, n]) => (
+                  <button key={k} type="button" className={`api-subtab ${sub === k ? "active" : ""}`} onClick={() => setSub(k)}>
+                    {label}
+                    {typeof n === "number" ? n > 0 && <span className="api-count">{n}</span> : n && <span className="api-dot" />}
+                  </button>
+                ))}
+              </div>
+              <div className="api-req-body">
+                {sub === "query" && gql && (
+                  <Suspense fallback={<Loader2 size={14} className="spin" />}>
+                    <GraphqlQueryPanel
+                      query={gqlQuery}
+                      variables={gqlVariables}
+                      onQuery={(text) => setGqlBody("query", text)}
+                      onVariables={(text) => setGqlBody("variables", text)}
+                      readOnly={ro}
+                      vars={vars}
+                      schema={schema}
+                      operation={operation}
+                      onOperation={setOperation}
+                      onOperations={setOps}
+                      onShowInDocs={showInDocs}
+                      toast={pane.toast}
+                    />
+                  </Suspense>
+                )}
+                {sub === "params" && (
+                  <div className="api-scroll">
+                    <div className="api-section-title">{t("api.req.query")}</div>
+                    <KvTable rows={queryRows} newRow={() => ({ type: "query" as const })} onChange={(rows) => setParams([...rows, ...pathRows])} description bulk readOnly={ro} />
+                    <div className="api-section-title">{t("api.req.pathParams")}</div>
+                    <KvTable rows={pathRows} onChange={(rows) => setParams([...queryRows, ...rows])} fixedNames noToggle description readOnly={ro} emptyHint={t("api.req.pathHint")} />
                   </div>
-                  <label className="checkbox-row">
-                    <input type="checkbox" disabled={ro} checked={settings.forwardAuthorizationHeader !== false} onChange={(e) => setSetting("forwardAuthorizationHeader", e.target.checked)} />
-                    <span>{t("api.settings.forwardAuth")}</span>
-                  </label>
-                  <div className="api-form-row">
-                    <span className="api-form-label">{t("api.settings.timeout")}</span>
-                    <input className="text-input api-num" type="number" min={0} disabled={ro} value={typeof settings.timeout === "number" ? settings.timeout : 0} onChange={(e) => setSetting("timeout", Math.max(0, Number(e.target.value) || 0))} />
-                    <span className="api-muted">{t("api.settings.timeoutHint")}</span>
+                )}
+                {sub === "headers" && (
+                  <div className="api-scroll">
+                    <KvTable rows={headers} onChange={(rows) => setHttp("headers", rows.length ? rows : undefined)} suggestions={COMMON_HEADERS} description bulk readOnly={ro} />
                   </div>
-                  <div className="api-form-row">
-                    <span className="api-form-label">{t("api.settings.httpVersion")}</span>
-                    <select className="text-input api-num" disabled={ro} value={str(settings.httpVersion) || "auto"} onChange={(e) => setSetting("httpVersion", e.target.value === "auto" && settings.httpVersion === undefined ? undefined : e.target.value)}>
-                      <option value="auto">{t("api.settings.auto")}</option>
-                      <option value="1.1">HTTP/1.1</option>
-                      <option value="2">HTTP/2</option>
-                      {str(settings.httpVersion) === "inherit" && <option value="inherit">inherit</option>}
-                    </select>
+                )}
+                {sub === "body" && <BodyEditor body={http.body} onChange={(b) => setHttp("body", b)} readOnly={ro} />}
+                {sub === "auth" && (
+                  <div className="api-scroll">
+                    <AuthEditor auth={http.auth} onChange={(a) => setHttp("auth", a)} allowInherit inherited={inherited} readOnly={ro} filePath={path} />
                   </div>
-                  <div className="api-form-row">
-                    <span className="api-form-label">{t("api.settings.omitHeaders")}</span>
-                    <input
-                      className="text-input"
-                      disabled={ro}
-                      placeholder="User-Agent, Accept-Encoding"
-                      key={`omit:${list<string>(settings.omitHeaders).join(",")}`}
-                      defaultValue={list<string>(settings.omitHeaders).join(", ")}
-                      onBlur={(e) => {
-                        const names = e.target.value.split(",").map((s) => s.trim()).filter(Boolean);
-                        setSetting("omitHeaders", names.length ? names : undefined);
-                      }}
+                )}
+                {sub === "vars" && (
+                  <div className="api-scroll">
+                    <div className="api-section-title">{t("api.vars.request")}</div>
+                    <VariablesTable rows={list<KvRow>(runtime.variables)} onChange={(rows) => setRuntime("variables", rows)} readOnly={ro} />
+                    <div className="api-section-title">{t("api.vars.postResponse")}</div>
+                    <div className="api-muted api-section-hint">{t("api.vars.postResponseHint")}</div>
+                    <KvTable<ActionRow>
+                      rows={actionRows(runtime.actions)}
+                      onChange={(rows) => setRuntime("actions", actionsFromRows(runtime.actions, rows))}
+                      namePlaceholder={t("api.vars.varName")}
+                      valuePlaceholder="res.body.id"
+                      readOnly={ro}
                     />
                   </div>
-                  <div className="api-form-row">
-                    <span className="api-form-label">{t("api.settings.tags")}</span>
-                    <input
-                      className="text-input"
-                      disabled={ro}
-                      placeholder="smoke, users"
-                      key={`tags:${tags.join(",")}`}
-                      defaultValue={tags.join(", ")}
-                      onBlur={(e) => {
-                        const next = e.target.value.split(",").map((s) => s.trim()).filter(Boolean);
-                        update((x) => setList(x, ["info", "tags"], next));
-                      }}
-                    />
+                )}
+                {sub === "assert" && (
+                  <div className="api-scroll">
+                    <AssertTable rows={assertions} onChange={(rows) => setRuntime("assertions", rows)} readOnly={ro} />
                   </div>
-                </div>
+                )}
+                {sub === "script" && <ScriptsEditor scripts={runtime.scripts} onChange={(s) => setRuntime("scripts", s)} readOnly={ro} />}
+                {sub === "settings" && (
+                  <div className="api-scroll api-settings">
+                    <label className="checkbox-row">
+                      <input type="checkbox" disabled={ro} checked={settings.encodeUrl !== false} onChange={(e) => setSetting("encodeUrl", e.target.checked)} />
+                      <span>{t("api.settings.encodeUrl")}</span>
+                    </label>
+                    <label className="checkbox-row">
+                      <input type="checkbox" disabled={ro} checked={settings.followRedirects !== false} onChange={(e) => setSetting("followRedirects", e.target.checked)} />
+                      <span>{t("api.settings.followRedirects")}</span>
+                    </label>
+                    <div className="api-form-row">
+                      <span className="api-form-label">{t("api.settings.maxRedirects")}</span>
+                      <input className="text-input api-num" type="number" min={0} disabled={ro} value={typeof settings.maxRedirects === "number" ? settings.maxRedirects : 5} onChange={(e) => setSetting("maxRedirects", Math.max(0, Number(e.target.value) || 0))} />
+                    </div>
+                    <label className="checkbox-row">
+                      <input type="checkbox" disabled={ro} checked={settings.forwardAuthorizationHeader !== false} onChange={(e) => setSetting("forwardAuthorizationHeader", e.target.checked)} />
+                      <span>{t("api.settings.forwardAuth")}</span>
+                    </label>
+                    <div className="api-form-row">
+                      <span className="api-form-label">{t("api.settings.timeout")}</span>
+                      <input className="text-input api-num" type="number" min={0} disabled={ro} value={typeof settings.timeout === "number" ? settings.timeout : 0} onChange={(e) => setSetting("timeout", Math.max(0, Number(e.target.value) || 0))} />
+                      <span className="api-muted">{t("api.settings.timeoutHint")}</span>
+                    </div>
+                    <div className="api-form-row">
+                      <span className="api-form-label">{t("api.settings.httpVersion")}</span>
+                      <select className="text-input api-num" disabled={ro} value={str(settings.httpVersion) || "auto"} onChange={(e) => setSetting("httpVersion", e.target.value === "auto" && settings.httpVersion === undefined ? undefined : e.target.value)}>
+                        <option value="auto">{t("api.settings.auto")}</option>
+                        <option value="1.1">HTTP/1.1</option>
+                        <option value="2">HTTP/2</option>
+                        {str(settings.httpVersion) === "inherit" && <option value="inherit">inherit</option>}
+                      </select>
+                    </div>
+                    <div className="api-form-row">
+                      <span className="api-form-label">{t("api.settings.omitHeaders")}</span>
+                      <input
+                        className="text-input"
+                        disabled={ro}
+                        placeholder="User-Agent, Accept-Encoding"
+                        key={`omit:${list<string>(settings.omitHeaders).join(",")}`}
+                        defaultValue={list<string>(settings.omitHeaders).join(", ")}
+                        onBlur={(e) => {
+                          const names = e.target.value.split(",").map((s) => s.trim()).filter(Boolean);
+                          setSetting("omitHeaders", names.length ? names : undefined);
+                        }}
+                      />
+                    </div>
+                    <div className="api-form-row">
+                      <span className="api-form-label">{t("api.settings.tags")}</span>
+                      <input
+                        className="text-input"
+                        disabled={ro}
+                        placeholder="smoke, users"
+                        key={`tags:${tags.join(",")}`}
+                        defaultValue={tags.join(", ")}
+                        onBlur={(e) => {
+                          const next = e.target.value.split(",").map((s) => s.trim()).filter(Boolean);
+                          update((x) => setList(x, ["info", "tags"], next));
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+                {sub === "docs" && <DocsEditor value={str(doc.docs)} onChange={(text) => update((x) => setIn(x, ["docs"], text.trim() ? text : undefined))} readOnly={ro} />}
+                {sub === "examples" && <ExamplesList examples={examples} onChange={(next) => update((x) => setList(x, ["examples"], next))} readOnly={ro} />}
+              </div>
+            </div>
+            <div className="api-splitter" onMouseDown={startDrag} />
+            <div className="api-resp-pane">
+              {respMode === "subscription" ? (
+                <SubscriptionView sub={subscription} />
+              ) : (
+                <ResponseView result={result} sending={Boolean(sending)} onCancel={cancel} live={sender.live} error={sender.error} onSaveExample={ro || gql ? undefined : saveExample} />
               )}
-              {sub === "docs" && <DocsEditor value={str(doc.docs)} onChange={(text) => update((x) => setIn(x, ["docs"], text.trim() ? text : undefined))} readOnly={ro} />}
-              {sub === "examples" && <ExamplesList examples={examples} onChange={(next) => update((x) => setList(x, ["examples"], next))} readOnly={ro} />}
             </div>
           </div>
-          <div className="api-splitter" onMouseDown={startDrag} />
-          <div className="api-resp-pane">
-            <ResponseView result={result} sending={Boolean(sending)} onCancel={cancel} live={sender.live} error={sender.error} onSaveExample={ro ? undefined : saveExample} />
-          </div>
+          {gql && docsOpen && (
+            <div className="api-gql-docs-pane">
+              <Suspense fallback={<Loader2 size={14} className="spin" />}>
+                <GraphqlDocs
+                  schema={schema}
+                  target={docsTarget}
+                  loading={schemaLoading}
+                  error={schemaError}
+                  onFetch={() => void fetchSchema()}
+                  onLoadFile={(text) => void loadSchemaFile(text)}
+                  onClose={() => setDocsOpen(false)}
+                />
+              </Suspense>
+            </div>
+          )}
         </div>
       </div>
     </VarIndexContext.Provider>
+  );
+};
+
+/** What a GraphQL subscription received, live. */
+const SubscriptionView: React.FC<{ sub: GqlSubscription }> = ({ sub }) => {
+  const { t } = useTranslation();
+  const active = sub.state === "connecting" || sub.state === "subscribing" || sub.state === "open";
+  const bytes = sub.events.reduce((n, e) => n + e.data.length, 0);
+  return (
+    <div className="api-resp">
+      <div className="api-resp-bar">
+        <span className={`api-badge ${sub.state === "open" ? "api-badge-ok" : sub.state === "closed" && sub.ended && !/^1000\b/.test(sub.ended) ? "api-badge-danger" : ""}`}>
+          {active && <Loader2 size={11} className="spin" />} {t(`api.gql.state.${sub.state}`)}
+        </span>
+        {sub.ended && <span className="api-muted api-break">{sub.ended}</span>}
+        <span className="api-resp-meta">{t("api.sse.count", { count: sub.events.length + sub.dropped })}</span>
+        {bytes > 0 && <span className="api-muted">{formatBytes(bytes)}</span>}
+        <span className="api-spacer" />
+        {active && (
+          <button type="button" className="btn-danger btn-xs" onClick={sub.stop}>
+            <Square size={11} /> {t("api.gql.unsubscribe")}
+          </button>
+        )}
+      </div>
+      <div className="api-resp-body">
+        <SseEvents events={sub.events} dropped={sub.dropped} startedAt={sub.startedAt} streaming={sub.state === "open"} />
+      </div>
+    </div>
   );
 };
 

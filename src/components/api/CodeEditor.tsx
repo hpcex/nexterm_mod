@@ -20,7 +20,7 @@ import {
 } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { bracketMatching, defaultHighlightStyle, foldGutter, HighlightStyle, indentOnInput, syntaxHighlighting } from "@codemirror/language";
-import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
+import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, type CompletionContext, type CompletionResult, type CompletionSource } from "@codemirror/autocomplete";
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
 import { javascript } from "@codemirror/lang-javascript";
 import { json } from "@codemirror/lang-json";
@@ -28,7 +28,7 @@ import { tags } from "@lezer/highlight";
 import { completeVars, lookupVar, type VarIndex } from "../../utils/apiVars";
 import { VarCard } from "./VarInput";
 
-export type CodeLanguage = "json" | "javascript" | "xml" | "text" | "markdown";
+export type CodeLanguage = "json" | "javascript" | "xml" | "text" | "markdown" | "graphql";
 
 const highlight = HighlightStyle.define([
   { tag: tags.keyword, color: "var(--term-blue, #4e8cff)", fontWeight: "600" },
@@ -130,18 +130,31 @@ export interface CodeEditorProps {
   /** Wrap long lines (default on). */
   wrap?: boolean;
   className?: string;
+  /** More extensions (a language from a lazily loaded chunk, e.g. GraphQL); reconfigured on change. */
+  extensions?: Extension;
+  /**
+   * How the `{{var}}` completion is registered when the language brings its own completion
+   * (as language data, so both apply); by default it replaces the language's completion.
+   */
+  varCompletionVia?: (source: CompletionSource) => Extension;
 }
 
-export const CodeEditor: React.FC<CodeEditorProps> = ({ value, onChange, language, readOnly, placeholder, vars, lineNumbers: numbers = true, wrap = true, className }) => {
+export const CodeEditor: React.FC<CodeEditorProps> = ({ value, onChange, language, readOnly, placeholder, vars, lineNumbers: numbers = true, wrap = true, className, extensions, varCompletionVia }) => {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const langSlot = useRef(new Compartment());
   const roSlot = useRef(new Compartment());
   const varSlot = useRef(new Compartment());
+  const extSlot = useRef(new Compartment());
   const cb = useRef(onChange);
   cb.current = onChange;
 
-  const varExtensions = (): Extension => (vars ? [varHighlighter(vars), varHover(vars), autocompletion({ override: [varCompletion(vars)], activateOnTyping: true })] : autocompletion());
+  const varExtensions = (): Extension => {
+    if (!vars) return autocompletion();
+    const marks = [varHighlighter(vars), varHover(vars)];
+    if (varCompletionVia) return [...marks, varCompletionVia(varCompletion(vars)), autocompletion({ activateOnTyping: true })];
+    return [...marks, autocompletion({ override: [varCompletion(vars)], activateOnTyping: true })];
+  };
 
   useEffect(() => {
     if (!host.current) return;
@@ -165,6 +178,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({ value, onChange, languag
         langSlot.current.of(languageOf(language)),
         roSlot.current.of(EditorState.readOnly.of(Boolean(readOnly))),
         varSlot.current.of(varExtensions()),
+        extSlot.current.of(extensions ?? []),
         EditorView.updateListener.of((u) => {
           if (u.docChanged) cb.current?.(u.state.doc.toString());
         }),
@@ -191,6 +205,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({ value, onChange, languag
     view.current?.dispatch({ effects: varSlot.current.reconfigure(varExtensions()) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vars]);
+
+  useEffect(() => {
+    view.current?.dispatch({ effects: extSlot.current.reconfigure(extensions ?? []) });
+  }, [extensions]);
 
   // Text replaced from outside (format, reload, another variant).
   useEffect(() => {

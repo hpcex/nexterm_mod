@@ -1,12 +1,9 @@
-// The GraphQL request editor (OpenCollection `info.type: graphql`): not built yet; shows the
-// request file read-only. It receives `RequestEditorProps` (context.ts) like `HttpEditor`:
-// `tabId`, `path` (the request file, relative to the collection root; changes on rename),
-// `kind`, `visible` (hidden tabs stay mounted) and `onDirty`. Collection, environment, route
-// and host functions come from `useApiPane()`; `useApiDocument(path, onDirty)` loads, tracks and
-// saves the file; `useRequestVars(path, doc)` + `VarIndexContext` give `VarInput` /
-// `CodeEditor` their `{{var}}` highlighting.
+// The GraphQL request editor (OpenCollection `info.type: graphql`): the HTTP editor on the
+// request's `graphql` block, with a Query tab (cm6-graphql query editor with schema-based
+// completion and validation, operation picker, variables), schema docs from introspection or a
+// file, and subscriptions over WebSocket (graphql-transport-ws). See `HttpEditor.tsx`.
 import React from "react";
 import type { RequestEditorProps } from "./context";
-import { RequestStub } from "./RequestStub";
+import { HttpEditor } from "./HttpEditor";
 
-export const GraphqlEditor: React.FC<RequestEditorProps> = (props) => <RequestStub {...props} title="GraphQL" />;
+export const GraphqlEditor: React.FC<RequestEditorProps> = (props) => <HttpEditor {...props} kind="graphql" />;
