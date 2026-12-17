@@ -1,20 +1,38 @@
 // The response of a request: status, time and size, then Body (pretty / raw / preview / hex),
 // Headers, Cookies, Timeline, server-sent events, and the script results (tests, assertions,
-// console). While a response arrives its status and headers show first, events are listed live
-// and it can be stopped. Bodies are fetched as raw bytes (`api_response_body`); big ones only in
-// part, with "save as".
-import React, { useEffect, useMemo, useState } from "react";
+// console). While a response arrives its status and headers show first, then the text of a text
+// body as it comes in, or the server-sent events in the message log; it can be stopped, and an
+// event stream can reconnect by itself. Bodies are fetched as raw bytes (`api_response_body`) and
+// decoded in the charset the backend detected; big ones only in part, with "save as".
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, BookmarkPlus, CheckCircle2, Copy, Download, Loader2, Square, XCircle } from "lucide-react";
+import { AlertTriangle, BookmarkPlus, CheckCircle2, Copy, Download, Loader2, RotateCw, Square, XCircle } from "lucide-react";
 import { apiBackend } from "../../services/apiBackend";
 import { backend } from "../../services/backend";
 import type { ApiLogEntry, ApiSendResult, ApiTestResult } from "../../types/api";
-import { filterLogs, LOG_PHASES, testCounts, type LiveResponse } from "../../utils/apiLive";
+import { filterLogs, liveLog, LOG_PHASES, testCounts, type LiveResponse } from "../../utils/apiLive";
 import { bodyKind, charsetOf, decodeText, formatBytes, formatMs, headerValue, hexRows, jsonFilter, responseCookies, sniffImage, statusClass, type BodyKind } from "../../utils/apiResponse";
 import { JsonTree } from "../JsonTree";
 import { JsonView } from "../JsonView";
-import { SseEvents } from "./SseEvents";
+import { MessageLog } from "./MessageLog";
 import { TimelineView } from "./TimelineView";
+import "../../styles/api-view.css";
+
+/** Text shown while a text body arrives (as in `src-tauri/src/api/live.rs`). */
+const LIVE_BODY_LIMIT = 2 * 1024 * 1024;
+
+/** Reconnecting an event stream (`useSender`). */
+export interface SseControls {
+  /** Reconnect when the stream ends or drops. */
+  auto: boolean;
+  setAuto: (on: boolean) => void;
+  /** A reconnect is waiting: when it fires (Unix ms) and its attempt number. */
+  pending: { at: number; attempt: number } | null;
+  /** Gave up after this many attempts without events (0: did not). */
+  gaveUp: number;
+  reconnectNow: () => void;
+  cancel: () => void;
+}
 
 /** Bytes fetched for the viewer; bigger bodies show this much and offer "save as". */
 const VIEW_LIMIT = 4 * 1024 * 1024;
@@ -41,18 +59,24 @@ export interface ResponseViewProps {
   body?: Uint8Array<ArrayBuffer> | null;
   /** The body is only the start of the response (history keeps a part). */
   bodyTruncated?: boolean;
+  /** Reconnecting of event streams (live responses only). */
+  sse?: SseControls;
 }
 
-export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onCancel, live, error, onSaveExample, body, bodyTruncated }) => {
+export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onCancel, live, error, onSaveExample, body, bodyTruncated, sse }) => {
   const { t } = useTranslation();
   const [tab, setTab] = useState<Tab>("body");
   const [view, setView] = useState<BodyView>("pretty");
   const [bytes, setBytes] = useState<Uint8Array<ArrayBuffer> | null>(null);
   const [loadError, setLoadError] = useState("");
   const [filter, setFilter] = useState("");
+  const [liveTab, setLiveTab] = useState<"body" | "headers">("body");
   const summary = result?.summary;
   const contentType = headerValue(summary?.headers, "content-type");
   const events = live?.sse ? live : null;
+  const eventLog = useMemo(() => (events ? liveLog(events) : null), [events]);
+  // The backend's charset (BOM, Content-Type, the document's declaration or a guess such as GBK).
+  const charset = result?.charset?.name ?? charsetOf(contentType);
 
   // Fetch the body of each new response.
   useEffect(() => {
@@ -75,7 +99,7 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
   }, [result, summary, body]);
 
   const kind: BodyKind = useMemo(() => (bytes ? bodyKind(contentType, bytes) : "empty"), [bytes, contentType]);
-  const text = useMemo(() => (bytes && kind !== "binary" && kind !== "image" ? decodeText(bytes, charsetOf(contentType)) : ""), [bytes, kind, contentType]);
+  const text = useMemo(() => (bytes && kind !== "binary" && kind !== "image" ? decodeText(bytes, charset) : ""), [bytes, kind, charset]);
   const parsed = useMemo(() => {
     if (kind !== "json" || !text) return { ok: false as const };
     try {
@@ -147,36 +171,80 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
     }
   };
 
-  if (sending && live?.status !== undefined) {
-    // Status and headers arrived; the body (or an event stream) is still coming.
+  const reconnectToggle = sse && (
+    <label className="api-sse-auto" title={t("api.view.sse.autoReconnectHint")}>
+      <input type="checkbox" checked={sse.auto} onChange={(e) => sse.setAuto(e.target.checked)} /> {t("api.view.sse.autoReconnect")}
+    </label>
+  );
+
+  if (sending && live && (live.status !== undefined || live.reconnecting)) {
+    // Status and headers arrived (or a stream is reconnecting); the body or events are still coming.
+    const headersTable = (
+      <table className="api-table">
+        <tbody>
+          {live.headers.map(([k, v], i) => (
+            <tr key={i}>
+              <td className="api-table-key">{k}</td>
+              <td className="api-break">{v}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    );
     return (
       <div className="api-resp">
         <div className="api-resp-bar">
-          <span className={`api-status api-status-${statusClass(live.status)}`}>{live.status}</span>
+          {live.status !== undefined ? (
+            <span className={`api-status api-status-${statusClass(live.status)}`}>{live.status}</span>
+          ) : (
+            <span className="api-status api-status-none">
+              <RotateCw size={11} />
+            </span>
+          )}
           <span className="api-resp-meta api-muted">
-            <Loader2 size={12} className="spin" /> {t("api.resp.receiving")} {live.received > 0 && formatBytes(live.received)}
+            <Loader2 size={12} className="spin" />{" "}
+            {live.status === undefined && live.reconnecting ? t("api.view.sse.reconnecting", { attempt: live.reconnecting }) : t("api.resp.receiving")}{" "}
+            {live.received > 0 && formatBytes(live.received)}
           </span>
           <span className="api-spacer" />
+          {live.sse && reconnectToggle}
           <button type="button" className="btn-danger btn-xs" onClick={onCancel} title={t("api.resp.stopHint")}>
             <Square size={11} /> {t("api.resp.stop")}
           </button>
         </div>
-        <div className="api-resp-body">
-          {live.sse ? (
-            <SseEvents events={live.events} dropped={live.dropped} startedAt={live.startedAt} streaming />
-          ) : (
-            <table className="api-table">
-              <tbody>
-                {live.headers.map(([k, v], i) => (
-                  <tr key={i}>
-                    <td className="api-table-key">{k}</td>
-                    <td className="api-break">{v}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
+        {live.sse ? (
+          <div className="api-resp-body api-resp-log">
+            <MessageLog log={liveLog(live)} emptyHint={t("api.sse.waiting")} exportName="events" receiveOnly />
+          </div>
+        ) : (
+          <>
+            <div className="api-subtabs">
+              {(["body", "headers"] as const).map((k) => (
+                <button key={k} type="button" className={`api-subtab ${liveTab === k ? "active" : ""}`} onClick={() => setLiveTab(k)}>
+                  {t(`api.view.live.${k}`)}
+                  {k === "headers" && <span className="api-count">{live.headers.length}</span>}
+                </button>
+              ))}
+            </div>
+            <div className="api-resp-body">
+              {liveTab === "headers" ? (
+                headersTable
+              ) : live.text ? (
+                <>
+                  {live.textCut && (
+                    <div className="api-warn-strip">
+                      <AlertTriangle size={13} />
+                      <span>{t("api.view.live.cut", { size: formatBytes(LIVE_BODY_LIMIT) })}</span>
+                    </div>
+                  )}
+                  <LiveText text={live.text} />
+                </>
+              ) : (
+                <div className="api-empty-hint">{live.received > 0 ? t("api.view.live.binary") : t("api.view.live.waiting")}</div>
+              )}
+            </div>
+          </>
+        )}
       </div>
     );
   }
@@ -212,7 +280,7 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
 
   const bodyTabs: BodyView[] = ["pretty", "raw", "preview", "hex"];
   const tabs: [Tab, string, number?][] = [];
-  if (events?.events.length) tabs.push(["events", t("api.resp.tab.events"), events.events.length + events.dropped]);
+  if (events?.events.length) tabs.push(["events", t("api.resp.tab.events"), events.eventCount]);
   tabs.push(
     ["body", t("api.resp.tab.body")],
     ["headers", t("api.resp.tab.headers"), summary.headers.length],
@@ -243,6 +311,14 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
           {summary.wireSize !== summary.bodySize && summary.wireSize > 0 && <span className="api-muted"> / {formatBytes(summary.wireSize)}</span>}
         </span>
         {summary.httpVersion && <span className="api-badge">{summary.httpVersion}</span>}
+        {charset && text && !/^utf-?8$/i.test(charset) && (
+          <span
+            className="api-badge api-charset"
+            title={result.charset?.source ? t("api.view.charset.hint", { name: charset, source: t(`api.view.charset.source.${result.charset.source}`) }) : charset}
+          >
+            {t("api.view.charset.label", { name: charset })}
+          </span>
+        )}
         {summary.aborted && (
           <span className="api-badge" title={t("api.resp.abortedHint")}>
             {t("api.resp.aborted")}
@@ -294,7 +370,25 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
           <pre>{summary.error}</pre>
         </div>
       )}
-      {(summary.status !== undefined || summary.timeline.length > 0) && (
+      {sse && events && (sse.pending || sse.gaveUp > 0) && (
+        <div className="api-warn-strip api-sse-strip">
+          <RotateCw size={13} />
+          {sse.pending ? (
+            <>
+              <Countdown at={sse.pending.at} render={(seconds) => t("api.view.sse.reconnectIn", { seconds, attempt: sse.pending!.attempt })} />
+              <button type="button" className="btn-ghost btn-xs" onClick={sse.reconnectNow}>
+                {t("api.view.sse.reconnectNow")}
+              </button>
+              <button type="button" className="btn-ghost btn-xs" onClick={sse.cancel}>
+                {t("api.view.sse.cancelReconnect")}
+              </button>
+            </>
+          ) : (
+            <span>{t("api.view.sse.gaveUp", { count: sse.gaveUp })}</span>
+          )}
+        </div>
+      )}
+      {(summary.status !== undefined || summary.timeline.length > 0 || Boolean(events?.events.length)) && (
         <>
           <div className="api-subtabs">
             {tabs.map(([k, label, n]) => (
@@ -315,9 +409,15 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
                 </div>
               </>
             )}
+            {tab === "events" && sse && (
+              <>
+                <span className="api-spacer" />
+                {reconnectToggle}
+              </>
+            )}
           </div>
-          <div className="api-resp-body">
-            {tab === "events" && events && <SseEvents events={events.events} dropped={events.dropped} startedAt={events.startedAt} streaming={false} />}
+          <div className={`api-resp-body ${tab === "events" ? "api-resp-log" : ""}`}>
+            {tab === "events" && eventLog && <MessageLog log={eventLog} emptyHint={t("api.sse.none")} exportName="events" receiveOnly />}
             {tab === "body" && (
               <>
                 {(partial || result.spilled) && (
@@ -516,6 +616,52 @@ const TestRow: React.FC<{ name: string; passed: boolean; error?: string; mono?: 
     {error && <span className="api-test-error">{error}</span>}
   </div>
 );
+
+/**
+ * Body text as it arrives: only what is new is appended (a text node per update, not the whole
+ * text again), and the view follows the end unless the user scrolled up.
+ */
+const LiveText: React.FC<{ text: string }> = ({ text }) => {
+  const box = useRef<HTMLDivElement>(null);
+  const pre = useRef<HTMLPreElement>(null);
+  const shown = useRef(0);
+  const follow = useRef(true);
+  useLayoutEffect(() => {
+    const el = pre.current;
+    if (!el) return;
+    if (text.length < shown.current) {
+      el.textContent = "";
+      shown.current = 0;
+    }
+    if (text.length > shown.current) {
+      el.appendChild(document.createTextNode(text.slice(shown.current)));
+      shown.current = text.length;
+    }
+    if (follow.current && box.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [text]);
+  return (
+    <div
+      ref={box}
+      className="api-live-text"
+      onScroll={(e) => {
+        const el = e.currentTarget;
+        follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+      }}
+    >
+      <pre ref={pre} className="api-raw" />
+    </div>
+  );
+};
+
+/** Seconds left until `at`, ticking. */
+const Countdown: React.FC<{ at: number; render: (seconds: number) => string }> = ({ at, render }) => {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const h = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(h);
+  }, [at]);
+  return <span>{render(Math.max(0, Math.ceil((at - now) / 1000)))}</span>;
+};
 
 function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

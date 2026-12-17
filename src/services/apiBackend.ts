@@ -35,12 +35,29 @@ import type {
   ApiVariable,
 } from "../types/api";
 import type { ImportedCollection, ImportFile } from "../utils/apiImport/types";
+import { createAcker, unpackBatch } from "../utils/apiFlow";
 
 const tauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (!tauri()) return Promise.reject(new Error("Browser preview mode"));
   return invoke<T>(cmd, args);
+}
+
+const streamAck = (id: string, seq: number) => void call<void>("api_stream_ack", { id, seq }).catch(() => undefined);
+
+/**
+ * The channel of a gRPC call / WebSocket connection: unpacks the backend's batches into single
+ * events, reports skipped runs, and acknowledges handled batches (`utils/apiFlow.ts`) once the
+ * stream's id is known.
+ */
+function streamChannel<E>(onEvent: (e: E) => void, onSkipped?: (count: number) => void) {
+  const acker = createAcker(streamAck);
+  const channel = new Channel<unknown>((msg) => {
+    const seq = unpackBatch(msg as E, onEvent, onSkipped);
+    if (seq !== undefined) acker.saw(seq);
+  });
+  return { channel, acker };
 }
 
 export type ApiCreateKind = "http" | "graphql" | "grpc" | "websocket" | "folder";
@@ -83,6 +100,8 @@ export const apiBackend = {
   send: (instanceId: string, args: ApiSendArgs, onEvent?: (e: ApiSendEvent) => void) =>
     call<ApiSendResult>("api_send", { instanceId, args: { requestId: "", ...args }, events: new Channel<ApiSendEvent>(onEvent ?? (() => undefined)) }),
   cancel: (instanceId: string, requestId?: string) => call<void>("api_cancel", { instanceId, requestId: requestId ?? null }),
+  /** Server-sent events up to `seq` of request `requestId` were handled (flow control). */
+  streamAck,
   /** Part of a response body. */
   responseBody: (responseId: string, offset: number, length: number) => call<ArrayBuffer>("api_response_body", { responseId, offset, length }),
   saveResponse: (responseId: string, path: string) => call<void>("api_response_save", { responseId, path }),
@@ -101,16 +120,28 @@ export const apiBackend = {
   /** Example input message and JSON schema of a method's input type (after `grpcDescribe`). */
   grpcTemplate: (instanceId: string, path: string, method: string) =>
     call<{ inputType: string; outputType: string; example: unknown; schema: unknown }>("api_grpc_template", { instanceId, path, method }),
-  /** Starts a call; `onEvent` gets its events and the results of the request's gRPC hooks (`script`). */
-  grpcStart: (instanceId: string, args: ApiSendArgs, onEvent: (e: ApiGrpcCallEvent) => void) =>
-    call<{ id: string }>("api_grpc_start", { instanceId, args, events: new Channel<ApiGrpcCallEvent>(onEvent) }),
+  /**
+   * Starts a call; `onEvent` gets its events and the results of the request's gRPC hooks
+   * (`script`). `onSkipped`: messages the backend left out while this window was behind (flow control).
+   */
+  grpcStart: async (instanceId: string, args: ApiSendArgs, onEvent: (e: ApiGrpcCallEvent) => void, onSkipped?: (count: number) => void) => {
+    const { channel, acker } = streamChannel(onEvent, onSkipped);
+    const r = await call<{ id: string }>("api_grpc_start", { instanceId, args, events: channel });
+    acker.bind(r.id);
+    return r;
+  },
   /** Sends one message (JSON text, `{{vars}}` filled in; Before Message Send runs first); unary / server-streaming calls take exactly one. */
   grpcSend: (id: string, message: string) => call<ApiSent>("api_grpc_send", { id, message }),
   grpcEnd: (id: string) => call<void>("api_grpc_end", { id }),
   grpcCancel: (id: string) => call<void>("api_grpc_cancel", { id }),
   // ---- WebSocket
-  wsConnect: (instanceId: string, args: ApiSendArgs, onEvent: (e: ApiWsEvent) => void) =>
-    call<{ id: string; info: ApiWsConnectInfo }>("api_ws_connect", { instanceId, args, events: new Channel<ApiWsEvent>(onEvent) }),
+  /** `onSkipped`: messages the backend left out while this window was behind (flow control). */
+  wsConnect: async (instanceId: string, args: ApiSendArgs, onEvent: (e: ApiWsEvent) => void, onSkipped?: (count: number) => void) => {
+    const { channel, acker } = streamChannel(onEvent, onSkipped);
+    const r = await call<{ id: string; info: ApiWsConnectInfo }>("api_ws_connect", { instanceId, args, events: channel });
+    acker.bind(r.id);
+    return r;
+  },
   /** `kind`: text / json / xml, or binary with base64 `data`. */
   wsSend: (id: string, kind: "text" | "json" | "xml" | "binary", data: string) => call<ApiSent>("api_ws_send", { id, kind, data }),
   wsPing: (id: string) => call<void>("api_ws_ping", { id }),

@@ -63,6 +63,8 @@ export interface ApiPaneContextValue {
   showExport: () => void;
   /** "Save to another collection" for a request (`item`: its unsaved edits). */
   showCopyTo?: (path: string, item?: Record<string, unknown>) => void;
+  /** The pane's console (requests sent and script output, `ApiConsole.tsx`). */
+  console?: import("../../utils/apiConsole").ConsoleStore;
 }
 
 export const ApiPaneContext = createContext<ApiPaneContextValue | null>(null);

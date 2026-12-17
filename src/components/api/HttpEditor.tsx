@@ -32,7 +32,7 @@ import { useRequestVars } from "./useRequestVars";
 import { useSender } from "./useSender";
 import { VarInput } from "./VarInput";
 import { ValueVariants } from "./ValueVariants";
-import { SseEvents } from "./SseEvents";
+import { MessageLog } from "./MessageLog";
 import { useGqlSubscription, type GqlSubscription } from "./useGqlSubscription";
 import type { GqlOperation } from "../../utils/apiGraphql";
 import { formatBytes } from "../../utils/apiResponse";
@@ -613,7 +613,7 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, kind, vi
               {respMode === "subscription" ? (
                 <SubscriptionView sub={subscription} />
               ) : (
-                <ResponseView result={result} sending={Boolean(sending)} onCancel={cancel} live={sender.live} error={sender.error} onSaveExample={ro || gql ? undefined : saveExample} />
+                <ResponseView result={result} sending={Boolean(sending)} onCancel={cancel} live={sender.live} error={sender.error} onSaveExample={ro || gql ? undefined : saveExample} sse={sender.sse} />
               )}
             </div>
           </div>
@@ -638,11 +638,11 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, kind, vi
   );
 };
 
-/** What a GraphQL subscription received, live. */
+/** What a GraphQL subscription sent and received, live, in the shared message log. */
 const SubscriptionView: React.FC<{ sub: GqlSubscription }> = ({ sub }) => {
   const { t } = useTranslation();
   const active = sub.state === "connecting" || sub.state === "subscribing" || sub.state === "open";
-  const bytes = sub.events.reduce((n, e) => n + e.data.length, 0);
+  const bytes = sub.log.entries.reduce((n, e) => n + (e.kind === "received" ? (e.size ?? 0) : 0), 0);
   return (
     <div className="api-resp">
       <div className="api-resp-bar">
@@ -650,7 +650,7 @@ const SubscriptionView: React.FC<{ sub: GqlSubscription }> = ({ sub }) => {
           {active && <Loader2 size={11} className="spin" />} {t(`api.gql.state.${sub.state}`)}
         </span>
         {sub.ended && <span className="api-muted api-break">{sub.ended}</span>}
-        <span className="api-resp-meta">{t("api.sse.count", { count: sub.events.length + sub.dropped })}</span>
+        <span className="api-resp-meta">{t("api.sse.count", { count: sub.log.received })}</span>
         {bytes > 0 && <span className="api-muted">{formatBytes(bytes)}</span>}
         <span className="api-spacer" />
         {active && (
@@ -659,8 +659,8 @@ const SubscriptionView: React.FC<{ sub: GqlSubscription }> = ({ sub }) => {
           </button>
         )}
       </div>
-      <div className="api-resp-body">
-        <SseEvents events={sub.events} dropped={sub.dropped} startedAt={sub.startedAt} streaming={sub.state === "open"} />
+      <div className="api-resp-body api-resp-log">
+        <MessageLog log={sub.log} onClear={sub.clear} emptyHint={sub.state === "open" ? t("api.sse.waiting") : t("api.sse.none")} exportName="subscription" />
       </div>
     </div>
   );

@@ -2719,6 +2719,7 @@ pub fn run() {
             api::links::api_prepare_command,
             api::links::api_mask_secrets,
             api::links::api_route_status,
+            api::flow::api_stream_ack,
             files_disconnect,
             transfer_enqueue,
             transfer_list,

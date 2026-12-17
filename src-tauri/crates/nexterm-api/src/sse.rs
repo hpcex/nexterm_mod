@@ -26,6 +26,8 @@ pub struct SseParser {
     has_data: bool,
     last_id: Option<String>,
     retry: Option<u64>,
+    /// The reconnection time the stream asked for last (kept; `retry` goes with one event).
+    reconnect: Option<u64>,
     bom_checked: bool,
 }
 
@@ -34,9 +36,16 @@ impl SseParser {
         Self::default()
     }
 
-    /// The last event ID seen (for `Last-Event-ID` when reconnecting).
+    /// The last event ID seen (for `Last-Event-ID` when reconnecting); `Some("")` after an
+    /// empty `id:` reset it.
     pub fn last_id(&self) -> Option<&str> {
         self.last_id.as_deref()
+    }
+
+    /// The reconnection time in milliseconds the stream set with `retry:` (even on a line with
+    /// no event after it).
+    pub fn retry(&self) -> Option<u64> {
+        self.reconnect
     }
 
     pub fn push(&mut self, chunk: &[u8]) -> Vec<SseEvent> {
@@ -111,8 +120,12 @@ impl SseParser {
                 }
             }
             "retry" => {
-                if let Ok(n) = value.parse::<u64>() {
-                    self.retry = Some(n);
+                // Only ASCII digits count (no sign, no spaces).
+                if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
+                    if let Ok(n) = value.parse::<u64>() {
+                        self.retry = Some(n);
+                        self.reconnect = Some(n);
+                    }
                 }
             }
             _ => {}
@@ -147,6 +160,18 @@ mod tests {
         assert_eq!(events[3].id.as_deref(), Some(""));
         assert!(is_event_stream("text/event-stream; charset=utf-8"));
         assert!(!is_event_stream("text/plain"));
+    }
+
+    #[test]
+    fn keeps_retry_and_id_for_reconnecting() {
+        let mut p = SseParser::new();
+        assert_eq!((p.retry(), p.last_id()), (None, None));
+        // `retry:` and `id:` count without an event after them; `+5` is not a number.
+        assert!(p.push(b"retry: 1500\nid: 41\n\nretry: +5\n\n").is_empty());
+        assert_eq!((p.retry(), p.last_id()), (Some(1500), Some("41")));
+        let ev = p.push(b"data: x\n\ndata: y\n\n");
+        assert_eq!((ev[0].retry, ev[1].retry), (Some(1500), None));
+        assert_eq!(p.retry(), Some(1500));
     }
 
     #[test]

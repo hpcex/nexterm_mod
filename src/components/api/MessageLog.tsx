@@ -1,10 +1,12 @@
-// The message log of a WebSocket connection or gRPC call: newest first, a text and direction
-// filter, copy and clear; a row opens to the message as a JSON tree / raw text / hex dump, or the
-// headers and status of an event. `useMessageLog` collects entries and renders them at most once
-// a frame, so a fast stream does not re-render the list per message.
+// The message log of a WebSocket connection, gRPC call, event stream (SSE) or GraphQL
+// subscription: newest first, a text, direction and event-name filter, pause (the list stays put
+// while new messages keep arriving), copy, export to a file (JSON Lines or text) and clear; a row
+// opens to the message as a JSON tree / raw text / hex dump, or the headers and status of an event.
+// `useMessageLog` collects entries and renders them at most once a frame, so a fast stream does
+// not re-render the list per message.
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertCircle, ArrowDown, ArrowUp, ChevronDown, ChevronRight, Circle, Copy, Search, Trash2 } from "lucide-react";
+import { AlertCircle, ArrowDown, ArrowUp, ChevronDown, ChevronRight, Circle, Copy, Download, Pause, Play, Search, Trash2 } from "lucide-react";
 import { backend } from "../../services/backend";
 import {
   appendLog,
@@ -13,15 +15,20 @@ import {
   EMPTY_LOG,
   entryCopyText,
   entryDirection,
+  entryNames,
   filterLog,
   formatClock,
+  logEntry,
+  logToJsonLines,
   logToText,
   MAX_LOG,
+  newerThan,
   parseJsonText,
   previewText,
   type LogEntry,
   type LogFilter,
   type LogKind,
+  type LogMarker,
   type LogState,
 } from "../../utils/apiMessages";
 import { formatBytes, hexRows } from "../../utils/apiResponse";
@@ -29,6 +36,17 @@ import { JsonTree } from "../JsonTree";
 import { JsonView } from "../JsonView";
 import { PairList } from "./MessageShared";
 import "../../styles/api-streams.css";
+import "../../styles/api-view.css";
+
+/** The text of a marker line (skipped messages, a reconnect, a completed subscription). */
+export function useMarkerText(): (m: LogMarker) => string {
+  const { t } = useTranslation();
+  return useCallback(
+    (m: LogMarker) =>
+      m.key === "reconnect" && m.lastId ? t("api.view.marker.reconnectWithId", { attempt: m.attempt, lastId: m.lastId }) : t(`api.view.marker.${m.key}`, { count: m.count, attempt: m.attempt }),
+    [t]
+  );
+}
 
 /** Bytes shown in a hex dump. */
 const HEX_LIMIT = 64 * 1024;
@@ -38,7 +56,8 @@ const TEXT_LIMIT = 1024 * 1024;
 /**
  * The log of a connection / call. `push(entries, now)`: `now` renders at once (state changes such
  * as close / trailers); otherwise entries are collected until the next frame. A minimized window
- * has no frames, so a long backlog is folded in without waiting for one.
+ * has no frames, so a long backlog is folded in without waiting for one. `skipped(count)` adds the
+ * marker for messages the backend left out (flow control).
  */
 export function useMessageLog() {
   const [log, setLog] = useState<LogState>(EMPTY_LOG);
@@ -64,26 +83,52 @@ export function useMessageLog() {
     buffer.current = [];
     setLog(EMPTY_LOG);
   }, []);
+  const skipped = useCallback((count: number) => push(logEntry({ kind: "info", text: "", marker: { key: "skipped", count } })), [push]);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
-  return { log, push, clear };
+  return { log, push, clear, skipped };
 }
 
 export interface MessageLogProps {
   log: LogState;
-  onClear: () => void;
+  /** Clears the log (no clear button without it). */
+  onClear?: () => void;
   /** Shown while the log is empty. */
   emptyHint: React.ReactNode;
   /** Shown above the list (status, error card ...). */
   head?: React.ReactNode;
+  /** File name (without extension) offered when exporting. */
+  exportName?: string;
+  /** Without the sent / received filter (streams that only receive). */
+  receiveOnly?: boolean;
 }
 
-export const MessageLog: React.FC<MessageLogProps> = ({ log, onClear, emptyHint, head }) => {
+export const MessageLog: React.FC<MessageLogProps> = ({ log, onClear, emptyHint, head, exportName = "messages", receiveOnly }) => {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
   const [dir, setDir] = useState<LogFilter>("all");
+  const [name, setName] = useState("");
   const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set());
-  const shown = useMemo(() => filterLog(log.entries, query, dir), [log.entries, query, dir]);
+  // Paused: the entries as they were when the user paused.
+  const [frozen, setFrozen] = useState<LogEntry[] | null>(null);
+  const [notice, setNotice] = useState("");
+  const entries = frozen ?? log.entries;
+  const waiting = frozen ? newerThan(log.entries, frozen) : 0;
+  const names = useMemo(() => entryNames(entries), [entries]);
+  const shown = useMemo(() => filterLog(entries, query, dir, name), [entries, query, dir, name]);
   const label = useCallback((k: LogKind) => t(`api.msg.kind.${k}`), [t]);
+  const markerText = useMarkerText();
+  useEffect(() => {
+    if (name && !names.includes(name)) setName("");
+  }, [name, names]);
+  // Cleared (or a new connection started): nothing to hold on to.
+  useEffect(() => {
+    if (frozen && !log.entries.length) setFrozen(null);
+  }, [frozen, log.entries.length]);
+  useEffect(() => {
+    if (!notice) return;
+    const h = setTimeout(() => setNotice(""), 4000);
+    return () => clearTimeout(h);
+  }, [notice]);
   const toggle = useCallback((id: number) => {
     setOpen((s) => {
       const n = new Set(s);
@@ -92,17 +137,38 @@ export const MessageLog: React.FC<MessageLogProps> = ({ log, onClear, emptyHint,
       return n;
     });
   }, []);
-  // Forget opened rows that were dropped or cleared.
+  // Forget opened rows that were dropped or cleared (a paused list keeps its rows).
   useEffect(() => {
     setOpen((s) => {
       if (!s.size) return s;
-      const ids = new Set(log.entries.map((e) => e.id));
+      const ids = new Set(entries.map((e) => e.id));
       const n = new Set([...s].filter((id) => ids.has(id)));
       return n.size === s.size ? s : n;
     });
-  }, [log.entries]);
+  }, [entries]);
 
-  const copyAll = () => void backend.writeClipboard(logToText([...shown].reverse(), label));
+  const copyAll = () => void backend.writeClipboard(logToText([...shown].reverse(), label, markerText));
+
+  const exportFile = async () => {
+    const path = await backend.pickSavePath(t("api.msg.log.exportTitle"), `${exportName}.jsonl`, [
+      { name: t("api.msg.log.jsonl"), extensions: ["jsonl"] },
+      { name: t("api.msg.log.text"), extensions: ["txt", "log"] },
+    ]);
+    if (!path) return;
+    const oldestFirst = [...shown].reverse();
+    const content = /\.(txt|log)$/i.test(path) ? logToText(oldestFirst, label, markerText) : logToJsonLines(oldestFirst);
+    try {
+      await backend.writeTextFile(path, `${content}\n`);
+      setNotice(t("api.msg.log.exported"));
+    } catch (e) {
+      setNotice(t("api.msg.log.exportFailed", { error: String(e) }));
+    }
+  };
+
+  const clear = () => {
+    setFrozen(null);
+    onClear?.();
+  };
 
   return (
     <div className="api-msg-log">
@@ -112,31 +178,80 @@ export const MessageLog: React.FC<MessageLogProps> = ({ log, onClear, emptyHint,
           <Search size={12} />
           <input className="text-input" placeholder={t("api.msg.log.filter")} value={query} spellCheck={false} onChange={(e) => setQuery(e.target.value)} />
         </span>
-        <div className="api-seg">
-          {(["all", "sent", "received"] as const).map((d) => (
-            <button key={d} type="button" className={`btn-ghost btn-xs ${dir === d ? "active" : ""}`} onClick={() => setDir(d)}>
-              {t(`api.msg.log.${d}`)}
-            </button>
-          ))}
-        </div>
+        {!receiveOnly && (
+          <div className="api-seg">
+            {(["all", "sent", "received"] as const).map((d) => (
+              <button key={d} type="button" className={`btn-ghost btn-xs ${dir === d ? "active" : ""}`} onClick={() => setDir(d)}>
+                {t(`api.msg.log.${d}`)}
+              </button>
+            ))}
+          </div>
+        )}
+        {names.length > 1 && (
+          <select className="text-input api-msg-names" value={name} onChange={(e) => setName(e.target.value)}>
+            <option value="">{t("api.msg.log.allNames")}</option>
+            {names.map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+        )}
         <span className="api-muted api-msg-counts" title={t("api.msg.log.countsHint")}>
-          <ArrowUp size={11} /> {log.sent} <ArrowDown size={11} /> {log.received}
+          {!receiveOnly && (
+            <>
+              <ArrowUp size={11} /> {log.sent}{" "}
+            </>
+          )}
+          <ArrowDown size={11} /> {log.received}
         </span>
+        {notice && <span className="api-muted api-msg-notice">{notice}</span>}
         <span className="api-spacer" />
+        <button
+          type="button"
+          className={`btn-ghost btn-xs ${frozen ? "active" : ""}`}
+          title={frozen ? t("api.msg.log.resume") : `${t("api.msg.log.pause")} · ${t("api.msg.log.pauseHint")}`}
+          onClick={() => setFrozen((f) => (f ? null : log.entries))}
+        >
+          {frozen ? <Play size={12} /> : <Pause size={12} />}
+        </button>
         <button type="button" className="btn-ghost btn-xs" title={t("api.msg.log.copyAll")} disabled={!shown.length} onClick={copyAll}>
           <Copy size={12} />
         </button>
-        <button type="button" className="btn-ghost btn-xs" title={t("api.msg.log.clear")} disabled={!log.entries.length && !log.dropped} onClick={onClear}>
-          <Trash2 size={12} />
+        <button type="button" className="btn-ghost btn-xs" title={t("api.msg.log.export")} disabled={!shown.length} onClick={() => void exportFile()}>
+          <Download size={12} />
         </button>
+        {onClear && (
+          <button type="button" className="btn-ghost btn-xs" title={t("api.msg.log.clear")} disabled={!log.entries.length && !log.dropped} onClick={clear}>
+            <Trash2 size={12} />
+          </button>
+        )}
       </div>
+      {frozen && (
+        <div className="api-msg-paused">
+          <Pause size={11} />
+          <span>{t("api.msg.log.paused", { count: waiting })}</span>
+          <button type="button" className="btn-ghost btn-xs" onClick={() => setFrozen(null)}>
+            <Play size={11} /> {t("api.msg.log.resume")}
+          </button>
+        </div>
+      )}
       <div className="api-msg-list">
-        {!log.entries.length ? (
+        {!entries.length ? (
           <div className="api-empty-hint">{emptyHint}</div>
         ) : !shown.length ? (
           <div className="api-empty-hint">{t("api.msg.log.noMatch")}</div>
         ) : (
-          shown.map((e) => <LogRow key={e.id} entry={e} open={open.has(e.id)} onToggle={toggle} label={label(e.kind)} />)
+          shown.map((e) =>
+            e.marker ? (
+              <div key={e.id} className={`api-msg-marker api-msg-marker-${e.marker.key}`}>
+                <span className="api-msg-time">{formatClock(e.at)}</span>
+                <span>{markerText(e.marker)}</span>
+              </div>
+            ) : (
+              <LogRow key={e.id} entry={e} open={open.has(e.id)} onToggle={toggle} label={label(e.kind)} />
+            )
+          )
         )}
         {log.dropped > 0 && <div className="api-muted api-msg-dropped">{t("api.msg.log.dropped", { count: log.dropped, max: MAX_LOG })}</div>}
       </div>
@@ -175,6 +290,8 @@ const LogRow = memo(function LogRow({ entry: e, open, onToggle, label }: { entry
         <span className="api-msg-icon">{icon}</span>
         <span className="api-msg-time">{formatClock(e.at)}</span>
         <span className="api-msg-kind">{label}</span>
+        {e.name && <span className={`api-badge api-msg-name ${e.name === "error" ? "api-badge-danger" : ""}`}>{e.name}</span>}
+        {e.eventId !== undefined && e.eventId !== "" && <span className="api-muted api-msg-id">#{e.eventId}</span>}
         {e.format === "binary" && <span className="api-badge">{t("api.msg.type.binary")}</span>}
         <span className="api-msg-preview" title={preview.length > 80 ? preview.slice(0, 2000) : undefined}>
           {preview}

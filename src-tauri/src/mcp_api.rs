@@ -336,11 +336,13 @@ fn output_text(out: &run::RunOutput, secrets: &[String], max_body: usize) -> Str
         match out.response.as_ref().map(|r| &r.body) {
             Some(ResponseBody::Memory(b)) => {
                 let ct = s.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-type")).map(|(_, v)| v.to_ascii_lowercase()).unwrap_or_default();
-                let textual = ct.contains("json") || ct.contains("text") || ct.contains("xml") || ct.contains("javascript") || ct.contains("x-www-form") || std::str::from_utf8(b).is_ok();
+                let textual = ct.contains("json") || ct.contains("text") || ct.contains("xml") || ct.contains("javascript") || ct.contains("x-www-form") || std::str::from_utf8(b).is_ok() || crate::api::live::textual(&ct, b);
                 if b.is_empty() {
                     text.push_str("（空响应体）\n");
                 } else if textual {
-                    let body = masked(&String::from_utf8_lossy(b), secrets);
+                    // In its charset (Content-Type, the document's declaration, or a guess such as GBK).
+                    let raw_ct = s.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-type")).map(|(_, v)| v.as_str());
+                    let body = masked(&nexterm_api::charset::decode(raw_ct, b), secrets);
                     // Pretty JSON reads better.
                     let body = serde_json::from_str::<Value>(&body).ok().and_then(|v| serde_json::to_string_pretty(&v).ok()).unwrap_or(body);
                     let head = BODY_HEAD.min(max_body / 4).max(200);

@@ -265,40 +265,78 @@ pub struct StreamStarted {
 #[tauri::command]
 pub async fn api_grpc_start(app: AppHandle, ctx: State<'_, AppContext>, instance_id: String, args: StreamArgs, events: Channel<Value>) -> Result<StreamStarted, String> {
     let (call, vars, scripts) = cancellable(&ctx, &instance_id, &args, grpc_open(&app, ctx.clone(), &instance_id, &args, &events)).await?;
-    let (sender, mut stream) = call.split();
+    let (sender, stream) = call.split();
     let id = uuid::Uuid::new_v4().simple().to_string();
     streams().insert(id.clone(), Entry { instance_id: instance_id.clone(), handle: Handle::Grpc { sender, vars, scripts: scripts.clone() } });
     let done_id = id.clone();
     tauri::async_runtime::spawn(async move {
-        // How the call ended, for After Call End: status code and trailers.
-        let mut end: Option<(i32, Vec<(String, String)>)> = None;
-        let mut abandoned = false;
-        while let Some(ev) = stream.next().await {
-            let last = matches!(ev, grpc::CallEvent::Trailers(_) | grpc::CallEvent::Error { .. });
-            if events.send(serde_json::to_value(&ev).unwrap_or(Value::Null)).is_err() {
-                abandoned = true;
-                break;
-            }
-            if let Some(s) = &scripts {
-                match &ev {
-                    grpc::CallEvent::Headers { metadata } => s.headers(metadata.clone()).await,
-                    grpc::CallEvent::Message { json, .. } => s.after_message_receive(json.clone()).await,
-                    grpc::CallEvent::Trailers(st) => end = Some(grpc_scripts::status_end(st)),
-                    grpc::CallEvent::Error { message } => end = Some((grpc_scripts::error_code(message), Vec::new())),
-                    grpc::CallEvent::Connected(_) => {}
-                }
-            }
-            if last {
-                break;
-            }
-        }
-        if let (Some(s), false) = (&scripts, abandoned) {
-            let (code, trailers) = end.unwrap_or_else(|| (grpc::status::UNKNOWN, Vec::new()));
-            s.after_call_end(code, trailers).await;
+        // Batched, with flow control (`flow.rs`): messages may be skipped, the end always goes.
+        let size = |ev: &grpc::CallEvent| match ev {
+            grpc::CallEvent::Message { size, .. } => Some(*size as u64),
+            _ => None,
+        };
+        match scripts {
+            None => super::flow::forward(&done_id, stream, events, size, grpc::CallEvent::is_final).await,
+            Some(s) => forward_with_hooks(&done_id, stream, events, size, &s).await,
         }
         streams().remove(&done_id);
     });
     Ok(StreamStarted { id })
+}
+
+/// Forwards a call's events like `flow::forward`, one event per batch, running the request's
+/// hooks after each event went out (so a hook's `script` event follows the event it ran for).
+/// Hooks see every message, also those the webview is too far behind to be shown.
+async fn forward_with_hooks(id: &str, mut stream: grpc::CallEvents, events: Channel<Value>, size: fn(&grpc::CallEvent) -> Option<u64>, scripts: &GrpcScripts) {
+    use super::flow::{self, Batcher};
+    let mut out = Batcher::new(flow::register(id));
+    // How the call ended, for After Call End: status code and trailers.
+    let mut end: Option<(i32, Vec<(String, String)>)> = None;
+    let mut abandoned = false;
+    loop {
+        let next = tokio::select! {
+            ev = stream.next() => ev,
+            _ = out.acked() => {
+                if out.flush(&events).is_err() {
+                    abandoned = true;
+                    break;
+                }
+                continue;
+            }
+        };
+        let Some(ev) = next else {
+            out.report();
+            abandoned = out.flush(&events).is_err();
+            break;
+        };
+        let last = ev.is_final();
+        match size(&ev) {
+            Some(bytes) => out.message_with(bytes, || serde_json::to_value(&ev).unwrap_or(Value::Null)),
+            None => out.event(serde_json::to_value(&ev).unwrap_or(Value::Null)),
+        }
+        if last {
+            out.report();
+        }
+        if out.flush(&events).is_err() {
+            abandoned = true;
+            break;
+        }
+        match &ev {
+            grpc::CallEvent::Headers { metadata } => scripts.headers(metadata.clone()).await,
+            grpc::CallEvent::Message { json, .. } => scripts.after_message_receive(json.clone()).await,
+            grpc::CallEvent::Trailers(st) => end = Some(grpc_scripts::status_end(st)),
+            grpc::CallEvent::Error { message } => end = Some((grpc_scripts::error_code(message), Vec::new())),
+            grpc::CallEvent::Connected(_) => {}
+        }
+        if last {
+            break;
+        }
+    }
+    if !abandoned {
+        let (code, trailers) = end.unwrap_or_else(|| (grpc::status::UNKNOWN, Vec::new()));
+        scripts.after_call_end(code, trailers).await;
+    }
+    flow::unregister(id);
 }
 
 /// Resolves the request, runs its Before Call Start hook and opens the call: the call, the
@@ -408,16 +446,17 @@ pub struct WsStarted {
 pub async fn api_ws_connect(app: AppHandle, ctx: State<'_, AppContext>, instance_id: String, args: StreamArgs, events: Channel<Value>) -> Result<WsStarted, String> {
     let (conn, vars) = cancellable(&ctx, &instance_id, &args, ws_open(&app, &ctx, &instance_id, &args)).await?;
     let id = uuid::Uuid::new_v4().simple().to_string();
-    let ws::WsConnection { info, sender, events: mut incoming } = conn;
+    let ws::WsConnection { info, sender, events: incoming } = conn;
     streams().insert(id.clone(), Entry { instance_id, handle: Handle::Ws { sender, vars } });
     let done_id = id.clone();
     tauri::async_runtime::spawn(async move {
-        while let Some(ev) = incoming.recv().await {
-            let last = matches!(ev, ws::WsEvent::Closed { .. });
-            if events.send(serde_json::to_value(&ev).unwrap_or(Value::Null)).is_err() || last {
-                break;
-            }
-        }
+        // Batched, with flow control (`flow.rs`): messages may be skipped, the close always goes.
+        let size = |ev: &ws::WsEvent| match ev {
+            ws::WsEvent::Message { size, .. } => Some(*size as u64),
+            _ => None,
+        };
+        let last = |ev: &ws::WsEvent| matches!(ev, ws::WsEvent::Closed { .. });
+        super::flow::forward(&done_id, incoming, events, size, last).await;
         streams().remove(&done_id);
     });
     Ok(WsStarted { id, info })

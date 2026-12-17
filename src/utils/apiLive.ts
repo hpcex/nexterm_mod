@@ -1,34 +1,52 @@
 // A response while it arrives (`apiBackend.send`'s events: status and headers, server-sent
-// events, bytes received) and the script results of a finished one, as the response viewer shows
-// them. Pure, for tests; the batching into React state is in `components/api/useSender.ts`.
+// events, the text of a text body, bytes received) and the script results of a finished one, as
+// the response viewer shows them. Server-sent events are message log entries (`MessageLog`).
+// Pure, for tests; the batching into React state is in `components/api/useSender.ts`.
 import type { ApiLogEntry, ApiRunSummary, ApiSendEvent } from "../types/api";
+import { logEntry, MAX_LOG, utf8Length, type LogEntry, type LogState } from "./apiMessages";
 
 /** Server-sent events kept per response; older ones are dropped (and counted). */
-export const LIVE_EVENT_CAP = 5000;
-
-export interface LiveEvent {
-  /** Unix milliseconds when it arrived. */
-  at: number;
-  event: string;
-  data: string;
-  id?: string;
-}
+export const LIVE_EVENT_CAP = MAX_LOG;
 
 export interface LiveResponse {
   startedAt: number;
   /** Set once the status line and headers arrived. */
   status?: number;
   headers: [string, string][];
-  /** The body is `text/event-stream`. */
+  /** The body is `text/event-stream` (stays set across reconnects). */
   sse: boolean;
+  /** The latest attempt's response is `text/event-stream` (reset by a reconnect). */
+  attemptSse?: boolean;
   received: number;
-  events: LiveEvent[];
-  /** Events dropped from the front of `events` (the list is capped). */
+  /** Server-sent events and markers (skipped, reconnects), oldest first. */
+  events: LogEntry[];
+  /** Entries dropped from the front of `events` (the list is capped). */
   dropped: number;
+  /** Events received in all (dropped and skipped ones included). */
+  eventCount: number;
+  /** The start of a text body as it arrives. */
+  text: string;
+  /** Only the start of the body is shown while it arrives. */
+  textCut: boolean;
+  /** For reconnecting: the stream's last event ID (`""` after a reset) and reconnection time. */
+  lastId?: string;
+  retryMs?: number;
+  /** `seq` of the last event batch (acknowledged with `apiBackend.streamAck`). */
+  seq: number;
+  /** A reconnect is being made (attempt number). */
+  reconnecting?: number;
 }
 
 export function liveStart(now: number): LiveResponse {
-  return { startedAt: now, headers: [], sse: false, received: 0, events: [], dropped: 0 };
+  return { startedAt: now, headers: [], sse: false, received: 0, events: [], dropped: 0, eventCount: 0, text: "", textCut: false, seq: 0 };
+}
+
+function trim(state: LiveResponse, cap: number) {
+  if (state.events.length > cap + Math.max(16, cap >> 3)) {
+    const cut = state.events.length - cap;
+    state.events.splice(0, cut);
+    state.dropped += cut;
+  }
 }
 
 /**
@@ -40,21 +58,47 @@ export function applySendEvent(state: LiveResponse, e: ApiSendEvent, at: number,
     case "start":
       state.status = e.status;
       state.headers = e.headers;
-      state.sse = e.sse;
+      state.sse = state.sse || e.sse;
+      state.attemptSse = e.sse;
+      state.reconnecting = undefined;
       break;
     case "sse":
-      // An SSE "message" event has no `event:` line.
-      state.events.push({ at, event: e.event.event || "message", data: e.event.data, id: e.event.id });
-      if (state.events.length > cap + Math.max(16, cap >> 3)) {
-        const cut = state.events.length - cap;
-        state.events.splice(0, cut);
-        state.dropped += cut;
+      for (const ev of e.events) {
+        if ("type" in ev && ev.type === "skipped") {
+          state.events.push(logEntry({ at, kind: "info", text: "", marker: { key: "skipped", count: ev.count } }));
+          state.eventCount += ev.count;
+          continue;
+        }
+        const s = ev as Exclude<typeof ev, { type: "skipped" }>;
+        // An SSE "message" event has no `event:` line.
+        state.events.push(logEntry({ at, kind: "received", format: "text", text: s.data, size: utf8Length(s.data), name: s.event || "message", eventId: s.id }));
+        state.eventCount++;
       }
+      trim(state, cap);
+      if (e.seq > state.seq) state.seq = e.seq;
+      if (e.lastId !== undefined) state.lastId = e.lastId;
+      if (e.retry !== undefined) state.retryMs = e.retry;
+      break;
+    case "body":
+      state.text += e.text;
+      if (e.cut) state.textCut = true;
       break;
     case "progress":
       state.received = Math.max(state.received, e.received);
       break;
   }
+}
+
+/** The state before reconnect `attempt`: the events stay (with a marker), the rest starts over. */
+export function liveReconnect(state: LiveResponse, attempt: number, at: number): void {
+  state.status = undefined;
+  state.attemptSse = undefined;
+  state.headers = [];
+  state.received = 0;
+  state.text = "";
+  state.textCut = false;
+  state.reconnecting = attempt;
+  state.events.push(logEntry({ at, kind: "info", text: "", marker: { key: "reconnect", attempt, lastId: state.lastId || undefined } }));
 }
 
 /** A copy for React (the event list trimmed to `cap`). */
@@ -63,42 +107,9 @@ export function liveSnapshot(state: LiveResponse, cap = LIVE_EVENT_CAP): LiveRes
   return { ...state, headers: state.headers, events: over ? state.events.slice(over) : state.events.slice(), dropped: state.dropped + over };
 }
 
-/** Distinct event names, in order of first appearance. */
-export function eventNames(events: LiveEvent[]): string[] {
-  const seen = new Set<string>();
-  for (const e of events) seen.add(e.event);
-  return [...seen];
-}
-
-/** Events whose name is `name` (all for "") and whose name, id or data contains `query`. */
-export function filterEvents(events: LiveEvent[], query: string, name = ""): LiveEvent[] {
-  const q = query.trim().toLowerCase();
-  if (!q && !name) return events;
-  return events.filter((e) => (!name || e.event === name) && (!q || e.event.toLowerCase().includes(q) || e.data.toLowerCase().includes(q) || (e.id ?? "").toLowerCase().includes(q)));
-}
-
-/** The event's data as JSON when it is JSON (most streaming APIs send JSON). */
-export function eventJson(data: string): { ok: true; value: unknown } | { ok: false } {
-  const t = data.trim();
-  if (!t || (t[0] !== "{" && t[0] !== "[")) return { ok: false };
-  try {
-    return { ok: true, value: JSON.parse(t) };
-  } catch {
-    return { ok: false };
-  }
-}
-
-/** The events as an SSE text stream (for copying). */
-export function eventsToText(events: LiveEvent[]): string {
-  return events
-    .map((e) => {
-      const lines: string[] = [];
-      if (e.event !== "message") lines.push(`event: ${e.event}`);
-      if (e.id !== undefined) lines.push(`id: ${e.id}`);
-      for (const l of e.data.split("\n")) lines.push(`data: ${l}`);
-      return lines.join("\n");
-    })
-    .join("\n\n");
+/** The events as a message log. */
+export function liveLog(live: LiveResponse): LogState {
+  return { entries: live.events, dropped: live.dropped, sent: 0, received: live.eventCount };
 }
 
 /** Passed and failed counts of tests and assertions. */
