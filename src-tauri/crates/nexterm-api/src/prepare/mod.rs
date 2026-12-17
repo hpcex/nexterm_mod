@@ -46,6 +46,10 @@ pub struct Draft {
     pub auth: Value,
     pub settings: HttpSettings,
     pub graphql: bool,
+    /// Body files (file bodies, multipart file parts) must be inside the collection folder: set
+    /// for an untrusted collection, whose requests (the runner sends them unattended) must not
+    /// upload arbitrary files of this computer.
+    pub confine_files: bool,
 }
 
 impl Draft {
@@ -135,6 +139,7 @@ pub fn draft(ctx: &ItemContext) -> Option<Draft> {
         auth: effective_auth(ctx, req.auth.as_ref()),
         settings,
         graphql: req.graphql,
+        confine_files: false,
     })
 }
 
@@ -424,6 +429,15 @@ fn resolve_path(collection_dir: &Path, p: &str) -> PathBuf {
     }
 }
 
+/// A body file: relative to the collection folder, or absolute; with `confine`, only a file inside
+/// the collection folder (no `..` out of it, no link pointing elsewhere).
+fn body_file(collection_dir: &Path, p: &str, confine: bool) -> Result<PathBuf> {
+    if !confine {
+        return Ok(resolve_path(collection_dir, p));
+    }
+    crate::run::file_inside(collection_dir, p).ok_or_else(|| anyhow!("集合未受信任：只能上传集合目录内的文件（{p}）"))
+}
+
 fn mime_for(path: &Path) -> &'static str {
     match path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
         Some("json") => "application/json",
@@ -606,7 +620,7 @@ pub fn finalize(draft: &Draft, interp: &mut Interpolator, collection_dir: &Path)
                         if p.is_empty() {
                             continue;
                         }
-                        let path = resolve_path(collection_dir, &p);
+                        let path = body_file(collection_dir, &p, draft.confine_files)?;
                         let data = std::fs::read(&path).map_err(|err| anyhow!("无法读取文件 {}：{err}", path.display()))?;
                         let filename = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                         let ct = e.content_type.clone().unwrap_or_else(|| mime_for(&path).to_string());
@@ -638,7 +652,7 @@ pub fn finalize(draft: &Draft, interp: &mut Interpolator, collection_dir: &Path)
             if p.is_empty() {
                 (RequestBody::Empty, BodyView::None)
             } else {
-                let path = resolve_path(collection_dir, &p);
+                let path = body_file(collection_dir, &p, draft.confine_files)?;
                 if !content_type.is_empty() {
                     headers.retain(|(k, _)| !k.eq_ignore_ascii_case("content-type"));
                     headers.push(("content-type".into(), content_type.clone()));

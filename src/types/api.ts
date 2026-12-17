@@ -217,6 +217,8 @@ export interface ApiTrustFeatures {
   windowsLogon: boolean;
   /** `process.env` names its `.env` files don't define. */
   systemEnv: string[];
+  /** Body files (uploads) outside the collection folder. */
+  outsideFiles?: string[];
 }
 
 export interface ApiRunnerArgs {

@@ -5,7 +5,7 @@ import { isObject } from "./apiJson";
 
 export interface TrustFeature {
   /** i18n key under `api.security.feature.` */
-  key: "scripts" | "proxy" | "insecureTls" | "caCertificate" | "clientCertificates" | "windowsLogon" | "systemEnv";
+  key: "scripts" | "proxy" | "insecureTls" | "caCertificate" | "clientCertificates" | "windowsLogon" | "systemEnv" | "outsideFiles";
   /** The proxy address, or the environment variable names. */
   detail?: string;
 }
@@ -21,6 +21,7 @@ export function trustFeatures(f: ApiTrustFeatures | undefined | null): TrustFeat
   if (f.clientCertificates) out.push({ key: "clientCertificates" });
   if (f.windowsLogon) out.push({ key: "windowsLogon" });
   if (f.systemEnv?.length) out.push({ key: "systemEnv", detail: f.systemEnv.join(", ") });
+  if (f.outsideFiles?.length) out.push({ key: "outsideFiles", detail: f.outsideFiles.join(", ") });
   return out;
 }
 

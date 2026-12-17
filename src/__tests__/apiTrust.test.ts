@@ -9,7 +9,7 @@ describe("collection trust", () => {
     expect(trustFeatures(null)).toEqual([]);
     expect(trustFeatures(none)).toEqual([]);
     expect(
-      trustFeatures({ scripts: true, proxy: "p.corp:3128", insecureTls: true, caCertificate: true, clientCertificates: true, windowsLogon: true, systemEnv: ["HOME", "TOKEN"] })
+      trustFeatures({ scripts: true, proxy: "p.corp:3128", insecureTls: true, caCertificate: true, clientCertificates: true, windowsLogon: true, systemEnv: ["HOME", "TOKEN"], outsideFiles: ["../a.bin"] })
     ).toEqual([
       { key: "scripts" },
       { key: "proxy", detail: "p.corp:3128" },
@@ -18,6 +18,7 @@ describe("collection trust", () => {
       { key: "clientCertificates" },
       { key: "windowsLogon" },
       { key: "systemEnv", detail: "HOME, TOKEN" },
+      { key: "outsideFiles", detail: "../a.bin" },
     ]);
     expect(ignoredTlsKeys(["insecureTls", "other", "clientCertificates"])).toEqual(["insecureTls", "clientCertificates"]);
     expect(ignoredTlsKeys(undefined)).toEqual([]);
@@ -53,6 +54,7 @@ describe("collection trust", () => {
       "api.security.untrustedHint",
       "api.security.feature.windowsLogon",
       "api.security.feature.systemEnv",
+      "api.security.feature.outsideFiles",
       "api.security.ignoredTls",
       "api.security.settingsIgnored",
       "api.security.ntlm.windowsLogon",

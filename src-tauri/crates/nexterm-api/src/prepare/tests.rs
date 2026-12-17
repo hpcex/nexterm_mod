@@ -177,3 +177,34 @@ fn helpers() {
     let w = wsse_header("u", "p");
     assert!(w.starts_with("UsernameToken Username=\"u\", PasswordDigest=\""));
 }
+
+#[test]
+fn untrusted_collections_upload_only_their_own_files() {
+    let base = tempfile::tempdir().unwrap();
+    let coll = base.path().join("coll");
+    std::fs::create_dir_all(coll.join("data")).unwrap();
+    std::fs::write(coll.join("data/a.txt"), b"inside").unwrap();
+    std::fs::write(base.path().join("secret.txt"), b"outside").unwrap();
+    let outside = base.path().join("secret.txt").to_string_lossy().into_owned();
+    let file_body = |p: &str| json!({ "http": { "method": "POST", "url": "x.test", "body": { "type": "file", "data": [{ "filePath": p, "contentType": "", "selected": true }] } } });
+    let part_body = |p: &str| json!({ "http": { "method": "POST", "url": "x.test", "body": { "type": "multipart-form", "data": [{ "name": "f", "type": "file", "value": [p] }] } } });
+    let prepare = |item: Value, confine: bool| {
+        let c = ItemContext { collection_dir: coll.clone(), root: json!({}), folders: vec![], item };
+        let mut d = draft(&c).unwrap();
+        d.confine_files = confine;
+        let mut i = Interpolator::new(&scopes(&c, &Scopes::default()));
+        finalize(&d, &mut i, &c.collection_dir)
+    };
+    // Trusted: any path, as Bruno does.
+    assert!(prepare(file_body(&outside), false).is_ok());
+    assert!(prepare(part_body("../secret.txt"), false).is_ok());
+    // Untrusted: only files inside the collection folder.
+    for item in [file_body(&outside), file_body("../secret.txt"), part_body(&outside), part_body("../secret.txt")] {
+        let err = prepare(item, true).unwrap_err().to_string();
+        assert!(err.contains("集合未受信任"), "{err}");
+    }
+    let p = prepare(part_body("data/a.txt"), true).unwrap();
+    let RequestBody::Bytes(b) = &p.request.body else { panic!() };
+    assert!(String::from_utf8_lossy(b).contains("inside"));
+    assert!(prepare(file_body("data/a.txt"), true).is_ok());
+}

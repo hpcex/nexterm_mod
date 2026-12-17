@@ -433,6 +433,8 @@ pub async fn run_http_with(input: RunInput, limits: Option<crate::stream_run::St
     }
     env.scopes = scopes.clone();
     let mut interp = Interpolator::new(&scopes);
+    // An untrusted collection uploads only files of its own folder.
+    draft.confine_files = !setup.enabled;
     let prepared = match prepare::finalize(&draft, &mut interp, &ctx.collection_dir) {
         Ok(p) => p,
         Err(e) => {

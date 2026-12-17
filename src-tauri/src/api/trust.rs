@@ -63,11 +63,14 @@ pub struct Features {
     /// `process.env` names the collection's `.env` files don't define (read from this
     /// machine's environment once trusted).
     pub system_env: Vec<String>,
+    /// Body files (file bodies, multipart file parts) outside the collection folder: absolute
+    /// paths or `..` (uploaded only once trusted). Variables in a path aren't resolved here.
+    pub outside_files: Vec<String>,
 }
 
 impl Features {
     pub fn any(&self) -> bool {
-        self.scripts || self.proxy.is_some() || self.insecure_tls || self.ca_certificate || self.client_certificates || self.windows_logon || !self.system_env.is_empty()
+        self.scripts || self.proxy.is_some() || self.insecure_tls || self.ca_certificate || self.client_certificates || self.windows_logon || !self.system_env.is_empty() || !self.outside_files.is_empty()
     }
 }
 
@@ -107,6 +110,44 @@ fn process_env_refs(text: &str, out: &mut BTreeSet<String>) {
     }
 }
 
+/// Body file paths of a request file (`http.body` file / multipart file entries, all variants)
+/// that point out of the collection folder.
+fn outside_body_files(root: &Path, item: &Value, out: &mut BTreeSet<String>) {
+    let mut check = |p: &str| {
+        let p = p.trim();
+        if p.is_empty() || p.contains("{{") {
+            return;
+        }
+        let path = Path::new(p);
+        let escapes = path.is_absolute() || path.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::Prefix(_)));
+        if escapes && nexterm_api::run::file_inside(root, p).is_none() {
+            out.insert(p.to_string());
+        }
+    };
+    let Some(body) = item.pointer("/http/body") else { return };
+    // One body, or variants `[{ title, selected, body }]`.
+    let bodies: Vec<&Value> = match body {
+        Value::Array(vs) => vs.iter().filter_map(|v| v.get("body")).collect(),
+        b => vec![b],
+    };
+    for b in bodies {
+        let Some(data) = b.get("data").and_then(Value::as_array) else { continue };
+        match b.get("type").and_then(Value::as_str) {
+            Some("file") => data.iter().filter_map(|f| f.get("filePath").and_then(Value::as_str)).for_each(&mut check),
+            Some("multipart-form") => {
+                for e in data.iter().filter(|e| e.get("type").and_then(Value::as_str) == Some("file")) {
+                    match e.get("value") {
+                        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).for_each(&mut check),
+                        Some(Value::String(v)) => check(v),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn is_env_file(root: &Path, p: &Path) -> bool {
     p.parent().and_then(|d| d.strip_prefix(root).ok()).is_some_and(|d| d == Path::new(ENV_DIR))
 }
@@ -122,6 +163,7 @@ pub fn features(c: &Collection) -> Features {
     f.proxy = super::route::collection_proxy(&root_json).map(|(p, _)| format!("{}:{}", p.host, p.port));
     f.client_certificates = enabled_certificates(root_json.pointer("/config/clientCertificates"));
     let mut env_refs = BTreeSet::new();
+    let mut outside = BTreeSet::new();
     let mut dotenv_files = vec![".env".to_string()];
     let mut stack = vec![root.clone()];
     while let Some(dir) = stack.pop() {
@@ -148,10 +190,14 @@ pub fn features(c: &Collection) -> Features {
             let env_file = is_env_file(&root, &p);
             let wants_scripts = !f.scripts && (text.contains("scripts") || text.contains("type: script"));
             let wants_ntlm = !f.windows_logon && text.contains("ntlm");
-            if !(wants_scripts || wants_ntlm || env_file) {
+            let wants_files = !env_file && (text.contains("filePath") || text.contains("type: file"));
+            if !(wants_scripts || wants_ntlm || env_file || wants_files) {
                 continue;
             }
             let Ok(node) = nexterm_api::yaml::from_str(&text) else { continue };
+            if wants_files {
+                outside_body_files(&root, &node.to_json(), &mut outside);
+            }
             if wants_scripts && node_has_scripts(&node) {
                 f.scripts = true;
             }
@@ -178,6 +224,7 @@ pub fn features(c: &Collection) -> Features {
         }
     }
     f.system_env = env_refs.into_iter().take(20).collect();
+    f.outside_files = outside.into_iter().take(20).collect();
     f
 }
 
@@ -219,6 +266,23 @@ mod tests {
         let f = features(&c);
         assert_eq!(f.proxy.as_deref(), Some("p.corp:3128"));
         assert!(f.scripts);
+    }
+
+    #[test]
+    fn body_files_outside_the_collection() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let c = Collection::create(root, "T").unwrap();
+        write(root, "data/in.txt", "x");
+        write(
+            root,
+            "up.yml",
+            "info:\n  name: up\nhttp:\n  method: POST\n  url: https://x\n  body:\n    type: multipart-form\n    data:\n      - name: a\n        type: file\n        value:\n          - data/in.txt\n          - ../outside.txt\n      - name: b\n        type: file\n        value:\n          - '{{path}}'\n",
+        );
+        write(root, "file.yml", "info:\n  name: file\nhttp:\n  method: POST\n  url: https://x\n  body:\n    - title: one\n      selected: true\n      body:\n        type: file\n        data:\n          - filePath: C:/Windows/win.ini\n            selected: true\n");
+        let f = features(&c);
+        assert_eq!(f.outside_files, ["../outside.txt", "C:/Windows/win.ini"]);
+        assert!(f.any());
     }
 
     #[test]
