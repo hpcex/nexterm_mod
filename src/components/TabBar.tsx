@@ -234,7 +234,7 @@ export const GroupTabBar: React.FC<GroupTabBarProps> = ({
       point,
       compactMenu([
         { label: t("menu.renameTab"), onClick: () => startRename(leaf) },
-        { label: t("sessionForm.paneMenu"), onClick: () => onPaneSettings(leaf.paneId) },
+        !leaf.rdpLink && { label: t("sessionForm.paneMenu"), onClick: () => onPaneSettings(leaf.paneId) },
         { label: t("menu.tabColor"), children: colorItems },
         {
           label: leaf.locked ? t("menu.unlockSession") : t("menu.lockSession"),
@@ -247,7 +247,7 @@ export const GroupTabBar: React.FC<GroupTabBarProps> = ({
           checked: Boolean(commandWatches[leaf.paneId]),
           onClick: () => onToggleCommandWatch(leaf.paneId),
         },
-        {
+        !leaf.rdpLink && {
           label: t("menu.duplicateTab"),
           shortcut: reuseByShortcut ? undefined : keymap["tab.duplicate"],
           onClick: () => onDuplicateTab(leaf.paneId, false),
@@ -258,8 +258,8 @@ export const GroupTabBar: React.FC<GroupTabBarProps> = ({
           disabled: !canReuseSsh(leaf),
           onClick: () => onDuplicateTab(leaf.paneId, true),
         },
-        { label: t("pane.reconnect"), shortcut: keymap["tab.reconnect"], onClick: () => onReconnectTab(leaf.paneId) },
-        terminal && {
+        !leaf.rdpLink && { label: t("pane.reconnect"), shortcut: keymap["tab.reconnect"], onClick: () => onReconnectTab(leaf.paneId) },
+        terminal && !leaf.rdpLink && {
           label: t(shellStatus?.loading ? "si.menuLoading" : shellStatus?.detected ? "si.menuDetected" : shellStatus ? "si.menuNotDetected" : "si.menu"),
           disabled: Boolean(shellStatus?.loading) || !canInjectShellIntegration(leaf.session.protocol, leaf.status),
           onClick: () => onInjectShellIntegration(leaf.paneId),
@@ -279,8 +279,8 @@ export const GroupTabBar: React.FC<GroupTabBarProps> = ({
           ],
         },
         { type: "separator" },
-        { label: t("pane.splitRight"), onClick: () => onSplitGroup("horizontal") },
-        { label: t("pane.splitDown"), onClick: () => onSplitGroup("vertical") },
+        !leaf.rdpLink && { label: t("pane.splitRight"), onClick: () => onSplitGroup("horizontal") },
+        !leaf.rdpLink && { label: t("pane.splitDown"), onClick: () => onSplitGroup("vertical") },
         {
           label: t("menu.moveRight"),
           disabled: single,

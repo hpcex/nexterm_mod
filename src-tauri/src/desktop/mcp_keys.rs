@@ -219,6 +219,19 @@ pub enum Typed {
     Key(&'static str),
 }
 
+impl Typed {
+    /// The pane input that types this piece.
+    pub fn events(&self) -> Vec<InputEvent> {
+        match self {
+            Self::Text(text) => vec![InputEvent::Text { text: text.clone() }],
+            Self::Key(code) => {
+                let key = |down| InputEvent::Key { code: (*code).to_string(), key: String::new(), down };
+                vec![key(true), key(false)]
+            }
+        }
+    }
+}
+
 /// Characters per text piece (sent with a short pause in between).
 pub const TEXT_CHUNK: usize = 50;
 

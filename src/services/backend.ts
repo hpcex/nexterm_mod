@@ -29,6 +29,7 @@ import type {
   NodeStatus,
   NodeSummary,
   SessionConfig,
+  RdpTerminalLink,
   TunnelConfig,
   TerminalStatePayload,
   ConfigBundleInfo,
@@ -101,6 +102,14 @@ export interface HostKeyPromptPayload {
   knownHosts: string;
   /** "ssh": host key; "rdp": the server's TLS certificate. */
   kind?: "ssh" | "rdp";
+}
+
+/** The remote PowerShell of an RDP pane (`desktop/console.rs`). */
+export interface RdpConsoleStatus {
+  console: "off" | "waiting" | "starting" | "ready" | "error" | "manual";
+  consoleDrive: "off" | "mounting" | "mounted" | "unavailable";
+  /** The remote host's ConPTY, e.g. "bundled 1.25.2611.09001" or "system (load)". */
+  consolePty?: string | null;
 }
 
 /** An MCP agent's mouse on a remote desktop (`mcp_desktop.rs`), in remote pixels. */
@@ -640,7 +649,8 @@ export const backend = {
     session: SessionConfig,
     cols: number,
     rows: number,
-    reuseFrom?: string | null
+    reuseFrom?: string | null,
+    rdpLink?: RdpTerminalLink
   ): Promise<string | null> {
     if (!isTauriRuntime()) return null;
     return invoke<string | null>("connect_terminal", {
@@ -649,6 +659,7 @@ export const backend = {
       cols: Math.max(10, Math.floor(cols)),
       rows: Math.max(2, Math.floor(rows)),
       reuseFrom: reuseFrom ?? null,
+      rdpLink: rdpLink ?? null,
     });
   },
 
@@ -745,6 +756,19 @@ export const backend = {
   async desktopDisconnect(instanceId: string): Promise<void> {
     if (!isTauriRuntime()) return;
     await invoke("desktop_disconnect", { instanceId });
+  },
+
+  rdpConsoleControl(instanceId: string, action: "status" | "mount" | "stop"): Promise<RdpConsoleStatus> {
+    return invoke("rdp_console_control", { instanceId, action });
+  },
+
+  /** The command typed into the remote Run dialog (`desktop/console/launch.rs`), for a manual start. */
+  rdpConsoleCommand(): Promise<string> {
+    return invoke("rdp_console_command");
+  },
+
+  rdpTerminalLink(instanceId: string): Promise<RdpTerminalLink> {
+    return invoke("rdp_terminal_link", { instanceId });
   },
 
   /** VNC server clipboard text. */
@@ -1480,9 +1504,9 @@ export const backend = {
     return listen<{ requestId: string }>("mcp-open-request-done", (e) => handler(e.payload.requestId));
   },
 
-  async mcpOpenRespond(requestId: string, result: AiOpenResult): Promise<void> {
-    if (!isTauriRuntime()) return;
-    await invoke("mcp_open_respond", { requestId, result });
+  async mcpOpenRespond(requestId: string, result: AiOpenResult): Promise<boolean> {
+    if (!isTauriRuntime()) return false;
+    return invoke<boolean>("mcp_open_respond", { requestId, result });
   },
 
   /** The agent closes a pane it opened (MCP close_pane). */

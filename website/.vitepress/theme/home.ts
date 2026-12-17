@@ -146,10 +146,10 @@ export const features = [
     image: 'mcp-rdp',
     guide: 'protocols#desktop',
     position: 'center',
-    zh: ['远程桌面', 'RDP 和 VNC 会话可以和 SSH 终端并排打开。RDP 支持剪贴板同步、文件传输和音频播放。'],
+    zh: ['远程桌面', 'RDP 和 VNC 会话可以和 SSH 终端并排打开。RDP 支持剪贴板同步、文件传输和音频播放，还能在独立标签页中使用远端 PowerShell。'],
     en: [
       'Remote desktops',
-      'Open RDP and VNC sessions beside SSH terminals. RDP supports clipboard sync, file transfers and audio playback.'
+      'Open RDP and VNC sessions beside SSH terminals. RDP supports clipboard sync, file transfers, audio playback and the remote PowerShell in its own tab.'
     ]
   },
   {

@@ -6450,6 +6450,7 @@ html.ctxmenu-host #root {
 .desktop-toolbar-wrap:hover .desktop-toolbar,
 .desktop-toolbar-wrap.pinned .desktop-toolbar,
 .desktop-toolbar-wrap.dragging .desktop-toolbar,
+.desktop-toolbar-wrap:has(.rdp-drive-guide) .desktop-toolbar,
 .desktop-toolbar-wrap:has(:focus-visible) .desktop-toolbar {
   display: flex;
 }
@@ -6479,6 +6480,124 @@ html.ctxmenu-host #root {
 }
 .desktop-toolbar .btn-ghost {
   color: #ddd;
+}
+/* One fixed-width slot in the existing auto-hiding toolbar. */
+.desktop-pane:has(.rdp-drive) { container-type: inline-size; }
+.desktop-toolbar-wrap:has(.rdp-drive) {
+  --bar-half: 158px;
+  left: clamp(var(--bar-half), var(--bar-x, 50%), calc(100% - var(--bar-half)));
+}
+.desktop-toolbar:has(.rdp-drive) {
+  align-items: center;
+  background: rgba(25, 27, 32, 0.94);
+  box-shadow: 0 1px 4px #0003, inset 0 0 0 1px #ffffff1c;
+}
+.desktop-toolbar:has(.rdp-drive) > .btn-ghost {
+  width: 26px;
+  padding: 0;
+}
+.desktop-toolbar:has(.rdp-drive) > .btn-ghost:hover { background: #ffffff17; color: white; }
+.rdp-drive {
+  display: inline-flex;
+  align-items: center;
+  width: 164px;
+  height: 24px;
+  padding-right: 3px;
+  border-right: 1px solid #ffffff29;
+  color: #a8dafe;
+}
+.rdp-drive-main, .rdp-drive-stop, .rdp-drive-help, .rdp-drive-guide header button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 24px;
+  padding: 0;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+}
+.rdp-drive-main { flex: 1; }
+.rdp-drive-stop, .rdp-drive-help, .rdp-drive-guide header button { flex: 0 0 24px; color: #c8ccd1; }
+.rdp-drive-help[aria-expanded="true"] { background: #93cfff25; color: #b8e0ff; }
+.rdp-drive button:not(:disabled) { cursor: pointer; }
+.rdp-drive button:hover:not(:disabled) { background: #ffffff17; }
+.rdp-drive button:focus-visible { outline: 1px solid currentColor; outline-offset: -2px; }
+.rdp-drive .rdp-drive-stop:hover:not(:disabled) { color: #ffac9e; background: #ff72621f; }
+.rdp-drive-guide {
+  --guide-width: min(344px, 100cqw - 12px);
+  --guide-center: clamp(var(--bar-half), 100cqw * var(--bar-frac), 100cqw - var(--bar-half));
+  position: absolute;
+  top: calc(100% + 4px);
+  left: calc(50% + clamp(
+    6px - var(--guide-center),
+    var(--guide-width) / -2,
+    100cqw - var(--guide-center) - var(--guide-width) - 6px
+  ));
+  width: var(--guide-width);
+  max-height: var(--bar-space);
+  display: flex;
+  flex-direction: column;
+  border-radius: 8px;
+  border: 1px solid #ffffff26;
+  background: #202329;
+  color: #d5dae2;
+  box-shadow: 0 6px 20px #0003, 0 2px 4px #0002;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  outline: none;
+}
+.rdp-drive-guide header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 9px 3px 14px;
+  color: #a8dafe;
+}
+.rdp-drive-guide header > svg { flex: none; }
+.rdp-drive-guide h3 { flex: 1; color: #f4f7fc; font-size: 13px; font-weight: 600; }
+.rdp-drive-guide-body { padding: 2px 14px 12px; overflow: auto; overscroll-behavior: contain; }
+.rdp-drive-intro { display: grid; gap: 7px; padding-bottom: 9px; border-bottom: 1px solid #ffffff20; }
+.rdp-drive-signature { border-top: 1px solid #ffffff20; padding-top: 8px; }
+.rdp-drive-signature summary { cursor: pointer; color: #ffd38d; font-weight: 500; }
+.rdp-drive-signature summary:focus-visible { outline-offset: 0; }
+.rdp-drive-signature p { margin-top: 6px; }
+.rdp-drive-guide ol { display: grid; gap: 7px; padding: 10px 0 10px 18px; }
+.rdp-drive-guide li { padding-left: 3px; }
+.rdp-drive-guide li::marker { color: #a8dafe; font-weight: 600; }
+.rdp-drive-guide code { color: #c4e4ff; font: 12px var(--font-mono); display: inline-block; max-width: 100%; }
+.rdp-drive-guide .rdp-drive-command { display: block; padding: 6px 8px; margin-bottom: 10px; border-radius: 4px; background: #0e1014; overflow-wrap: anywhere; user-select: all; }
+.rdp-drive[data-state="unavailableDrive"], .rdp-drive[data-state="error"], .rdp-drive[data-state="manual"] { color: #ffd38d; }
+.rdp-drive[data-state="ready"], .rdp-drive[data-state="mounted"] { color: #88e0b7; }
+.desktop-toolbar-wrap:has(.rdp-drive:not([data-state="off"])) .desktop-toolbar-handle {
+  opacity: 0.94;
+  color: #a8dafe;
+}
+.desktop-toolbar-wrap:has(.rdp-drive[data-state="unavailableDrive"]) .desktop-toolbar-handle,
+.desktop-toolbar-wrap:has(.rdp-drive[data-state="error"]) .desktop-toolbar-handle,
+.desktop-toolbar-wrap:has(.rdp-drive[data-state="manual"]) .desktop-toolbar-handle { color: #ffd38d; }
+.desktop-toolbar-wrap:has(.rdp-drive[data-state="ready"]) .desktop-toolbar-handle { color: #88e0b7; }
+@media (prefers-reduced-motion: no-preference) {
+  .rdp-drive .lucide-loader-circle { animation: rdp-drive-spin 1s linear infinite; }
+}
+@keyframes rdp-drive-spin { to { transform: rotate(360deg); } }
+@container (max-width: 359px) {
+  .desktop-toolbar-wrap:has(.rdp-drive) { --bar-half: 112px; }
+  .rdp-drive { width: 76px; }
+  .rdp-drive-label { display: none; }
+}
+@container (max-width: 223px) {
+  .desktop-toolbar-wrap:has(.rdp-drive) { --bar-half: 50cqw; }
+  .desktop-toolbar:has(.rdp-drive) { width: 100cqw; gap: 0; justify-content: center; }
+  .desktop-toolbar:has(.rdp-drive) > .btn-ghost { width: 22px; }
 }
 .desktop-status {
   position: absolute;

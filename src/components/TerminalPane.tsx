@@ -126,6 +126,8 @@ import { isWaitingForOwner, nodeStore, useNodeStore } from "../services/nodes";
 
 /** Workspace-level state and actions every pane needs (menus, logging, sync input). */
 export interface PaneExtras {
+  onRdpPowerShell: (pane: string) => Promise<void>;
+  linkedPowerShell: (pane: string) => string | undefined;
   isSavedSession: (sessionId: string) => boolean;
   onPaneSettings: (paneId: string) => void;
   syncChannels: Record<string, SyncChannel>;
@@ -1215,7 +1217,7 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
       // Duplicated SSH tab: open a channel on the source pane's connection (first connect only).
       const reuse = leaf.reconnectCount === 0 ? leaf.reuseFrom ?? null : null;
       void backend
-        .connectTerminal(leaf.paneId, leaf.session, cols, rows, reuse)
+        .connectTerminal(leaf.paneId, leaf.session, cols, rows, reuse, leaf.rdpLink)
         .then((logPath) => {
           if (logPath) extras.onLogStarted(leaf.paneId, logPath);
           // Resizes sent while the backend was still spawning the session were
@@ -1224,7 +1226,8 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
           if (current && (current.cols !== cols || current.rows !== rows)) {
             void backend.resizeTerminal(leaf.paneId, current.cols, current.rows);
           }
-        });
+        })
+        .catch((e) => { if (!cancelled) extras.onToast(String(e)); });
     };
     // A tab a plugin opened gets a one-time password handoff for each connection: ask the plugin for it
     // again (reconnect, restored tab); without one the user types the password.
@@ -1680,7 +1683,7 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
             },
           ],
         },
-        {
+        !leaf.rdpLink && {
           label: t(shellStatus?.loading ? "si.menuLoading" : shellStatus?.detected ? "si.menuDetected" : shellStatus ? "si.menuNotDetected" : "si.menu"),
           disabled:
             Boolean(shellStatus?.loading) || !canInjectShellIntegration(leaf.session.protocol, leaf.status) || xtermRef.current?.buffer.active.type === "alternate",
@@ -1774,8 +1777,8 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
           shortcut: k["tab.lock"],
           onClick: () => extras.onToggleLock(leaf.paneId),
         },
-        { label: t("sessionForm.paneMenu"), onClick: () => extras.onPaneSettings(leaf.paneId) },
-        { label: t("pane.reconnect"), shortcut: k["tab.reconnect"], onClick: () => onReconnectPane(leaf.paneId) },
+        !leaf.rdpLink && { label: t("sessionForm.paneMenu"), onClick: () => extras.onPaneSettings(leaf.paneId) },
+        !leaf.rdpLink && { label: t("pane.reconnect"), shortcut: k["tab.reconnect"], onClick: () => onReconnectPane(leaf.paneId) },
         {
           label: t("menu.disconnect"),
           disabled: !connected || leaf.locked,
@@ -2034,6 +2037,7 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
             >
               <Search size={12} />
             </button>
+            {!leaf.rdpLink && <>
             <button
               type="button"
               className="icon-btn-xs"
@@ -2056,10 +2060,11 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
             >
               <Rows2 size={12} />
             </button>
+            </>}
             <button
               type="button"
               className="icon-btn-xs"
-              title={t("pane.reconnect")}
+              title={t(leaf.rdpLink ? "desktop.shell.returnDesktop" : "pane.reconnect")}
               onClick={(e) => {
                 e.stopPropagation();
                 onReconnectPane(leaf.paneId);
@@ -2273,7 +2278,7 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
                 className="btn-primary btn-xs"
                 onClick={() => onReconnectPane(leaf.paneId)}
               >
-                <RotateCw size={12} /> {t("pane.reconnect")}
+                <RotateCw size={12} /> {t(leaf.rdpLink ? "desktop.shell.returnDesktop" : "pane.reconnect")}
               </button>
             </div>
           </div>

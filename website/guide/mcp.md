@@ -84,6 +84,8 @@
 
 `desktop_screenshot` 从后端画面生成 PNG，支持 `region` 局部截图。`desktop_action` 支持点击、拖拽、滚动、文本输入和组合键。坐标以最近一张完整截图为准。遇到登录、UAC 等需要人工处理的界面，先暂停托管。
 
+RDP 窗格启动[远程 PowerShell](/guide/protocols#rdp-powershell) 后，`list_panes` 会列出关联终端（`linkedTerminal`）。工具需要对它单独申请控制，之后可以用 `run_command` 直接取得命令的文本输出和退出码，不必截图识别。终端还没打开时，工具可以用 `open_session` 的 `rdp_pane` 申请打开，同样需要你确认。
+
 ## 工具索引
 
 | 用途 | 工具 |
@@ -96,6 +98,6 @@
 | 浏览目录、传输文件或文件夹 | `list_files`、`upload_file`、`download_file`、`transfer_status` |
 | 检查数据库结构、执行查询 | `db_list_objects`、`db_describe`、`db_query` |
 
-[Shell 集成](/guide/protocols#shell)可提供命令对应的输出和退出码。文件工具适用于 SSH 文件浏览器和独立文件会话。
+[Shell 集成](/guide/protocols#shell)可提供命令对应的输出和退出码。命令超时后仍在等待输入（如 `Read-Host` 或确认提示）时，工具可以用 `send_keys` 回答，再用 `wait_for` 取得剩余输出和退出码。启用完整回滚历史（默认）时，`read_screen` 读取终端的最新内容，窗口最小化或你向上滚动都不影响结果。文件工具适用于 SSH 文件浏览器和独立文件会话。
 
 数据库工具通过独立连接执行 SQL、MongoDB 和 Redis 查询，仍遵守[只读会话](/guide/database)的限制。执行删表、清空表或没有筛选条件的修改前，工具必须明确声明这次操作。收回控制会取消正在运行的查询。
