@@ -7,6 +7,7 @@
 //! `db::DbManager` and `files::FileManager`; `terminal-state` reports them as connected once the
 //! collection is open.
 
+pub mod cli;
 pub mod commands;
 pub mod history;
 pub mod oauth;
@@ -363,15 +364,29 @@ impl ApiManager {
 
     /// The pane's connector, set up on first use.
     pub async fn connector(&self, instance_id: &str, sink: Arc<dyn TerminalSink>) -> Result<Arc<dyn Connector>> {
-        let session = {
+        let (session, root, explicit_direct) = {
             let panes = lock(&self.panes);
             let pane = panes.get(instance_id).ok_or_else(|| anyhow!("窗格未打开"))?;
             if let Some(c) = &pane.connector {
                 return Ok(Arc::clone(c));
             }
-            route::routed_session(&pane.session, &pane.route)
+            (route::routed_session(&pane.session, &pane.route), pane.root.clone(), pane.route == Route::Direct)
         };
-        let c = route::connector_for(instance_id, &session, sink).await?;
+        // A session that goes direct uses the collection file's proxy, when the collection is
+        // trusted (a cloned repository must not send requests through a proxy of its choosing).
+        let collection_proxy = if !explicit_direct && !route::uses_route(&session) {
+            lock(&self.collections)
+                .get(&root)
+                .filter(|s| trust::trusted(&s.key))
+                .and_then(|s| s.collection.read(nexterm_api::collection::ROOT_FILE).ok())
+                .and_then(|f| route::collection_proxy(&f.node.to_json()))
+        } else {
+            None
+        };
+        let c: Arc<dyn Connector> = match collection_proxy {
+            Some((proxy, bypass)) => Arc::new(route::CollectionProxyConnector { proxy, bypass }),
+            None => route::connector_for(instance_id, &session, sink).await?,
+        };
         if let Some(p) = lock(&self.panes).get_mut(instance_id) {
             p.connector = Some(Arc::clone(&c));
         }

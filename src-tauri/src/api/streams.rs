@@ -45,6 +45,7 @@ fn err(e: impl std::fmt::Display) -> String {
 
 /// Ends every call / connection of a closed pane.
 pub fn close_pane(instance_id: &str) {
+    stop_pane_forwards(instance_id);
     let mut map = streams();
     let ids: Vec<String> = map.iter().filter(|(_, e)| e.instance_id == instance_id).map(|(k, _)| k.clone()).collect();
     for id in ids {
@@ -384,5 +385,90 @@ pub fn api_ws_ping(id: String) -> Result<(), String> {
 pub fn api_ws_close(id: String, code: Option<u16>, reason: Option<String>) {
     if let Ok((sender, _)) = ws_sender(&id) {
         sender.close(code.unwrap_or(1000), reason.as_deref().unwrap_or(""));
+    }
+}
+
+// ---- temporary forwards ("在浏览器中打开"：经窗格的路由转发到本机) ----
+
+struct Forward {
+    instance_id: String,
+    target: String,
+    port: u16,
+    task: tauri::async_runtime::JoinHandle<()>,
+}
+
+static FORWARDS: LazyLock<Mutex<HashMap<String, Forward>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForwardInfo {
+    pub id: String,
+    /// `host:port` reached through the route.
+    pub target: String,
+    pub local_port: u16,
+    /// The URL with its host replaced by the local port.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub local_url: Option<String>,
+}
+
+/// Forwards 127.0.0.1:<random port> to the URL's host and port through the pane's route
+/// (the browser then opens `local_url`). Stopped with the pane or `api_forward_stop`.
+#[tauri::command]
+pub async fn api_forward_start(app: AppHandle, ctx: State<'_, AppContext>, instance_id: String, url: String) -> Result<ForwardInfo, String> {
+    let parsed = url::Url::parse(url.trim()).map_err(|e| format!("地址无效：{e}"))?;
+    let host = parsed.host_str().ok_or("地址缺少主机名")?.trim_start_matches('[').trim_end_matches(']').to_string();
+    let port = parsed.port_or_known_default().ok_or("地址缺少端口")?;
+    let sink: Arc<dyn TerminalSink> = Arc::new(TauriSink { app });
+    let connector = ctx.apis.connector(&instance_id, sink).await.map_err(|e| format!("无法建立网络路由：{e:#}"))?;
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.map_err(|e| format!("无法监听本地端口：{e}"))?;
+    let local_port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let (h, p) = (host.clone(), port);
+    let task = tauri::async_runtime::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let connector = Arc::clone(&connector);
+            let h = h.clone();
+            tokio::spawn(async move {
+                if let Ok(d) = connector.dial(&h, p).await {
+                    let mut remote = d.stream;
+                    let _ = sock.set_nodelay(true);
+                    let _ = tokio::io::copy_bidirectional(&mut sock, &mut remote).await;
+                }
+            });
+        }
+    });
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let target = format!("{host}:{port}");
+    let mut local = parsed.clone();
+    let _ = local.set_host(Some("127.0.0.1"));
+    let _ = local.set_port(Some(local_port));
+    FORWARDS.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), Forward { instance_id, target: target.clone(), port: local_port, task });
+    Ok(ForwardInfo { id, target, local_port, local_url: Some(local.to_string()) })
+}
+
+#[tauri::command]
+pub fn api_forward_list(instance_id: String) -> Vec<ForwardInfo> {
+    FORWARDS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|(_, f)| f.instance_id == instance_id)
+        .map(|(id, f)| ForwardInfo { id: id.clone(), target: f.target.clone(), local_port: f.port, local_url: None })
+        .collect()
+}
+
+#[tauri::command]
+pub fn api_forward_stop(id: String) {
+    if let Some(f) = FORWARDS.lock().unwrap_or_else(|e| e.into_inner()).remove(&id) {
+        f.task.abort();
+    }
+}
+
+fn stop_pane_forwards(instance_id: &str) {
+    let mut map = FORWARDS.lock().unwrap_or_else(|e| e.into_inner());
+    let ids: Vec<String> = map.iter().filter(|(_, f)| f.instance_id == instance_id).map(|(k, _)| k.clone()).collect();
+    for id in ids {
+        if let Some(f) = map.remove(&id) {
+            f.task.abort();
+        }
     }
 }

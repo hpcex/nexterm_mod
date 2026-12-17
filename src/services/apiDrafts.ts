@@ -38,16 +38,15 @@ export function draftKind(d: ApiDraft): "http" | "graphql" | "grpc" | "websocket
   return "http";
 }
 
-/** "API · host:port" for the tab. */
-export function draftLabel(d: ApiDraft, via?: string): string {
+/** "API · host:port" for the tab (callers add a localized "through …" suffix themselves). */
+export function draftLabel(d: ApiDraft): string {
   let host = "";
   try {
     host = d.url ? new URL(d.url.replace(/^grpcs?:\/\//i, "http://")).host : "";
   } catch {
     host = "";
   }
-  const base = host ? `API · ${host}` : "API";
-  return via ? `${base}（经 ${via}）` : base;
+  return host ? `API · ${host}` : "API";
 }
 
 /**
@@ -58,7 +57,7 @@ export function draftSession(id: string, d: ApiDraft, base: SessionConfig, via?:
   return {
     ...base,
     id,
-    label: draftLabel(d, via?.name),
+    label: draftLabel(d),
     protocol: "api",
     host: "",
     port: 0,

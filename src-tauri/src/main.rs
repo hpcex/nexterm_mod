@@ -9,5 +9,10 @@ fn main() {
         nexterm_lib::mcp::run_bridge();
         return;
     }
+    // `nexterm.exe api run <collection> ...`: the API collection runner for CI.
+    if first.as_deref() == Some("api") {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        std::process::exit(nexterm_lib::api::cli::main(&args));
+    }
     nexterm_lib::run()
 }
