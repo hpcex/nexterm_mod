@@ -92,10 +92,14 @@ pub struct ItemResult {
 }
 
 impl ItemResult {
-    /// Bruno's rule: no error, no script error, every assertion and test passed.
+    /// Bruno's rule: no error, no script error (errors of post-response variables are listed but
+    /// do not count, as in Bruno), every assertion and test passed.
     fn judge(&mut self) {
         self.passed = self.skipped
-            || (self.error.is_none() && self.script_errors.is_empty() && self.tests.iter().all(|t| t.passed) && self.assertions.iter().all(|a| a.passed));
+            || (self.error.is_none()
+                && self.script_errors.iter().all(|e| crate::script::is_post_response_vars_error(e))
+                && self.tests.iter().all(|t| t.passed)
+                && self.assertions.iter().all(|a| a.passed));
     }
 }
 
@@ -404,7 +408,7 @@ pub fn junit(r: &RunnerResult) -> String {
             for t in &it.tests {
                 cases.push(Case { name: t.name.clone(), failure: (!t.passed).then(|| t.error.clone().unwrap_or_else(|| "test failed".into())), error: None, skipped: false });
             }
-            for e in &it.script_errors {
+            for e in it.script_errors.iter().filter(|e| !crate::script::is_post_response_vars_error(e)) {
                 cases.push(Case { name: "Script Error".into(), failure: Some(e.clone()), error: None, skipped: false });
             }
             if cases.is_empty() {
@@ -607,6 +611,9 @@ mod tests {
         let mut script = ItemResult { name: "d".into(), path: "d.yml".into(), script_errors: vec!["测试脚本出错：x".into()], ..Default::default() };
         script.judge();
         assert!(!script.passed, "a script error fails the request");
+        let mut vars = ItemResult { name: "v".into(), script_errors: vec!["1 error in post response variables: \nid: boom".into()], ..Default::default() };
+        vars.judge();
+        assert!(vars.passed, "post-response variable errors don't fail it (Bruno)");
         let mut skipped = ItemResult { name: "e".into(), path: "e.yml".into(), skipped: true, ..Default::default() };
         skipped.judge();
         let mut errored = ItemResult { name: "f".into(), path: "f.yml".into(), error: Some("无法连接".into()), ..Default::default() };

@@ -16,8 +16,9 @@
 //! [`StreamLimits`]: how many messages to receive (by default gRPC until the call ends, WebSocket
 //! as many as it sent but at least one, SSE and subscriptions one) and how long a stream may stay
 //! open (10 s). Ending because of a limit is not an error; a gRPC call stopped early ends with
-//! CANCELLED, like a call the user cancels in the pane. WebSocket requests run no scripts (Bruno has
-//! none for them); a gRPC request's hooks run when scripts are enabled (`script::run_grpc_hook`).
+//! CANCELLED (OK when the server had already finished), like a call the user cancels in the pane.
+//! WebSocket requests run no scripts (Bruno has none for them); a gRPC request's hooks run when
+//! scripts are enabled (`script::run_grpc_hook`), as in the pane (`grpc_scripts.rs`).
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

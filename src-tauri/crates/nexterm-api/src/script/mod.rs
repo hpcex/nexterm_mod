@@ -568,6 +568,12 @@ impl ActionsOutcome {
     }
 }
 
+/// Whether a script error message is [`ActionsOutcome::error_message`]'s (post-response
+/// variables): Bruno's runner reports those but does not fail the request for them.
+pub fn is_post_response_vars_error(message: &str) -> bool {
+    message.contains(" in post response variables: ")
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ActionError {

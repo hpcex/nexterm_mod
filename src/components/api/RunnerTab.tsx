@@ -1,14 +1,16 @@
-// The collection runner tab: runs the HTTP / GraphQL requests of a folder (or the collection) in
-// order, for some iterations or one per row of a CSV / JSON data file, with a delay and
-// optionally stopping at the first failure, filtered by tags. Results arrive per request; the
-// last run can be saved as a JUnit / HTML / JSON report.
+// The collection runner tab: runs the requests of a folder (or the collection) in order, for some
+// iterations or one per row of a CSV / JSON data file, with a delay and optionally stopping at the
+// first failure, filtered by tags. WebSocket / gRPC / subscription / SSE requests end after the
+// stream limits. A request fails when it could not be sent, an assertion or test failed or a
+// script threw. Results arrive per request; the last run can be saved as a JUnit / HTML / JSON
+// report.
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CheckCircle2, ChevronDown, ChevronRight, FileText, FolderOpen, Loader2, Play, Square, X, XCircle } from "lucide-react";
+import { ArrowLeftRight, CheckCircle2, ChevronDown, ChevronRight, CircleSlash, FileText, FolderOpen, Loader2, Play, Square, X, XCircle } from "lucide-react";
 import { apiBackend } from "../../services/apiBackend";
 import { backend } from "../../services/backend";
 import type { ApiRunnerItem, ApiRunnerResult } from "../../types/api";
-import { filterRunnerItems, folderPaths, parseTags, runnableRequests, runnerStats } from "../../utils/apiPaneOps";
+import { filterRunnerItems, folderPaths, parseTags, runnableRequests, runnerItemHasDetail, runnerStats, runnerStatusText } from "../../utils/apiPaneOps";
 import { formatMs, statusClass } from "../../utils/apiResponse";
 import { methodClass, needsProtectedConfirm } from "../../utils/apiSession";
 import { findNode } from "../../utils/apiTree";
@@ -23,10 +25,14 @@ interface RunnerOptions {
   bail: boolean;
   include: string;
   exclude: string;
+  /** Stream requests end after this many messages (0: the kind's default) ... */
+  streamMax: number;
+  /** ... or this many seconds. */
+  streamSec: number;
 }
 
 function readOptions(): RunnerOptions {
-  const d: RunnerOptions = { iterations: 1, delayMs: 0, bail: false, include: "", exclude: "" };
+  const d: RunnerOptions = { iterations: 1, delayMs: 0, bail: false, include: "", exclude: "", streamMax: 0, streamSec: 10 };
   try {
     return { ...d, ...(JSON.parse(localStorage.getItem(OPTS_KEY) ?? "{}") as Partial<RunnerOptions>) };
   } catch {
@@ -87,6 +93,7 @@ export const RunnerTab: React.FC<{ visible: boolean; folder?: string }> = ({ vis
   const include = useMemo(() => parseTags(opts.include), [opts.include]);
   const exclude = useMemo(() => parseTags(opts.exclude), [opts.exclude]);
   const planned = useMemo(() => runnableRequests(pane.snapshot.tree, folder, include, exclude), [pane.snapshot.tree, folder, include, exclude]);
+  const hasStreams = planned.some((n) => n.kind === "grpc" || n.kind === "websocket");
   const stats = useMemo(() => runnerStats(items), [items]);
   const shown = useMemo(() => filterRunnerItems(items, only), [items, only]);
   const indexOf = useMemo(() => new Map(items.map((it, i) => [it, i])), [items]);
@@ -97,7 +104,8 @@ export const RunnerTab: React.FC<{ visible: boolean; folder?: string }> = ({ vis
 
   const start = async () => {
     if (running || !planned.length) return;
-    const unsafe = planned.some((n) => needsProtectedConfirm(n.method ?? "POST", environment, pane.settings.protectedEnvironments));
+    // gRPC and WebSocket requests can change data too.
+    const unsafe = planned.some((n) => needsProtectedConfirm(n.kind === "grpc" || n.kind === "websocket" ? "POST" : n.method ?? "POST", environment, pane.settings.protectedEnvironments));
     if (unsafe) {
       const a = await pane.ask({
         title: t("api.protected.title"),
@@ -128,6 +136,8 @@ export const RunnerTab: React.FC<{ visible: boolean; folder?: string }> = ({ vis
           bail: opts.bail,
           includeTags: include,
           excludeTags: exclude,
+          streamMaxMessages: opts.streamMax > 0 ? opts.streamMax : undefined,
+          streamMaxMs: Math.round(Math.max(0.1, opts.streamSec || 10) * 1000),
           runId,
         },
         (item) => {
@@ -232,6 +242,33 @@ export const RunnerTab: React.FC<{ visible: boolean; folder?: string }> = ({ vis
           <span className="api-form-label">{t("api.runner.excludeTags")}</span>
           <input className="text-input" placeholder="slow" disabled={Boolean(running)} value={opts.exclude} onChange={(e) => set({ exclude: e.target.value })} />
         </div>
+        <div className="api-form-row" title={t("api.runner.streamHint")}>
+          <span className="api-form-label">{t("api.runner.streams")}</span>
+          <span className="api-muted api-runner-inline">{t("api.runner.streamMax")}</span>
+          <input
+            className="text-input api-num"
+            type="number"
+            min={0}
+            max={1000}
+            placeholder={t("api.runner.streamMaxPlaceholder")}
+            disabled={Boolean(running)}
+            value={opts.streamMax || ""}
+            onChange={(e) => set({ streamMax: Math.max(0, Math.min(1000, Math.floor(Number(e.target.value) || 0))) })}
+          />
+          <span className="api-muted">{t("api.runner.streamMaxUnit")}</span>
+          <input
+            className="text-input api-num"
+            type="number"
+            min={0.1}
+            max={600}
+            step={0.5}
+            disabled={Boolean(running)}
+            value={opts.streamSec}
+            onChange={(e) => set({ streamSec: Math.max(0.1, Math.min(600, Number(e.target.value) || 10)) })}
+          />
+          <span className="api-muted">{t("api.runner.streamMs")}</span>
+        </div>
+        {hasStreams && <div className="api-hint">{t("api.runner.streamHint")}</div>}
         <div className="api-form-row">
           <span className="api-form-label" />
           <label className="checkbox-row">
@@ -260,11 +297,13 @@ export const RunnerTab: React.FC<{ visible: boolean; folder?: string }> = ({ vis
             <>
               <span className="api-badge api-badge-ok">{t("api.runner.passed", { count: stats.passed })}</span>
               {stats.failed > 0 && <span className="api-badge api-badge-danger">{t("api.runner.failed", { count: stats.failed })}</span>}
+              {stats.skipped > 0 && <span className="api-badge">{t("api.runner.skippedCount", { count: stats.skipped })}</span>}
               <span className="api-resp-meta">
                 {expected ? `${done}/${expected}` : done} · {formatMs(result?.totalMs ?? stats.totalMs)}
                 {done > 0 && ` · ${t("api.runner.avg", { ms: formatMs(stats.avgMs) })}`}
               </span>
-              {stats.tests > 0 && <span className="api-muted">{t("api.runner.tests", { passed: stats.tests - stats.testsFailed, total: stats.tests })}</span>}
+              {stats.assertions > 0 && <span className={stats.assertionsFailed ? "api-danger" : "api-muted"}>{t("api.runner.assertions", { passed: stats.assertions - stats.assertionsFailed, total: stats.assertions })}</span>}
+              {stats.tests > 0 && <span className={stats.testsFailed ? "api-danger" : "api-muted"}>{t("api.runner.tests", { passed: stats.tests - stats.testsFailed, total: stats.tests })}</span>}
               {result?.stopped && <span className="api-badge">{t("api.runner.stopped")}</span>}
             </>
           )}
@@ -300,15 +339,19 @@ export const RunnerTab: React.FC<{ visible: boolean; folder?: string }> = ({ vis
           {rows.map((it) => {
             const idx = indexOf.get(it) ?? 0;
             const isOpen = open.has(idx);
-            const failedTests = it.tests.filter((x) => !x.passed).length;
+            const checks = [...(it.assertions ?? []), ...it.tests];
+            const failedChecks = checks.filter((x) => !x.passed).length;
             const node = findNode(pane.snapshot.tree, it.path);
+            const status = runnerStatusText(it);
+            const detail = runnerItemHasDetail(it);
+            const method = it.kind === "grpc" ? "grpc" : it.kind === "websocket" ? "websocket" : methodClass(it.method);
             return (
-              <div key={idx} className={`api-runner-item ${it.passed ? "pass" : "fail"}`}>
+              <div key={idx} className={`api-runner-item ${it.skipped ? "skip" : it.passed ? "pass" : "fail"}`}>
                 <div className="api-runner-row" onClick={() => toggle(idx)}>
-                  {it.tests.length || it.error ? isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} /> : <span className="api-runner-caret" />}
-                  {it.passed ? <CheckCircle2 size={13} className="api-ok" /> : <XCircle size={13} className="api-danger" />}
+                  {detail ? isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} /> : <span className="api-runner-caret" />}
+                  {it.skipped ? <CircleSlash size={13} className="api-muted" /> : it.passed ? <CheckCircle2 size={13} className="api-ok" /> : <XCircle size={13} className="api-danger" />}
                   {multiIteration && <span className="api-muted api-runner-iter">#{it.iteration}</span>}
-                  <span className={`api-tree-method api-m-${methodClass(it.method)}`}>{it.method.toUpperCase()}</span>
+                  <span className={`api-tree-method api-m-${method}`}>{(it.method || it.kind || "").toUpperCase()}</span>
                   <span
                     className="api-runner-name"
                     onDoubleClick={(e) => {
@@ -321,24 +364,59 @@ export const RunnerTab: React.FC<{ visible: boolean; folder?: string }> = ({ vis
                   </span>
                   <span className="api-muted api-runner-url">{it.url}</span>
                   <span className="api-spacer" />
-                  {it.tests.length > 0 && (
-                    <span className={`api-badge ${failedTests ? "api-badge-danger" : "api-badge-ok"}`}>
-                      {it.tests.length - failedTests}/{it.tests.length}
+                  {it.messages !== undefined && (
+                    <span className="api-muted" title={it.ended ? t(`api.runner.ended.${it.ended}`, { defaultValue: it.ended }) : undefined}>
+                      <ArrowLeftRight size={11} /> {it.messages}
                     </span>
                   )}
-                  {it.status !== undefined ? <span className={`api-status api-status-${statusClass(it.status)}`}>{it.status}</span> : <span className="api-status api-status-none">ERR</span>}
+                  {checks.length > 0 && (
+                    <span className={`api-badge ${failedChecks ? "api-badge-danger" : "api-badge-ok"}`}>
+                      {checks.length - failedChecks}/{checks.length}
+                    </span>
+                  )}
+                  {(it.scriptErrors?.length ?? 0) > 0 && <span className="api-badge api-badge-danger">JS</span>}
+                  {status !== undefined ? (
+                    <span className={`api-status api-status-${it.kind === "grpc" ? (it.status === 0 ? "ok" : "server") : statusClass(it.status)}`}>{status}</span>
+                  ) : it.skipped ? (
+                    <span className="api-status api-status-none">—</span>
+                  ) : (
+                    <span className="api-status api-status-none">ERR</span>
+                  )}
                   <span className="api-resp-meta api-runner-ms">{formatMs(it.ms)}</span>
                 </div>
                 {isOpen && (
                   <div className="api-runner-detail">
+                    {it.skipped && <div className="api-muted">{t("api.runner.skipped")}</div>}
                     {it.error && <pre className="api-test-error">{it.error}</pre>}
+                    {(it.assertions ?? []).map((x, i) => (
+                      <div key={`a${i}`} className={`api-test ${x.passed ? "pass" : "fail"}`}>
+                        {x.passed ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
+                        <span className="api-muted">{t("api.runner.assert")}</span>
+                        <span>{x.name}</span>
+                        {x.error && <span className="api-test-error">{x.error}</span>}
+                      </div>
+                    ))}
                     {it.tests.map((x, i) => (
-                      <div key={i} className={`api-test ${x.passed ? "pass" : "fail"}`}>
+                      <div key={`t${i}`} className={`api-test ${x.passed ? "pass" : "fail"}`}>
                         {x.passed ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
                         <span>{x.name}</span>
                         {x.error && <span className="api-test-error">{x.error}</span>}
                       </div>
                     ))}
+                    {(it.scriptErrors ?? []).map((e, i) => (
+                      <div key={`s${i}`} className="api-test fail">
+                        <XCircle size={12} />
+                        <span className="api-muted">{t("api.runner.scriptError")}</span>
+                        <span className="api-test-error">{e}</span>
+                      </div>
+                    ))}
+                    {it.messages !== undefined && (
+                      <div className="api-muted">
+                        {t("api.runner.messages", { count: it.messages })}
+                        {it.sent !== undefined && ` · ${t("api.runner.sentMessages", { count: it.sent })}`}
+                        {it.ended && ` · ${t(`api.runner.ended.${it.ended}`, { defaultValue: it.ended })}`}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

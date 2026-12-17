@@ -209,6 +209,10 @@ export interface ApiRunnerArgs {
   bail?: boolean;
   includeTags?: string[];
   excludeTags?: string[];
+  /** WebSocket / gRPC / subscription / SSE requests end after this many messages (unset: the kind's default). */
+  streamMaxMessages?: number;
+  /** ... or after this long open (ms; default 10 s). */
+  streamMaxMs?: number;
   runId: string;
 }
 
@@ -216,12 +220,26 @@ export interface ApiRunnerItem {
   iteration: number;
   path: string;
   name: string;
+  /** http, graphql, grpc, websocket. */
+  kind?: string;
   method: string;
   url: string;
+  /** HTTP status; the gRPC status code; 101 for WebSocket / subscriptions. */
   status?: number;
+  statusText?: string;
   ms: number;
+  /** Not sent / no response. */
   error?: string;
   tests: ApiTestResult[];
+  assertions?: ApiTestResult[];
+  /** Post-response / test scripts (and gRPC hooks) that threw. */
+  scriptErrors?: string[];
+  /** Streams: messages received and sent, why it ended (count, time, closed, complete, error, cancelled). */
+  messages?: number;
+  sent?: number;
+  ended?: string;
+  /** Skipped by `bru.runner.skipRequest()`. */
+  skipped?: boolean;
   passed: boolean;
 }
 
@@ -233,6 +251,12 @@ export interface ApiRunnerResult {
   totalMs: number;
   passed: number;
   failed: number;
+  errors?: number;
+  skipped?: number;
+  testsPassed?: number;
+  testsFailed?: number;
+  assertionsPassed?: number;
+  assertionsFailed?: number;
   items: ApiRunnerItem[];
   stopped: boolean;
 }
