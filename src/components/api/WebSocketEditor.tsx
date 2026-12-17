@@ -1,12 +1,437 @@
-// The WebSocket request editor (OpenCollection `info.type: websocket`): not built yet; shows the
-// request file read-only. It receives `RequestEditorProps` (context.ts) like `HttpEditor`:
-// `tabId`, `path` (the request file, relative to the collection root; changes on rename),
-// `kind`, `visible` (hidden tabs stay mounted) and `onDirty`. Collection, environment, route
-// and host functions come from `useApiPane()`; `useApiDocument(path, onDirty)` loads, tracks and
-// saves the file; `useRequestVars(path, doc)` + `VarIndexContext` give `VarInput` /
-// `CodeEditor` their `{{var}}` highlighting.
-import React from "react";
-import type { RequestEditorProps } from "./context";
-import { RequestStub } from "./RequestStub";
+// The WebSocket request editor (OpenCollection `info.type: websocket`): URL bar with connect /
+// disconnect / ping, the message composer with saved messages, Headers, Auth, Vars, Settings
+// (connect timeout, automatic ping) and Docs; on the other side the message log and the
+// handshake. Ctrl+Enter connects (and sends once connected), Ctrl+S saves. The connection
+// belongs to the tab: closing it (or the pane) closes the connection.
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { AlertTriangle, Loader2, Lock, Plug, Radio, RotateCw, Save, Send, ShieldAlert, Square, Unplug } from "lucide-react";
+import { apiBackend } from "../../services/apiBackend";
+import type { ApiWsConnectInfo, ApiWsEvent } from "../../types/api";
+import { authKind } from "../../utils/apiAuth";
+import { getIn, isObject, list, setIn, setList, str, type Json } from "../../utils/apiJson";
+import { COMMON_HEADERS, type KvRow } from "../../utils/apiKv";
+import { logEntry, selectedMessage, type MessageVariant } from "../../utils/apiMessages";
+import { formatMs } from "../../utils/apiResponse";
+import { wsCloseName, wsEventEntry, wsPayload, wsVariantsFromFile, wsVariantsToFile } from "../../utils/apiWs";
+import { AuthEditor } from "./AuthEditor";
+import { VarIndexContext, useApiPane, type RequestEditorProps } from "./context";
+import { DocsEditor } from "./DocsEditor";
+import { ConflictBanner, useSplitter, VariablesTable } from "./HttpEditor";
+import { KvTable } from "./KvTable";
+import { MessageComposer } from "./MessageComposer";
+import { MessageLog, useMessageLog } from "./MessageLog";
+import { MsSetting, PairList, TagsSetting, useInheritedAuth, useProtectedConfirm } from "./MessageShared";
+import { useApiDocument } from "./useApiDocument";
+import { useRequestVars } from "./useRequestVars";
+import { VarInput } from "./VarInput";
+import "../../styles/api-streams.css";
 
-export const WebSocketEditor: React.FC<RequestEditorProps> = (props) => <RequestStub {...props} title="WebSocket" />;
+type SubTab = "message" | "headers" | "auth" | "vars" | "settings" | "docs";
+type RespTab = "messages" | "handshake";
+
+const WS_TYPES = ["text", "json", "xml", "binary"] as const;
+const WS_HEADERS = [...COMMON_HEADERS, "Sec-WebSocket-Protocol", "Sec-WebSocket-Extensions"];
+
+type Phase = "idle" | "connecting" | "open" | "closing" | "closed" | "failed";
+
+interface Conn {
+  phase: Phase;
+  info?: ApiWsConnectInfo;
+  /** Close code and reason from the closed event. */
+  code?: number;
+  reason?: string;
+  /** Connecting failed. */
+  error?: string;
+  openedAt?: number;
+  closedAt?: number;
+}
+
+export const WebSocketEditor: React.FC<RequestEditorProps> = ({ path, visible, onDirty }) => {
+  const { t } = useTranslation();
+  const pane = useApiPane();
+  const d = useApiDocument(path, onDirty);
+  const vars = useRequestVars(path, d.doc);
+  const [sub, setSub] = useState<SubTab>("message");
+  const [respTab, setRespTab] = useState<RespTab>("messages");
+  const [split, setSplit] = useState(0.5);
+  const [conn, setConn] = useState<Conn>({ phase: "idle" });
+  const [binError, setBinError] = useState<string | null>(null);
+  const { log, push, clear } = useMessageLog();
+  const confirmProtected = useProtectedConfirm();
+  const box = useRef<HTMLDivElement>(null);
+  const horizontal = pane.layout === "horizontal";
+  const startDrag = useSplitter(box, horizontal, setSplit);
+  const ro = pane.readOnly;
+
+  // The current connection: events of older ones (and of one given up while connecting) are dropped.
+  const gen = useRef(0);
+  const connId = useRef<string | undefined>(undefined);
+  const closedGen = useRef(-1);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      gen.current++;
+      const id = connId.current;
+      connId.current = undefined;
+      if (id) void apiBackend.wsClose(id, 1001, "").catch(() => undefined);
+    };
+  }, []);
+
+  const doc = d.doc ?? {};
+  const ws: Json = isObject(doc.websocket) ? doc.websocket : {};
+  const url = str(ws.url);
+  const headers = list<KvRow>(ws.headers);
+  const runtime: Json = isObject(doc.runtime) ? doc.runtime : {};
+  const settings: Json = isObject(doc.settings) ? doc.settings : {};
+  const tags = list<string>(getIn(doc, ["info", "tags"]));
+  const variants = wsVariantsFromFile(ws.message);
+  const update = d.setDoc;
+  const setWs = (key: string, value: unknown) => update((x) => setIn(x, ["websocket", key], value));
+  const setVariants = (next: MessageVariant[]) => update((x) => setIn(x, ["websocket", "message"], wsVariantsToFile(next)));
+  const inherited = useInheritedAuth(sub === "auth", ws.auth, path);
+  const open = conn.phase === "open";
+  const busy = conn.phase === "connecting" || conn.phase === "closing";
+
+  const onEvent = useCallback(
+    (g: number, ev: ApiWsEvent) => {
+      if (g !== gen.current) return;
+      const entry = wsEventEntry(ev);
+      if (ev.type === "closed") {
+        closedGen.current = g;
+        connId.current = undefined;
+        setConn((c) => ({ ...c, phase: "closed", code: ev.code, reason: ev.reason, closedAt: ev.at }));
+        push(entry, true);
+      } else push(entry, ev.type === "error");
+    },
+    [push]
+  );
+
+  const connect = async () => {
+    if (!d.doc || conn.phase === "connecting" || conn.phase === "open" || conn.phase === "closing") return;
+    if (!url.trim()) {
+      pane.toast(t("api.ws.noUrl"));
+      return;
+    }
+    if (!(await confirmProtected(t("api.ws.protectedMessage", { env: pane.environment }), t("api.ws.connect")))) return;
+    const g = ++gen.current;
+    setConn({ phase: "connecting" });
+    try {
+      const r = await apiBackend.wsConnect(pane.paneId, { root: pane.root, path, item: d.doc, environment: pane.environment || undefined }, (ev) => onEvent(g, ev));
+      if (g !== gen.current || !mounted.current) {
+        // Given up while connecting (or the tab closed).
+        void apiBackend.wsClose(r.id, 1000, "").catch(() => undefined);
+        return;
+      }
+      const closedAlready = closedGen.current === g;
+      if (!closedAlready) connId.current = r.id;
+      setConn((c) => (closedAlready ? { ...c, info: r.info } : { phase: "open", info: r.info, openedAt: Date.now() }));
+      push(logEntry({ kind: "open", text: r.info.url }), true);
+    } catch (e) {
+      if (g !== gen.current) return;
+      setConn({ phase: "failed", error: String(e) });
+      push(logEntry({ kind: "error", text: String(e) }), true);
+    }
+  };
+
+  const disconnect = () => {
+    if (conn.phase === "connecting") {
+      // The pending connect closes what it gets.
+      gen.current++;
+      setConn({ phase: "idle" });
+      return;
+    }
+    const id = connId.current;
+    if (!id || conn.phase !== "open") return;
+    setConn((c) => ({ ...c, phase: "closing" }));
+    void apiBackend.wsClose(id, 1000, "").catch(() => undefined);
+  };
+
+  const send = async () => {
+    const id = connId.current;
+    if (!id || !open) {
+      pane.toast(t("api.ws.notConnected"));
+      return;
+    }
+    const v = selectedMessage(variants) ?? { type: "text" as const, data: "" };
+    if (v.type === "binary" && binError) {
+      pane.toast(binError);
+      return;
+    }
+    const p = wsPayload(v);
+    if (!p.ok) {
+      pane.toast(t(`api.msg.binaryInvalid.${p.error}`));
+      return;
+    }
+    try {
+      await apiBackend.wsSend(id, p.kind, p.data);
+      push(logEntry({ kind: "sent", format: p.kind === "binary" ? "binary" : "text", text: p.data, size: p.size }));
+    } catch (e) {
+      push(logEntry({ kind: "error", text: String(e) }), true);
+    }
+  };
+
+  const ping = async () => {
+    const id = connId.current;
+    if (!id || !open) return;
+    try {
+      await apiBackend.wsPing(id);
+      push(logEntry({ kind: "ping", text: "" }));
+    } catch (e) {
+      push(logEntry({ kind: "error", text: String(e) }), true);
+    }
+  };
+
+  const keyDown = (e: React.KeyboardEvent) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    if (e.key.toLowerCase() === "s" && !e.shiftKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!ro) void d.save();
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      e.stopPropagation();
+      if (open) void send();
+      else void connect();
+    }
+  };
+
+  if (d.error && !d.doc) {
+    return (
+      <div className="api-editor api-editor-error" style={{ display: visible ? "flex" : "none" }}>
+        <div className="api-error-card">
+          <AlertTriangle size={16} />
+          <pre>{d.error}</pre>
+        </div>
+        <button type="button" className="btn-primary btn-sm" onClick={() => void d.reload()}>
+          <RotateCw size={12} /> {t("api.conflict.reload")}
+        </button>
+      </div>
+    );
+  }
+  if (!d.doc) {
+    return (
+      <div className="api-editor api-resp-center" style={{ display: visible ? "flex" : "none" }}>
+        <Loader2 size={16} className="spin" />
+      </div>
+    );
+  }
+
+  const authNow = authKind(ws.auth);
+  const subTabs: [SubTab, string, number | boolean][] = [
+    ["message", t("api.ws.tab.message"), variants.length > 1 ? variants.length : variants.some((v) => v.data.trim())],
+    ["headers", t("api.req.headers"), headers.filter((h) => !h.disabled).length],
+    ["auth", t("api.req.auth"), authNow !== "none" && authNow !== "inherit"],
+    ["vars", t("api.req.vars"), list(runtime.variables).length],
+    ["settings", t("api.req.settings"), false],
+    ["docs", t("api.req.docs"), Boolean(str(doc.docs).trim())],
+  ];
+
+  return (
+    <VarIndexContext.Provider value={vars}>
+      <div className="api-editor" style={{ display: visible ? "flex" : "none" }} onKeyDownCapture={keyDown}>
+        {d.conflict && <ConflictBanner kind={d.conflict} onReload={() => void d.reload()} onKeep={d.keepMine} onOverwrite={() => void d.save(true)} />}
+        <div className="api-urlbar">
+          <span className="api-stream-proto api-m-websocket">WS</span>
+          <VarInput className="api-url" value={url} onChange={(v) => setWs("url", v)} readOnly={ro} placeholder={t("api.ws.urlPlaceholder")} />
+          {conn.phase === "connecting" ? (
+            <button type="button" className="btn-ghost btn-sm api-send" onClick={disconnect}>
+              <Square size={12} /> {t("api.ws.cancel")}
+            </button>
+          ) : open || conn.phase === "closing" ? (
+            <button type="button" className="btn-danger btn-sm api-send" disabled={conn.phase === "closing"} onClick={disconnect}>
+              <Unplug size={12} /> {t("api.ws.disconnect")}
+            </button>
+          ) : (
+            <button type="button" className="btn-primary btn-sm api-send" onClick={() => void connect()} title="Ctrl+Enter">
+              <Plug size={12} /> {t("api.ws.connect")}
+            </button>
+          )}
+          <button type="button" className="btn-ghost btn-sm" title={t("api.ws.pingHint")} disabled={!open} onClick={() => void ping()}>
+            <Radio size={13} />
+          </button>
+          <button type="button" className="btn-ghost btn-sm" title={`${t("api.url.save")} (Ctrl+S)`} disabled={ro || !d.dirty} onClick={() => void d.save()}>
+            <Save size={13} />
+          </button>
+        </div>
+        <div ref={box} className={`api-split ${horizontal ? "horizontal" : "vertical"}`}>
+          <div className="api-req" style={{ flexBasis: `${split * 100}%` }}>
+            <div className="api-subtabs">
+              {subTabs.map(([k, label, n]) => (
+                <button key={k} type="button" className={`api-subtab ${sub === k ? "active" : ""}`} onClick={() => setSub(k)}>
+                  {label}
+                  {typeof n === "number" ? n > 0 && <span className="api-count">{n}</span> : n && <span className="api-dot" />}
+                </button>
+              ))}
+            </div>
+            <div className="api-req-body">
+              {sub === "message" && (
+                <MessageComposer
+                  variants={variants}
+                  onChange={setVariants}
+                  types={WS_TYPES}
+                  defaultType="text"
+                  readOnly={ro}
+                  onBinaryError={setBinError}
+                  placeholder={t("api.ws.messagePlaceholder")}
+                  actions={
+                    <button type="button" className="btn-primary btn-xs" disabled={!open} title={open ? "Ctrl+Enter" : t("api.ws.notConnected")} onClick={() => void send()}>
+                      <Send size={12} /> {t("api.ws.send")}
+                    </button>
+                  }
+                />
+              )}
+              {sub === "headers" && (
+                <div className="api-scroll">
+                  <div className="api-muted api-section-hint">{t("api.ws.headersHint")}</div>
+                  <KvTable rows={headers} onChange={(rows) => setWs("headers", rows.length ? rows : undefined)} suggestions={WS_HEADERS} description bulk readOnly={ro} />
+                </div>
+              )}
+              {sub === "auth" && (
+                <div className="api-scroll">
+                  <AuthEditor auth={ws.auth} onChange={(a) => setWs("auth", a)} allowInherit inherited={inherited} readOnly={ro} />
+                </div>
+              )}
+              {sub === "vars" && (
+                <div className="api-scroll">
+                  <div className="api-section-title">{t("api.vars.request")}</div>
+                  <VariablesTable rows={list<KvRow>(runtime.variables)} onChange={(rows) => update((x) => setList(x, ["runtime", "variables"], rows))} readOnly={ro} />
+                </div>
+              )}
+              {sub === "settings" && (
+                <div className="api-scroll api-settings">
+                  <MsSetting
+                    label={t("api.ws.settings.timeout")}
+                    hint={t("api.ws.settings.timeoutHint")}
+                    value={settings.timeout}
+                    readOnly={ro}
+                    onChange={(ms) => update((x) => setIn(x, ["settings", "timeout"], ms))}
+                  />
+                  <MsSetting
+                    label={t("api.ws.settings.keepAlive")}
+                    hint={t("api.ws.settings.keepAliveHint")}
+                    value={settings.keepAliveInterval}
+                    readOnly={ro}
+                    onChange={(ms) => update((x) => setIn(x, ["settings", "keepAliveInterval"], ms))}
+                  />
+                  <TagsSetting tags={tags} readOnly={ro} onChange={(next) => update((x) => setList(x, ["info", "tags"], next))} />
+                </div>
+              )}
+              {sub === "docs" && <DocsEditor value={str(doc.docs)} onChange={(text) => update((x) => setIn(x, ["docs"], text.trim() ? text : undefined))} readOnly={ro} />}
+            </div>
+          </div>
+          <div className="api-splitter" onMouseDown={startDrag} />
+          <div className="api-resp-pane">
+            <div className="api-resp">
+              <div className="api-resp-bar">
+                <WsStatus conn={conn} />
+                {conn.info && <span className="api-resp-meta" title={t("api.ws.handshake.connectTime")}>{formatMs(conn.info.connectMs)}</span>}
+                {conn.info?.subprotocol && <span className="api-badge">{conn.info.subprotocol}</span>}
+                {busy && <Loader2 size={13} className="spin" />}
+              </div>
+              <div className="api-subtabs">
+                <button type="button" className={`api-subtab ${respTab === "messages" ? "active" : ""}`} onClick={() => setRespTab("messages")}>
+                  {t("api.ws.tab.messages")}
+                  {log.sent + log.received > 0 && <span className="api-count">{log.sent + log.received}</span>}
+                </button>
+                <button type="button" className={`api-subtab ${respTab === "handshake" ? "active" : ""}`} onClick={() => setRespTab("handshake")}>
+                  {t("api.ws.tab.handshake")}
+                </button>
+              </div>
+              {respTab === "messages" ? (
+                <MessageLog
+                  log={log}
+                  onClear={clear}
+                  head={
+                    conn.phase === "failed" && conn.error ? (
+                      <div className="api-error-card">
+                        <AlertTriangle size={16} />
+                        <pre>{conn.error}</pre>
+                      </div>
+                    ) : null
+                  }
+                  emptyHint={
+                    <>
+                      {open ? t("api.ws.emptyOpen") : t("api.ws.empty")}
+                      <span className="api-keys"> · Ctrl+Enter</span>
+                    </>
+                  }
+                />
+              ) : (
+                <WsHandshake info={conn.info} />
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </VarIndexContext.Provider>
+  );
+};
+
+const WsStatus: React.FC<{ conn: Conn }> = ({ conn }) => {
+  const { t } = useTranslation();
+  if (conn.phase === "closed") {
+    const name = conn.code !== undefined ? wsCloseName(conn.code) : "";
+    const detail = [conn.code, name, conn.reason].filter((x) => x !== undefined && x !== "").join(" · ");
+    return (
+      <span className={`api-status api-status-${conn.code === 1000 || conn.code === 1001 ? "none" : "client"}`} title={detail}>
+        {t("api.ws.state.closed")}
+        {conn.code !== undefined && ` ${conn.code}`}
+        {conn.reason && <span className="api-ws-reason"> {conn.reason}</span>}
+      </span>
+    );
+  }
+  const cls = conn.phase === "open" ? "ok" : conn.phase === "failed" ? "server" : conn.phase === "idle" ? "none" : "info";
+  return <span className={`api-status api-status-${cls}`}>{t(`api.ws.state.${conn.phase}`)}</span>;
+};
+
+const WsHandshake: React.FC<{ info?: ApiWsConnectInfo }> = ({ info }) => {
+  const { t } = useTranslation();
+  if (!info) return <div className="api-empty-hint">{t("api.ws.handshake.empty")}</div>;
+  const cert = info.tls?.certificate;
+  return (
+    <div className="api-scroll api-msg-info">
+      <div className="api-tl-grid">
+        <span>URL</span>
+        <span className="mono api-break">{info.url}</span>
+        <span>{t("api.ws.handshake.status")}</span>
+        <span className="mono">{info.status}</span>
+        <span>{t("api.ws.handshake.subprotocol")}</span>
+        <span>{info.subprotocol || t("api.msg.none")}</span>
+        <span>{t("api.ws.handshake.route")}</span>
+        <span>{info.route || "—"}</span>
+        <span>{t("api.ws.handshake.connectTime")}</span>
+        <span>{formatMs(info.connectMs)}</span>
+      </div>
+      {info.tls && (
+        <>
+          <div className="api-tl-section">
+            {info.tls.insecure ? <ShieldAlert size={12} className="api-danger" /> : <Lock size={12} />} TLS
+            {info.tls.alpn && <span className="api-badge">ALPN {info.tls.alpn}</span>}
+            {info.tls.insecure && <span className="api-badge api-badge-danger">{t("api.timeline.insecure")}</span>}
+          </div>
+          {cert && (
+            <div className="api-tl-grid">
+              <span>{t("api.timeline.subject")}</span>
+              <span>{cert.subject}</span>
+              <span>{t("api.timeline.issuer")}</span>
+              <span>{cert.issuer}</span>
+              <span>{t("api.timeline.valid")}</span>
+              <span>
+                {cert.notBefore} — {cert.notAfter}
+              </span>
+              <span>SHA-256</span>
+              <span className="mono api-break">{cert.sha256}</span>
+            </div>
+          )}
+        </>
+      )}
+      <div className="api-tl-section">{t("api.ws.handshake.requestHeaders")}</div>
+      <PairList pairs={info.requestHeaders} />
+      <div className="api-tl-section">{t("api.ws.handshake.responseHeaders")}</div>
+      <PairList pairs={info.responseHeaders} />
+    </div>
+  );
+};
