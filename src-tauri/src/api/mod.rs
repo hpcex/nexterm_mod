@@ -7,6 +7,7 @@
 //! `db::DbManager` and `files::FileManager`; `terminal-state` reports them as connected once the
 //! collection is open.
 
+pub mod cli;
 pub mod commands;
 pub mod history;
 pub mod oauth;
