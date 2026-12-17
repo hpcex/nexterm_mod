@@ -171,7 +171,8 @@ pub fn api_settings_save(ctx: State<'_, AppContext>, root: String, settings: Nex
 #[tauri::command]
 pub fn api_secrets_get(ctx: State<'_, AppContext>, root: String, environment: String) -> Result<Map<String, Value>, String> {
     let s = ctx.apis.by_root(&root).map_err(err)?;
-    Ok(store::secrets(&s.key, &environment))
+    // Values of credential references stay in the backend.
+    Ok(store::stored_secrets(&s.key, &environment))
 }
 
 #[tauri::command]
@@ -463,6 +464,7 @@ pub async fn api_send(app: AppHandle, ctx: State<'_, AppContext>, instance_id: S
     client.cookies = Some(Arc::clone(&s.cookies));
     client.spill_dir = Some(super::spill_dir());
     client.cancel = ctx.apis.start(&instance_id, &args.request_id);
+    client.pool = ctx.apis.pool_for(&instance_id, &s);
     stream_events(&mut client, events);
     if let Err(e) = tls_setup(&s, &chain, &scopes, &mut client) {
         ctx.apis.finish(&instance_id, &args.request_id);
@@ -487,6 +489,7 @@ pub async fn api_send(app: AppHandle, ctx: State<'_, AppContext>, instance_id: S
             summary: &out.summary,
             body: out.response.as_ref().and_then(|r| r.bytes()),
             secrets: &super::history::secret_values(&secrets),
+            max_entries: super::history::limit_of(ctx.settings_extra("apiHistoryLimit").as_ref()),
         });
     }
     let (response_id, spilled) = match out.response {
@@ -815,6 +818,90 @@ pub struct ImportedCollection {
     pub secrets: Vec<ImportedSecret>,
     #[serde(default)]
     pub globals: Vec<Variable>,
+    /// Only environments (a Postman environment file): imported into a collection, they need no
+    /// folder.
+    #[serde(default)]
+    pub environments_only: bool,
+    /// Other files to put in the collection (`.proto` files), paths relative to its root.
+    #[serde(default)]
+    pub files: Vec<ImportedFile>,
+}
+
+#[derive(Deserialize)]
+pub struct ImportedFile {
+    pub path: String,
+    pub text: String,
+}
+
+/// Writes the extra files of an import; refuses before writing anything when one would replace
+/// a different file.
+fn write_import_files(c: &nexterm_api::collection::Collection, files: &[ImportedFile]) -> anyhow::Result<()> {
+    let mut todo = Vec::new();
+    for f in files {
+        let rel = f.path.replace('\\', "/");
+        let abs = c.resolve(&rel)?;
+        match std::fs::read(&abs) {
+            Ok(old) if old == f.text.as_bytes() => {}
+            Ok(_) => anyhow::bail!("集合里已有不同内容的文件：{rel}"),
+            Err(_) => todo.push((abs, f)),
+        }
+    }
+    c.ensure_writable()?;
+    for (abs, f) in todo {
+        if let Some(dir) = abs.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        nexterm_api::collection::write_atomic(&abs, f.text.as_bytes())?;
+    }
+    Ok(())
+}
+
+/// Environments of an import into an existing collection: a name already taken gets " (2)",
+/// " (3)"...; returns (imported name, name written).
+fn write_import_environments(c: &nexterm_api::collection::Collection, envs: &[ImportedEnv]) -> anyhow::Result<Vec<(String, String)>> {
+    let mut renamed = Vec::new();
+    for env in envs {
+        let base = env.name.trim();
+        let base = if base.is_empty() { "Imported" } else { base };
+        let taken = |n: &str| c.environments().iter().any(|e| e.name.eq_ignore_ascii_case(n));
+        let name = if taken(base) { (2..1000).map(|i| format!("{base} ({i})")).find(|n| !taken(n)).unwrap_or_else(|| base.to_string()) } else { base.to_string() };
+        let rel = c.create_environment(&name)?;
+        let mut json = env.json.clone();
+        if json.is_object() {
+            json["name"] = Value::String(name.clone());
+            c.write(&rel, &json, None)?;
+        }
+        renamed.push((env.name.clone(), name));
+    }
+    Ok(renamed)
+}
+
+/// `config.protobuf` of an import merged into the collection's: proto files and import paths
+/// it does not list yet.
+fn merge_protobuf(c: &nexterm_api::collection::Collection, imported: &Value) -> anyhow::Result<()> {
+    use nexterm_api::collection::ROOT_FILE;
+    let Some(pb) = imported.pointer("/config/protobuf").filter(|p| p.is_object()) else { return Ok(()) };
+    let f = c.read(ROOT_FILE)?;
+    let mut root = f.node.to_json();
+    if !root.get("config").is_some_and(Value::is_object) {
+        root["config"] = serde_json::json!({});
+    }
+    if !root["config"].get("protobuf").is_some_and(Value::is_object) {
+        root["config"]["protobuf"] = serde_json::json!({});
+    }
+    for key in ["protoFiles", "importPaths"] {
+        let Some(add) = pb.get(key).and_then(Value::as_array) else { continue };
+        let mut list = root["config"]["protobuf"].get(key).and_then(Value::as_array).cloned().unwrap_or_default();
+        for entry in add {
+            let path = entry.get("path").and_then(Value::as_str);
+            if !list.iter().any(|e| e.get("path").and_then(Value::as_str) == path) {
+                list.push(entry.clone());
+            }
+        }
+        root["config"]["protobuf"][key] = Value::Array(list);
+    }
+    c.write(ROOT_FILE, &root, Some(&f.hash))?;
+    Ok(())
 }
 
 /// Where an import goes: a new collection in the data folder, a new collection in a folder, or
@@ -836,6 +923,8 @@ pub struct ImportDone {
     /// Imported into an open collection: the new folder's path.
     pub folder: Option<String>,
     pub requests: usize,
+    /// Environments written (with the name each got).
+    pub environments: Vec<String>,
 }
 
 fn write_items(c: &nexterm_api::collection::Collection, parent: &str, items: &[ImportedItem], count: &mut usize) -> anyhow::Result<()> {
@@ -896,29 +985,43 @@ pub fn api_import(ctx: State<'_, AppContext>, target: ImportTarget, collection: 
     use nexterm_api::collection::{Collection, ROOT_FILE};
     let mut count = 0usize;
     let name = if collection.name.trim().is_empty() { "Imported".to_string() } else { collection.name.trim().to_string() };
+    // Environments written, by the name they had in the import.
+    let mut env_names: Vec<(String, String)> = Vec::new();
+    let into = matches!(target, ImportTarget::Into { .. });
     let (c, collection_id, folder, key) = match target {
         ImportTarget::Into { root, parent } => {
             let s = ctx.apis.by_root(&root).map_err(err)?;
-            let dir = s.collection.resolve(&parent).map_err(err)?;
-            let folder_name = unique_name(&dir, &nexterm_api::collection::sanitize_name(&name), "");
-            let rel = nexterm_api::collection::join_rel(&parent, &folder_name);
             let c = Collection::open(s.collection.root()).map_err(err)?;
-            // The collection's own defaults become the new folder's.
-            let mut f = serde_json::json!({ "info": { "name": name, "type": "folder" } });
-            if let Some(req) = collection.root.get("request").filter(|r| r.is_object()) {
-                f["request"] = req.clone();
+            c.ensure_writable().map_err(err)?;
+            write_import_files(&c, &collection.files).map_err(err)?;
+            merge_protobuf(&c, &collection.root).map_err(err)?;
+            // Environments only (a Postman environment file): no folder.
+            let rel = if collection.environments_only && collection.items.is_empty() {
+                None
             } else {
-                f["request"] = serde_json::json!({ "auth": "inherit" });
-            }
-            if let Some(docs) = collection.root.get("docs") {
-                f["docs"] = docs.clone();
-            }
-            std::fs::create_dir_all(c.resolve(&rel).map_err(err)?).map_err(|e| e.to_string())?;
-            c.write(&format!("{rel}/{}", nexterm_api::collection::FOLDER_FILE), &f, None).map_err(err)?;
-            write_items(&c, &rel, &collection.items, &mut count).map_err(err)?;
+                let dir = s.collection.resolve(&parent).map_err(err)?;
+                let folder_name = unique_name(&dir, &nexterm_api::collection::sanitize_name(&name), "");
+                let rel = nexterm_api::collection::join_rel(&parent, &folder_name);
+                // The collection's own defaults become the new folder's.
+                let mut f = serde_json::json!({ "info": { "name": name, "type": "folder" } });
+                if let Some(req) = collection.root.get("request").filter(|r| r.is_object()) {
+                    f["request"] = req.clone();
+                } else {
+                    f["request"] = serde_json::json!({ "auth": "inherit" });
+                }
+                if let Some(docs) = collection.root.get("docs") {
+                    f["docs"] = docs.clone();
+                }
+                std::fs::create_dir_all(c.resolve(&rel).map_err(err)?).map_err(|e| e.to_string())?;
+                c.write(&format!("{rel}/{}", nexterm_api::collection::FOLDER_FILE), &f, None).map_err(err)?;
+                write_items(&c, &rel, &collection.items, &mut count).map_err(err)?;
+                Some(rel)
+            };
+            // The environments join the collection's (a name already there gets a suffix).
+            env_names = write_import_environments(&c, &collection.environments).map_err(err)?;
             let key = s.key.clone();
             ctx.apis.touch(&s);
-            (c, None, Some(rel), key)
+            (c, None, rel, key)
         }
         ImportTarget::Managed => {
             let id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
@@ -937,7 +1040,7 @@ pub fn api_import(ctx: State<'_, AppContext>, target: ImportTarget, collection: 
             (c, None, None, key)
         }
     };
-    if folder.is_none() {
+    if !into {
         // opencollection.yml: what the importer made, with our version and the name.
         let mut root = collection.root.clone();
         if !root.is_object() {
@@ -955,18 +1058,17 @@ pub fn api_import(ctx: State<'_, AppContext>, target: ImportTarget, collection: 
             }
         }
         c.write(ROOT_FILE, &existing, None).map_err(err)?;
+        write_import_files(&c, &collection.files).map_err(err)?;
         write_items(&c, "", &collection.items, &mut count).map_err(err)?;
-        for env in &collection.environments {
-            let rel = c.create_environment(&env.name).map_err(err)?;
-            let mut json = env.json.clone();
-            if json.is_object() {
-                json["name"] = Value::String(env.name.clone());
-                c.write(&rel, &json, None).map_err(err)?;
-            }
-        }
+        env_names = write_import_environments(&c, &collection.environments).map_err(err)?;
     }
+    // Secret values go with their environment, under the name it was written with; one that
+    // was not written (no such environment in the import) is dropped rather than attached to an
+    // unrelated environment of the collection.
     for s in &collection.secrets {
-        store::set_secret(&key, &s.environment, &s.name, Some(&s.value)).map_err(err)?;
+        if let Some((_, written)) = env_names.iter().find(|(from, _)| from == &s.environment) {
+            store::set_secret(&key, written, &s.name, Some(&s.value)).map_err(err)?;
+        }
     }
     if !collection.globals.is_empty() {
         let mut globals = store::globals();
@@ -977,7 +1079,8 @@ pub fn api_import(ctx: State<'_, AppContext>, target: ImportTarget, collection: 
         }
         store::set_globals(&globals).map_err(err)?;
     }
-    Ok(ImportDone { root: c.root().to_string_lossy().into_owned(), collection_id, folder, requests: count })
+    let environments = env_names.into_iter().map(|(_, n)| n).collect();
+    Ok(ImportDone { root: c.root().to_string_lossy().into_owned(), collection_id, folder, requests: count, environments })
 }
 
 /// Reads a folder for the multi-file importers (`.bru` collections, Postman v3, `.http` files):
@@ -1108,6 +1211,7 @@ pub async fn api_runner_start(app: AppHandle, ctx: State<'_, AppContext>, instan
     template.spill_dir = Some(super::spill_dir());
     tls_setup(&s, &chain, &scopes, &mut template).map_err(err)?;
     template.cancel = ctx.apis.start(&instance_id, &args.run_id);
+    template.pool = ctx.apis.pool_for(&instance_id, &s);
     let token = template.cancel.clone();
     let data = match args.data_file.as_deref().filter(|d| !d.trim().is_empty()) {
         Some(p) => read_data_file(std::path::Path::new(p)).map_err(err)?,

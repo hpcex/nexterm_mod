@@ -7,8 +7,9 @@ import { useTranslation } from "react-i18next";
 import { graphql as graphqlExtension, graphqlLanguage } from "cm6-graphql";
 import type { GraphQLSchema } from "graphql";
 import type { CompletionSource } from "@codemirror/autocomplete";
+import { hoverTooltip } from "@codemirror/view";
 import { Wand2 } from "lucide-react";
-import { operationsOf, prettifyQuery, type GqlOperation } from "../../utils/apiGraphql";
+import { hoverText, operationsOf, prettifyQuery, type GqlOperation } from "../../utils/apiGraphql";
 import type { VarIndex } from "../../utils/apiVars";
 import { CodeEditor } from "./CodeEditor";
 import { useSplitter } from "./HttpEditor";
@@ -32,6 +33,34 @@ export interface GraphqlQueryPanelProps {
 
 const varsAsLanguageData = (source: CompletionSource) => graphqlLanguage.data.of({ autocomplete: source });
 
+/** Hovering a field, argument, type or enum value shows its type and description from the schema. */
+const schemaHover = (schema: GraphQLSchema) =>
+  hoverTooltip((view, pos) => {
+    const info = hoverText(schema, view.state.doc.toString(), pos);
+    if (!info) return null;
+    const word = view.state.wordAt(pos);
+    return {
+      pos: word?.from ?? pos,
+      end: word?.to ?? pos,
+      above: true,
+      create: () => {
+        const dom = document.createElement("div");
+        dom.className = "api-gql-hover";
+        const title = document.createElement("div");
+        title.className = "api-gql-hover-title";
+        title.textContent = info.title;
+        dom.appendChild(title);
+        if (info.description) {
+          const d = document.createElement("div");
+          d.className = "api-gql-hover-desc";
+          d.textContent = info.description;
+          dom.appendChild(d);
+        }
+        return { dom };
+      },
+    };
+  });
+
 const GraphqlQueryPanel: React.FC<GraphqlQueryPanelProps> = ({ query, variables, onQuery, onVariables, readOnly, vars, schema, operation, onOperation, onOperations, onShowInDocs, toast }) => {
   const { t } = useTranslation();
   const [split, setSplit] = useState(0.68);
@@ -48,10 +77,12 @@ const GraphqlQueryPanel: React.FC<GraphqlQueryPanelProps> = ({ query, variables,
   }, [opsKey]);
 
   const extensions = useMemo(
-    () =>
-      graphqlExtension(schema ?? undefined, {
+    () => [
+      ...graphqlExtension(schema ?? undefined, {
         onShowInDocs: (field, type, parentType) => (field && parentType ? showDocs.current(parentType, field) : showDocs.current(type?.replace(/[[\]!]/g, ""))),
       }),
+      ...(schema ? [schemaHover(schema)] : []),
+    ],
     [schema]
   );
 

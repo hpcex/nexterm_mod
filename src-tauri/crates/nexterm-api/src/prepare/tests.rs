@@ -130,6 +130,30 @@ fn graphql() {
 }
 
 #[test]
+fn graphql_get_goes_in_the_query_string() {
+    let item = json!({ "info": { "type": "graphql" }, "graphql": { "method": "GET", "url": "https://g/graphql?v=1&query=old", "body": { "query": "query Q { user(id: \"{{id}}\") { name } }", "variables": "{ \"x\": {{n}} }" } } });
+    let mut base = Scopes::default();
+    base.runtime.insert("id".into(), json!("7"));
+    base.runtime.insert("n".into(), json!(3));
+    let p = run(&ctx(json!({}), vec![], item.clone()), &base);
+    assert_eq!(p.request.method, "GET");
+    assert!(matches!(p.request.body, RequestBody::Empty));
+    assert!(matches!(p.view.body, BodyView::None));
+    assert!(header(&p, "content-type").is_none());
+    let url = url::Url::parse(&p.request.url).unwrap();
+    let q: Vec<(String, String)> = url.query_pairs().map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
+    assert_eq!(
+        q,
+        [("v".to_string(), "1".to_string()), ("query".into(), "query Q { user(id: \"7\") { name } }".into()), ("variables".into(), "{\"x\":3}".into())]
+    );
+    // No variables: no `variables` parameter.
+    let mut no_vars = item;
+    no_vars["graphql"]["body"]["variables"] = json!("");
+    let p = run(&ctx(json!({}), vec![], no_vars), &base);
+    assert!(!p.request.url.contains("variables="), "{}", p.request.url);
+}
+
+#[test]
 fn remaining_auth_is_interpolated() {
     let item = json!({ "http": { "method": "GET", "url": "https://x", "auth": { "type": "digest", "username": "{{u}}", "password": "p" } } });
     let mut base = Scopes::default();

@@ -101,7 +101,7 @@ describe("graphql over websocket", () => {
         url: "{{base}}/graphql",
         headers: [
           { name: "X-A", value: "1" },
-          { name: "Sec-WebSocket-Protocol", value: "graphql-transport-ws" },
+          { name: "Sec-WebSocket-Protocol", value: "graphql-transport-ws, graphql-ws" },
         ],
         auth: { type: "bearer", token: "t" },
       },

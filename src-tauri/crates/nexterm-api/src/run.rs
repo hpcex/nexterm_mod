@@ -239,6 +239,7 @@ pub fn client_like(c: &ClientConfig) -> ClientConfig {
     n.cancel = c.cancel.child_token();
     n.windows_logon = c.windows_logon;
     n.ignored_tls_settings = c.ignored_tls_settings.clone();
+    n.pool = c.pool.clone();
     n
 }
 
@@ -449,6 +450,10 @@ pub async fn run_http_with(input: RunInput, limits: Option<crate::stream_run::St
     client.forward_authorization = st.forward_authorization_header;
     client.http_version = st.http_version.clone();
     client.omit_headers.extend(st.omit_headers.iter().cloned());
+    // The request's own "ignore certificate errors" (`nexterm.json`) over the collection's.
+    if let Some(insecure) = crate::collection::request_insecure(&ctx.collection_dir, &setup.path) {
+        client.insecure = insecure;
+    }
     if let Some(v) = auth::required_http_version(&prepared.auth) {
         client.http_version = v.into();
     }

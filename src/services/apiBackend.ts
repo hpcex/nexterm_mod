@@ -23,7 +23,9 @@ import type {
   ApiManagedCollection,
   ApiNextermSettings,
   ApiOpenInfo,
+  ApiProtoImport,
   ApiRequestView,
+  ApiSecretRef,
   ApiRoute,
   ApiRouteStatus,
   ApiScopeVars,
@@ -144,9 +146,23 @@ export const apiBackend = {
   importCollection: (
     target: { kind: "managed" } | { kind: "folder"; folder: string } | { kind: "into"; root: string; parent: string },
     collection: ImportedCollection
-  ) => call<{ root: string; collectionId?: string; folder?: string; requests: number }>("api_import", { target, collection }),
+  ) => call<{ root: string; collectionId?: string; folder?: string; requests: number; environments: string[] }>("api_import", { target, collection }),
   /** Text files of a folder (`.bru` collections, Postman v3, `.http`), for the importers. */
   readFolder: (folder: string) => call<ImportFile[]>("api_read_folder", { folder }),
+  /** Services, methods and example messages of `.proto` files (compiled by the backend). */
+  protoDescribe: (files: ImportFile[]) => call<ApiProtoImport>("api_proto_describe", { files }),
+  /** Copies a request (`item`: its unsaved edits) into another collection; `keepFolders` recreates its folder path there. */
+  copyRequest: (root: string, path: string, item: ApiJson | undefined, target: { collectionId?: string; folder?: string }, parent: string, keepFolders: boolean) =>
+    call<{ root: string; path: string }>("api_copy_request", { root, path, item: item ?? null, target, parent, keepFolders }),
+  /** Folders of a collection that is not open (copy target). */
+  collectionFolders: (target: { collectionId?: string; folder?: string }) => call<string[]>("api_collection_folders", { target }),
+  /** A GraphQL schema cached on this computer: `{ data, savedAt }` (`data`: introspection or `{ sdl }`). */
+  gqlSchemaCacheGet: (key: string) => call<{ data: unknown; savedAt: number } | null>("api_gql_schema_cache_get", { key }),
+  gqlSchemaCachePut: (key: string, data: unknown) => call<void>("api_gql_schema_cache_put", { key, data }),
+  /** Secret variables of an environment that take their value from the credential manager. */
+  secretRefs: (root: string, environment: string) => call<Record<string, ApiSecretRef>>("api_secret_refs_get", { root, environment }),
+  setSecretRef: (root: string, environment: string, name: string, reference: ApiSecretRef | null) =>
+    call<void>("api_secret_ref_set", { root, environment, name, reference }),
   /** A collection changed on disk (edited elsewhere, git pull): its root. */
   onCollectionChanged: (cb: (root: string) => void): Promise<UnlistenFn> => {
     if (!tauri()) return Promise.resolve(() => undefined);

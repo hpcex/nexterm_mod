@@ -102,6 +102,60 @@ fn environment_rename_updates_extends_and_protection() {
 }
 
 #[test]
+fn newer_versions_are_read_only_in_every_write() {
+    let (_d, c) = temp_collection();
+    let r = c.create_request("", "r", ItemKind::Http).unwrap();
+    let env = c.create_environment("dev").unwrap();
+    let f = c.create_folder("", "f").unwrap();
+    std::fs::write(c.root().join(ROOT_FILE), "opencollection: 2.0.0\ninfo:\n  name: x\n").unwrap();
+    let snap = c.snapshot().unwrap();
+    assert!(snap.read_only);
+    let refused = |e: anyhow::Error| assert!(e.to_string().starts_with("read_only:"), "{e}");
+    refused(c.write(&r, &json!({ "info": { "name": "x" } }), None).unwrap_err());
+    refused(c.create_request("", "n", ItemKind::Http).unwrap_err());
+    refused(c.create_folder("", "n").unwrap_err());
+    refused(c.rename(&r, "n").unwrap_err());
+    refused(c.move_item(&r, &f, 0).unwrap_err());
+    refused(c.duplicate(&r).unwrap_err());
+    refused(c.delete(&r).unwrap_err());
+    refused(c.create_environment("prod").unwrap_err());
+    refused(c.rename_environment(&env, "prod").unwrap_err());
+    refused(c.delete_environment(&env).unwrap_err());
+    refused(c.save_settings(&NextermSettings::default()).unwrap_err());
+    assert!(c.resolve(&r).unwrap().is_file());
+    // An unreadable root file is read only too; 1.x is writable.
+    std::fs::write(c.root().join(ROOT_FILE), "opencollection: [\n").unwrap();
+    refused(c.write(&r, &json!({}), None).unwrap_err());
+    std::fs::write(c.root().join(ROOT_FILE), "opencollection: 1.2.0\ninfo:\n  name: x\n").unwrap();
+    assert!(c.rename(&r, "n").is_ok());
+}
+
+#[test]
+fn request_tls_overrides_follow_renames_moves_and_deletes() {
+    let (_d, c) = temp_collection();
+    let f = c.create_folder("", "users").unwrap();
+    let a = c.create_request(&f, "a", ItemKind::Http).unwrap();
+    let b = c.create_request("", "b", ItemKind::Http).unwrap();
+    let mut s = c.settings();
+    let mut map = serde_json::Map::new();
+    map.insert(a.clone(), json!(true));
+    map.insert(b.clone(), json!(false));
+    s.extra.insert(INSECURE_REQUESTS.into(), Value::Object(map));
+    c.save_settings(&s).unwrap();
+    assert_eq!(c.request_insecure(&a), Some(true));
+    assert_eq!(c.request_insecure(&b), Some(false));
+    assert_eq!(c.request_insecure("other.yml"), None);
+    let f2 = c.rename(&f, "people").unwrap();
+    let a2 = format!("{f2}/a.yml");
+    assert_eq!(c.request_insecure(&a2), Some(true));
+    assert_eq!(c.request_insecure(&a), None);
+    let b2 = c.move_item(&b, &f2, 0).unwrap();
+    assert_eq!(c.request_insecure(&b2), Some(false));
+    c.delete(&f2).unwrap();
+    assert!(c.settings().extra.get(INSECURE_REQUESTS).is_none());
+}
+
+#[test]
 fn bru_collections_are_refused_with_a_hint() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("bruno.json"), "{}").unwrap();

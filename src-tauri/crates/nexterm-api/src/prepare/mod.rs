@@ -488,6 +488,16 @@ pub fn set_query_param(url: &str, name: &str, value: &str) -> String {
     format!("{path}?{}{frag}", pairs.join("&"))
 }
 
+/// A GraphQL GET request's URL (GraphQL over HTTP): `query`, and `variables` as JSON when there
+/// are any, added to (or replacing) the URL's query string.
+pub fn graphql_get_url(url: &str, query: &str, variables: &Value) -> String {
+    let mut out = set_query_param(url, "query", query);
+    if variables.as_object().is_some_and(|o| !o.is_empty()) || !(variables.is_object() || variables.is_null()) {
+        out = set_query_param(&out, "variables", &variables.to_string());
+    }
+    out
+}
+
 /// Step 2.
 pub fn finalize(draft: &Draft, interp: &mut Interpolator, collection_dir: &Path) -> Result<Prepared> {
     // URL: a scheme when there is none (not for a URL that starts with a variable).
@@ -643,7 +653,7 @@ pub fn finalize(draft: &Draft, interp: &mut Interpolator, collection_dir: &Path)
             }
         }
         Body::Graphql { query, variables } => {
-            set_default_ct(&mut headers, "application/json");
+            let get = draft.method.eq_ignore_ascii_case("GET");
             let query = interp.interpolate_json(query);
             let vars_text = interp.interpolate_json(&decomment_json(variables));
             let vars: Value = if vars_text.trim().is_empty() {
@@ -651,8 +661,15 @@ pub fn finalize(draft: &Draft, interp: &mut Interpolator, collection_dir: &Path)
             } else {
                 serde_json::from_str(&vars_text).map_err(|e| anyhow!("GraphQL 变量不是合法的 JSON：{e}"))?
             };
-            let text = serde_json::json!({ "query": query, "variables": vars }).to_string();
-            (RequestBody::Bytes(Bytes::from(text.clone())), BodyView::Text { text })
+            if get {
+                // GraphQL over HTTP GET: the operation goes in the query string, no body.
+                url = graphql_get_url(&url, &query, &vars);
+                (RequestBody::Empty, BodyView::None)
+            } else {
+                set_default_ct(&mut headers, "application/json");
+                let text = serde_json::json!({ "query": query, "variables": vars }).to_string();
+                (RequestBody::Bytes(Bytes::from(text.clone())), BodyView::Text { text })
+            }
         }
     };
 

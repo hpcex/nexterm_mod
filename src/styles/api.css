@@ -2341,3 +2341,89 @@ select.api-kv-input {
 .api-route-name svg {
   vertical-align: -1px;
 }
+/* ---- smaller features (i18n.apiMore.ts) ---- */
+.api-value-cell {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.api-value-cell > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.api-value-variants {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 1px;
+}
+.api-variant-select {
+  max-width: 120px;
+  font-size: 11px;
+}
+.api-variant-add {
+  opacity: 0;
+  flex: none;
+}
+tr:hover .api-variant-add,
+.api-variant-add:focus-visible {
+  opacity: 0.8;
+}
+.api-secret-ref {
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  padding: 0 4px;
+}
+.api-secret-picker {
+  gap: 4px;
+}
+.api-secret-picker select {
+  min-width: 0;
+  flex: 1;
+}
+.api-gql-hover {
+  max-width: 420px;
+  padding: 6px 8px;
+  font-size: 12px;
+}
+.api-gql-hover-title {
+  font-family: var(--font-mono, monospace);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.api-gql-hover-desc {
+  margin-top: 4px;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+}
+.api-missing-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.api-history-prefs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 10px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.api-history-prefs .api-form-label {
+  width: auto;
+}
+.api-copy-dialog {
+  width: 520px;
+  max-width: 92vw;
+}
+.api-copy-dialog .api-form-label {
+  width: 80px;
+}
+.api-copy-targets {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 240px;
+  overflow: auto;
+}

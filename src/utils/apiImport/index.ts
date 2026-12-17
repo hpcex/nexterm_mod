@@ -25,6 +25,10 @@ export interface ImportOptions {
   groupBy?: "tags" | "path";
   /** Postman: keep `pm.*` scripts untranslated. */
   preserveScripts?: boolean;
+  /** .proto: server address written into the generated requests. */
+  grpcUrl?: string;
+  /** .proto: compiles the files (the backend's `api_proto_describe`). */
+  protoDescribe?: (files: ImportFile[]) => Promise<import("./proto").ProtoDescription>;
 }
 
 const single = (files: ImportFile[]): string => {
@@ -86,6 +90,13 @@ export const importFiles = async (files: ImportFile[], options: ImportOptions = 
       const { openCollectionBundleToCollection } = await import("./openCollection");
       return { kind: "collection", format, collection: openCollectionBundleToCollection(single(files)) };
     }
+    case "proto": {
+      if (!options.protoDescribe) throw new Error("无法编译 .proto 文件");
+      const protos = files.filter((f) => /\.proto$/i.test(f.path) || files.length === 1);
+      if (!protos.length) throw new Error("没有 .proto 文件");
+      const { protoToCollection } = await import("./proto");
+      return { kind: "collection", format, collection: protoToCollection(protos, await options.protoDescribe(protos), { name: options.name, url: options.grpcUrl }) };
+    }
   }
 };
 
@@ -93,6 +104,6 @@ export const importFiles = async (files: ImportFile[], options: ImportOptions = 
 export const importText = async (text: string, options: ImportOptions = {}): Promise<ImportResult> => {
   const format = options.format ?? detectTextFormat(text);
   if (!format) throw new Error("无法识别的导入格式");
-  const name = format === "http" ? "requests.http" : format === "bruno" ? "request.bru" : "pasted";
+  const name = format === "http" ? "requests.http" : format === "bruno" ? "request.bru" : format === "proto" ? "pasted.proto" : "pasted";
   return importFiles([{ path: name, text }], { ...options, format });
 };

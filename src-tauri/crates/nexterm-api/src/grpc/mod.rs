@@ -17,6 +17,7 @@ pub mod call;
 pub mod describe;
 mod frame;
 mod metadata;
+pub mod proto_import;
 pub mod protos;
 pub mod reflection;
 pub mod spec;

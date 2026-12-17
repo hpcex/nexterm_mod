@@ -34,7 +34,17 @@ pub const ROOT_FILE: &str = "opencollection.yml";
 pub const FOLDER_FILE: &str = "folder.yml";
 pub const ENV_DIR: &str = "environments";
 pub const NEXTERM_FILE: &str = "nexterm.json";
+/// `nexterm.json`: `{ "<request path>": true | false }`, a request's own "ignore certificate
+/// errors" over the collection's `insecureTls`.
+pub const INSECURE_REQUESTS: &str = "insecureTlsRequests";
 const SUPPORTED_MAJOR: &str = "1.";
+
+/// [`Collection::request_insecure`] for a collection directory.
+pub fn request_insecure(root: &Path, rel: &str) -> Option<bool> {
+    let bytes = fs::read(root.join(NEXTERM_FILE)).ok()?;
+    let v: Value = serde_json::from_slice(&bytes).ok()?;
+    v.get(INSECURE_REQUESTS)?.get(rel.trim_matches('/'))?.as_bool()
+}
 
 /// What a tree entry is.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -237,7 +247,45 @@ impl Collection {
             .unwrap_or_default()
     }
 
+    /// A request's own "ignore certificate errors" (`nexterm.json` `insecureTlsRequests`, keyed
+    /// by the request's path: OpenCollection request settings have no such key). `None`: as
+    /// the collection.
+    pub fn request_insecure(&self, rel: &str) -> Option<bool> {
+        request_insecure(&self.root, rel)
+    }
+
+    /// Request paths in `nexterm.json` follow a rename or move (`to`), or go with a delete.
+    fn remap_request_settings(&self, from: &str, to: Option<&str>) -> Result<()> {
+        let mut settings = self.settings();
+        let Some(Value::Object(map)) = settings.extra.get_mut(INSECURE_REQUESTS) else { return Ok(()) };
+        let from = from.trim_matches('/');
+        let mut changed = false;
+        let keys: Vec<String> = map.keys().cloned().collect();
+        for k in keys {
+            let moved = if k == from {
+                Some(to.map(str::to_string))
+            } else {
+                k.strip_prefix(&format!("{from}/")).map(|rest| to.map(|t| join_rel(t, rest)))
+            };
+            if let Some(target) = moved {
+                changed = true;
+                let v = map.remove(&k);
+                if let (Some(t), Some(v)) = (target, v) {
+                    map.insert(t, v);
+                }
+            }
+        }
+        if changed {
+            if map.is_empty() {
+                settings.extra.remove(INSECURE_REQUESTS);
+            }
+            self.save_settings(&settings)?;
+        }
+        Ok(())
+    }
+
     pub fn save_settings(&self, settings: &NextermSettings) -> Result<()> {
+        self.ensure_writable()?;
         let mut text = serde_json::to_string_pretty(settings)?;
         text.push('\n');
         write_atomic(&self.root.join(NEXTERM_FILE), text.as_bytes())
@@ -255,6 +303,21 @@ impl Collection {
             None
         } else {
             Some(format!("集合格式版本 {v} 高于 Nexterm 支持的 1.x，只能查看"))
+        }
+    }
+
+    /// Refuses changes to a collection Nexterm only shows: a format version newer than 1.x, or
+    /// an `opencollection.yml` that does not parse (writing it would lose what it holds). Every
+    /// write below checks, so MCP and the runner cannot change it either.
+    pub fn ensure_writable(&self) -> Result<()> {
+        let path = self.root.join(ROOT_FILE);
+        let Ok(bytes) = fs::read(&path) else { return Ok(()) };
+        match yaml::from_str(&String::from_utf8_lossy(&bytes)) {
+            Ok(node) => match Self::version_problem(&node) {
+                Some(problem) => bail!("read_only: {problem}"),
+                None => Ok(()),
+            },
+            Err(e) => bail!("read_only: {ROOT_FILE} 格式错误，集合只能查看：{e:#}"),
         }
     }
 
@@ -417,6 +480,7 @@ impl Collection {
     /// Merges `json` into the file at `rel` and writes it. With `base_hash`, refuses when the
     /// file changed since it was read (`conflict:` error); a missing file is created.
     pub fn write(&self, rel: &str, json: &Value, base_hash: Option<&str>) -> Result<String> {
+        self.ensure_writable()?;
         let path = self.resolve(rel)?;
         let kind = file_kind(rel);
         let mut node = match fs::read(&path) {
@@ -444,6 +508,7 @@ impl Collection {
 
     /// Writes a node as is (new files).
     fn write_node(&self, rel: &str, node: &Node) -> Result<()> {
+        self.ensure_writable()?;
         let path = self.resolve(rel)?;
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
@@ -467,6 +532,7 @@ impl Collection {
 
     /// A new request; returns its path.
     pub fn create_request(&self, parent: &str, name: &str, kind: ItemKind) -> Result<String> {
+        self.ensure_writable()?;
         if !kind.is_request() {
             bail!("无法新建这种条目");
         }
@@ -480,6 +546,7 @@ impl Collection {
 
     /// A new folder; returns its path.
     pub fn create_folder(&self, parent: &str, name: &str) -> Result<String> {
+        self.ensure_writable()?;
         let name = name.trim();
         let dir_name = naming::unique_file(&self.resolve(parent)?, &sanitize_name(name), "")?;
         let rel = join_rel(parent, &dir_name);
@@ -503,6 +570,7 @@ impl Collection {
     /// Renames a request (its name and file) or folder (its name and directory). Returns the
     /// new path.
     pub fn rename(&self, rel: &str, new_name: &str) -> Result<String> {
+        self.ensure_writable()?;
         let new_name = new_name.trim();
         if new_name.is_empty() {
             bail!("名称不能为空");
@@ -529,7 +597,9 @@ impl Collection {
             }
             let target_name = naming::unique_file(&parent_abs, &wanted, "")?;
             fs::rename(&abs, parent_abs.join(&target_name)).with_context(|| format!("无法重命名 {rel}"))?;
-            return Ok(join_rel(&parent_rel, &target_name));
+            let new_rel = join_rel(&parent_rel, &target_name);
+            self.remap_request_settings(rel, Some(&new_rel))?;
+            return Ok(new_rel);
         }
         let f = self.read(rel)?;
         let mut json = f.node.to_json();
@@ -545,13 +615,16 @@ impl Collection {
         }
         let target = naming::unique_file(&parent_abs, &sanitize_name(new_name), ".yml")?;
         fs::rename(&abs, parent_abs.join(&target)).with_context(|| format!("无法重命名 {rel}"))?;
-        Ok(join_rel(&parent_rel, &target))
+        let new_rel = join_rel(&parent_rel, &target);
+        self.remap_request_settings(rel, Some(&new_rel))?;
+        Ok(new_rel)
     }
 
     /// Moves a request or folder into `new_parent` at `index` among the siblings of its kind
     /// (folders among folders, requests among requests), renumbering their `seq`. Returns the
     /// new path.
     pub fn move_item(&self, rel: &str, new_parent: &str, index: usize) -> Result<String> {
+        self.ensure_writable()?;
         let abs = self.resolve(rel)?;
         let is_dir = abs.is_dir();
         let parent_abs = self.resolve(new_parent)?;
@@ -568,6 +641,7 @@ impl Collection {
             let target = naming::unique_file(&parent_abs, stem, ext)?;
             fs::rename(&abs, parent_abs.join(&target)).with_context(|| format!("无法移动 {rel}"))?;
             new_rel = join_rel(new_parent, &target);
+            self.remap_request_settings(rel, Some(&new_rel))?;
         }
         // Renumber the siblings of the same kind in the new order.
         let tree = self.load_folder(&parent_abs, new_parent.trim_matches('/').is_empty())?;
@@ -596,6 +670,7 @@ impl Collection {
     }
 
     pub fn delete(&self, rel: &str) -> Result<()> {
+        self.ensure_writable()?;
         if rel.trim_matches('/').is_empty() || rel == ROOT_FILE {
             bail!("不能删除集合本身");
         }
@@ -605,11 +680,13 @@ impl Collection {
         } else {
             fs::remove_file(&abs)
         }
-        .with_context(|| format!("无法删除 {rel}"))
+        .with_context(|| format!("无法删除 {rel}"))?;
+        self.remap_request_settings(rel, None)
     }
 
     /// A copy of a request next to it ("<name> copy"), returns its path.
     pub fn duplicate(&self, rel: &str) -> Result<String> {
+        self.ensure_writable()?;
         let abs = self.resolve(rel)?;
         if abs.is_dir() {
             bail!("暂不支持复制文件夹");
@@ -632,6 +709,7 @@ impl Collection {
     // ---- environments ----
 
     pub fn create_environment(&self, name: &str) -> Result<String> {
+        self.ensure_writable()?;
         let name = name.trim();
         if name.is_empty() {
             bail!("名称不能为空");
@@ -650,6 +728,7 @@ impl Collection {
     }
 
     pub fn rename_environment(&self, rel: &str, new_name: &str) -> Result<String> {
+        self.ensure_writable()?;
         let new_name = new_name.trim();
         if new_name.is_empty() {
             bail!("名称不能为空");
@@ -688,6 +767,7 @@ impl Collection {
     }
 
     pub fn delete_environment(&self, rel: &str) -> Result<()> {
+        self.ensure_writable()?;
         if file_kind(rel) != FileKind::Environment {
             bail!("不是环境文件：{rel}");
         }
@@ -819,3 +899,6 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod schema_tests;

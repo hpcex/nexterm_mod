@@ -13,7 +13,7 @@ import { detectImportFormat, detectTextFormat, importFiles, importText } from ".
 import { folderPaths } from "../../utils/apiPaneOps";
 import { useApiPane } from "./context";
 
-const FORMATS: ImportFormat[] = ["postman", "postman-v3", "openapi", "insomnia", "bruno", "opencollection", "har", "http", "graphql", "curl", "grpcurl", "websocat"];
+const FORMATS: ImportFormat[] = ["postman", "postman-v3", "openapi", "insomnia", "bruno", "opencollection", "har", "http", "graphql", "proto", "curl", "grpcurl", "websocat"];
 
 type Source = "paste" | "files" | "folder";
 type Target = "into" | "managed" | "folder";
@@ -52,6 +52,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({ parent, onClose, onO
   const [groupBy, setGroupBy] = useState<"tags" | "path">("tags");
   const [preserveScripts, setPreserveScripts] = useState(false);
   const [graphqlUrl, setGraphqlUrl] = useState("");
+  const [grpcUrl, setGrpcUrl] = useState("");
   const [preview, setPreview] = useState<{ collection: ImportedCollection; format: ImportFormat } | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -78,7 +79,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({ parent, onClose, onO
   useEffect(() => {
     setPreview(null);
     setError("");
-  }, [source, text, files, format, name, groupBy, preserveScripts, graphqlUrl]);
+  }, [source, text, files, format, name, groupBy, preserveScripts, graphqlUrl, grpcUrl]);
 
   const readFiles = async (list: FileList | File[]) => {
     const out: ImportFile[] = [];
@@ -114,7 +115,15 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({ parent, onClose, onO
   const run = async (): Promise<{ collection: ImportedCollection; format: ImportFormat } | null> => {
     setError("");
     try {
-      const options = { format: format || undefined, name: name.trim() || undefined, groupBy, preserveScripts, graphqlUrl: graphqlUrl.trim() || undefined };
+      const options = {
+        format: format || undefined,
+        name: name.trim() || undefined,
+        groupBy,
+        preserveScripts,
+        graphqlUrl: graphqlUrl.trim() || undefined,
+        grpcUrl: grpcUrl.trim() || undefined,
+        protoDescribe: apiBackend.protoDescribe,
+      };
       const r = source === "paste" ? await importText(text, options) : await importFiles(files, options);
       const collection: ImportedCollection =
         r.kind === "collection"
@@ -149,7 +158,11 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({ parent, onClose, onO
       if (target === "into") {
         await pane.refresh();
         apiBackend.notifyChanged(pane.root);
-        pane.toast(t("api.import.doneInto", { count: done.requests, folder: done.folder ?? "" }));
+        pane.toast(
+          done.folder
+            ? t("api.import.doneInto", { count: done.requests, folder: done.folder }) + (done.environments.length ? ` · ${t("api.more.import.envsAdded", { names: done.environments.join(", ") })}` : "")
+            : t("api.more.import.envsAdded", { names: done.environments.join(", ") || "—" })
+        );
       } else {
         pane.toast(t("api.import.doneNew", { count: done.requests, name: p.collection.name }));
         onOpenCollection?.({ collectionId: done.collectionId, folder: target === "folder" ? done.root : undefined, name: p.collection.name });
@@ -257,6 +270,14 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({ parent, onClose, onO
               </label>
             </div>
           )}
+          {effective === "proto" && (
+            <div className="api-form-row">
+              <span className="api-form-label">{t("api.more.import.grpcUrl")}</span>
+              <input className="text-input" value={grpcUrl} placeholder="grpc://localhost:50051" onChange={(e) => setGrpcUrl(e.target.value)} />
+            </div>
+          )}
+          {effective === "proto" && <div className="api-muted api-section-hint">{t("api.more.import.protoHint")}</div>}
+          {preview?.collection.environmentsOnly && <div className="api-muted api-section-hint">{t("api.more.import.envOnlyHint")}</div>}
           {effective === "graphql" && (
             <div className="api-form-row">
               <span className="api-form-label">{t("api.import.graphqlUrl")}</span>

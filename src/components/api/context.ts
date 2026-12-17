@@ -61,6 +61,8 @@ export interface ApiPaneContextValue {
   showImport: (parent?: string) => void;
   /** The collection export dialog. */
   showExport: () => void;
+  /** "Save to another collection" for a request (`item`: its unsaved edits). */
+  showCopyTo?: (path: string, item?: Record<string, unknown>) => void;
 }
 
 export const ApiPaneContext = createContext<ApiPaneContextValue | null>(null);

@@ -12,6 +12,7 @@ import { collectionRelative } from "../../utils/apiBody";
 import { getIn, isObject, list, setIn, setList, str, type Json } from "../../utils/apiJson";
 import { COMMON_HEADERS, type KvRow } from "../../utils/apiKv";
 import { findNode, folderChain } from "../../utils/apiTree";
+import { PROXY_PROTOCOLS, proxyForm, proxyFromForm, type ProxyForm } from "../../utils/apiMore";
 import { AuthEditor } from "./AuthEditor";
 import { VarIndexContext, useApiPane } from "./context";
 import { DocsEditor } from "./DocsEditor";
@@ -22,7 +23,7 @@ import { TrustSection } from "./TrustPanel";
 import { useApiDocument } from "./useApiDocument";
 import { useRequestVars } from "./useRequestVars";
 
-type Section = "overview" | "headers" | "auth" | "vars" | "scripts" | "certs" | "tls" | "grpc" | "docs";
+type Section = "overview" | "headers" | "auth" | "vars" | "scripts" | "certs" | "tls" | "proxy" | "grpc" | "docs";
 
 export interface FolderSettingsTabProps {
   /** The collection's settings, or a folder's. */
@@ -80,13 +81,16 @@ export const FolderSettingsTab: React.FC<FolderSettingsTabProps> = ({ mode, path
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [folder, section, authNow, path, pane.diskVersion]);
 
-  const sections: Section[] = folder ? ["overview", "headers", "auth", "vars", "scripts", "docs"] : ["overview", "headers", "auth", "vars", "scripts", "certs", "tls", "grpc", "docs"];
+  const sections: Section[] = folder ? ["overview", "headers", "auth", "vars", "scripts", "docs"] : ["overview", "headers", "auth", "vars", "scripts", "certs", "tls", "proxy", "grpc", "docs"];
   const certs = list(getIn(doc, ["config", "clientCertificates"]));
   const protoFiles = list(getIn(doc, ["config", "protobuf", "protoFiles"]));
   const importPaths = list(getIn(doc, ["config", "protobuf", "importPaths"]));
   const setProto = (key: "protoFiles" | "importPaths", next: Json[]) => d.setDoc((x) => setList(x, ["config", "protobuf", key], next));
   const setCerts = (next: Json[]) => d.setDoc((x) => setList(x, ["config", "clientCertificates"], next));
   const settings = pane.settings;
+  const proxy = proxyForm(getIn(doc, ["config", "proxy"]));
+  const hasProxy = getIn(doc, ["config", "proxy"]) !== undefined;
+  const setProxy = (patch: Partial<ProxyForm>) => d.setDoc((x) => setIn(x, ["config", "proxy"], proxyFromForm({ ...proxyForm(getIn(x, ["config", "proxy"])), ...patch })));
 
   const saveNexterm = async (patch: Record<string, unknown>) => {
     try {
@@ -238,6 +242,60 @@ export const FolderSettingsTab: React.FC<FolderSettingsTabProps> = ({ mode, path
               )}
             </div>
           )}
+          {section === "proxy" && (
+            <div className="api-scroll api-settings">
+              <div className="api-muted api-section-hint">{t("api.more.proxy.hint")}</div>
+              <div className="api-form-row">
+                <span className="api-form-label">{t("api.more.proxy.mode")}</span>
+                <select className="text-input" disabled={ro} value={proxy.mode} onChange={(e) => setProxy({ mode: e.target.value as ProxyForm["mode"] })}>
+                  <option value="inherit">{t("api.more.proxy.inherit")}</option>
+                  <option value="on">{t("api.more.proxy.on")}</option>
+                  <option value="off">{t("api.more.proxy.off")}</option>
+                </select>
+                {hasProxy && !ro && (
+                  <button type="button" className="btn-ghost btn-xs" title={t("api.more.proxy.remove")} onClick={() => d.setDoc((x) => setIn(x, ["config", "proxy"], undefined))}>
+                    <Trash2 size={12} />
+                  </button>
+                )}
+              </div>
+              {proxy.mode === "on" && (
+                <>
+                  <div className="api-form-row">
+                    <span className="api-form-label">{t("api.more.proxy.protocol")}</span>
+                    <select className="text-input api-num" disabled={ro} value={proxy.protocol} onChange={(e) => setProxy({ protocol: e.target.value })}>
+                      {!(PROXY_PROTOCOLS as readonly string[]).includes(proxy.protocol) && <option value={proxy.protocol}>{proxy.protocol}</option>}
+                      {PROXY_PROTOCOLS.map((p) => (
+                        <option key={p} value={p}>
+                          {p.toUpperCase()}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="api-form-row">
+                    <span className="api-form-label">{t("api.more.proxy.host")}</span>
+                    <input className="text-input" readOnly={ro} placeholder="proxy.example.com" value={proxy.hostname} onChange={(e) => setProxy({ hostname: e.target.value })} />
+                    <input className="text-input api-num" readOnly={ro} placeholder="8080" inputMode="numeric" value={proxy.port} onChange={(e) => setProxy({ port: e.target.value.replace(/\D/g, "") })} />
+                  </div>
+                  <label className="checkbox-row">
+                    <input type="checkbox" disabled={ro} checked={proxy.authOn} onChange={(e) => setProxy({ authOn: e.target.checked })} />
+                    <span>{t("api.more.proxy.auth")}</span>
+                  </label>
+                  {proxy.authOn && (
+                    <div className="api-form-row">
+                      <span className="api-form-label">{t("api.more.proxy.user")}</span>
+                      <input className="text-input" readOnly={ro} value={proxy.username} onChange={(e) => setProxy({ username: e.target.value })} />
+                      <input className="text-input" type="password" readOnly={ro} placeholder={t("api.more.proxy.password")} value={proxy.password} onChange={(e) => setProxy({ password: e.target.value })} />
+                    </div>
+                  )}
+                  <div className="api-form-row">
+                    <span className="api-form-label">{t("api.more.proxy.bypass")}</span>
+                    <input className="text-input" readOnly={ro} placeholder="localhost, *.corp.example" value={proxy.bypassProxy} onChange={(e) => setProxy({ bypassProxy: e.target.value })} />
+                  </div>
+                  {proxy.authOn && proxy.password && <div className="api-muted api-section-hint">{t("api.more.proxy.passwordNote")}</div>}
+                </>
+              )}
+            </div>
+          )}
           {section === "grpc" && (
             <div className="api-scroll api-settings">
               <div className="api-muted api-section-hint">{t("api.collection.protoHint")}</div>
@@ -302,6 +360,11 @@ export const FolderSettingsTab: React.FC<FolderSettingsTabProps> = ({ mode, path
                   </>
                 )}
               </div>
+              <label className="checkbox-row">
+                <input type="checkbox" disabled={ro} checked={settings.reuseConnections === true} onChange={(e) => void saveNexterm({ reuseConnections: e.target.checked || undefined })} />
+                <span>{t("api.more.reuse.label")}</span>
+              </label>
+              <div className="api-muted api-section-hint">{t("api.more.reuse.hint")}</div>
               <div className="api-section-title">{t("api.tls.protected")}</div>
               <div className="api-muted api-section-hint">{t("api.env.protectedHint")}</div>
               {pane.snapshot.environments.map((e) => {

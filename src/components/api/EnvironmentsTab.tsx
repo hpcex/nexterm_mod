@@ -1,12 +1,17 @@
 // The environments of a collection (`environments/*.yml`): list on the left, the selected one's
 // variables, colour, `extends` and protection on the right. Secret variables keep only their
-// name in the file; their values live in this computer's encrypted store (`api_secret_set`).
+// name in the file; their values live in this computer's encrypted store (`api_secret_set`), or
+// come from a saved credential of the credential manager (`api_secret_ref_set`: only the
+// credential's id and field are kept, the value is read when a request is sent).
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Eye, EyeOff, KeyRound, Lock, Plus, Save, ShieldAlert, Trash2 } from "lucide-react";
+import { AlertTriangle, Eye, EyeOff, KeyRound, Lock, Plus, Save, ShieldAlert, Trash2, X } from "lucide-react";
 import { apiBackend } from "../../services/apiBackend";
 import { backend } from "../../services/backend";
-import type { ApiEnvSummary } from "../../types/api";
+import type { ApiEnvSummary, ApiSecretRef } from "../../types/api";
+import type { CredentialSummary } from "../../types/domain";
+import { credentialFields, type SecretRefField } from "../../utils/apiMore";
+import { ValueVariants } from "./ValueVariants";
 import { collectionRelative } from "../../utils/apiBody";
 import { dotEnvOutside } from "../../utils/apiTrust";
 import { typedValue, VALUE_TYPES, withTypedValue } from "../../utils/apiDoc";
@@ -176,6 +181,11 @@ const EnvFile: React.FC<{ env: ApiEnvSummary; onDirty: (dirty: boolean) => void 
   const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [pending, setPending] = useState<Record<string, string | null>>({});
   const [shown, setShown] = useState<Set<number>>(new Set());
+  // Secrets taken from the credential manager: saved references and unsaved changes.
+  const [refs, setRefs] = useState<Record<string, ApiSecretRef>>({});
+  const [pendingRefs, setPendingRefs] = useState<Record<string, ApiSecretRef | null>>({});
+  const [picking, setPicking] = useState<number | null>(null);
+  const [credentials, setCredentials] = useState<CredentialSummary[] | null>(null);
   const d = useApiDocument(env.path);
   const vars = useRequestVars("", null);
   const doc = d.doc ?? {};
@@ -191,8 +201,28 @@ const EnvFile: React.FC<{ env: ApiEnvSummary; onDirty: (dirty: boolean) => void 
       .catch(() => setSecrets({}));
   }, [pane.root, envName]);
   useEffect(loadSecrets, [loadSecrets]);
+  const loadRefs = useCallback(() => {
+    void apiBackend
+      .secretRefs(pane.root, envName)
+      .then(setRefs)
+      .catch(() => setRefs({}));
+  }, [pane.root, envName]);
+  useEffect(loadRefs, [loadRefs]);
+  useEffect(() => {
+    if (picking === null || credentials) return;
+    void backend
+      .listCredentials()
+      .then(setCredentials)
+      .catch(() => setCredentials([]));
+  }, [picking, credentials]);
+  const refOf = (name: string): ApiSecretRef | null => (name in pendingRefs ? pendingRefs[name] : refs[name] ?? null);
+  const credentialName = (id: string) => credentials?.find((c) => c.id === id)?.name;
+  useEffect(() => {
+    // Names of the credentials referred to.
+    if (!credentials && Object.keys(refs).length) void backend.listCredentials().then(setCredentials).catch(() => setCredentials([]));
+  }, [refs, credentials]);
 
-  const dirty = d.dirty || Object.keys(pending).length > 0;
+  const dirty = d.dirty || Object.keys(pending).length > 0 || Object.keys(pendingRefs).length > 0;
   useEffect(() => onDirty(dirty), [dirty, onDirty]);
 
   const setRows = (next: EnvRow[]) => d.setDoc((x) => setList(x, ["variables"], next));
@@ -212,17 +242,23 @@ const EnvFile: React.FC<{ env: ApiEnvSummary; onDirty: (dirty: boolean) => void 
     } else {
       const { secret: _s, type, ...rest } = row;
       void _s;
-      const text = secretValue(row.name);
+      // A credential's value never comes to this page: turning such a secret off starts empty.
+      const text = refOf(row.name) ? "" : secretValue(row.name);
       setRow(i, { ...rest, value: type && type !== "string" ? { type, data: text } : text });
       setPending((p) => ({ ...p, [row.name]: null }));
+      if (refOf(row.name)) setPendingRefs((p) => ({ ...p, [row.name]: null }));
     }
   };
 
   const renameRow = (i: number, name: string) => {
     const row = rows[i];
     if (row.secret && row.name !== name) {
-      const value = secretValue(row.name);
-      setPending((p) => ({ ...p, [row.name]: null, [name]: value }));
+      const r = refOf(row.name);
+      if (r) setPendingRefs((p) => ({ ...p, [row.name]: null, [name]: r }));
+      else {
+        const value = secretValue(row.name);
+        setPending((p) => ({ ...p, [row.name]: null, [name]: value }));
+      }
     }
     setRow(i, { ...row, name });
   };
@@ -234,8 +270,13 @@ const EnvFile: React.FC<{ env: ApiEnvSummary; onDirty: (dirty: boolean) => void 
       for (const [name, value] of Object.entries(pending)) {
         if (name.trim()) await apiBackend.setSecret(pane.root, envName, name, value === null || value === "" ? null : value);
       }
+      for (const [name, r] of Object.entries(pendingRefs)) {
+        if (name.trim()) await apiBackend.setSecretRef(pane.root, envName, name, r);
+      }
       setPending({});
+      setPendingRefs({});
       loadSecrets();
+      loadRefs();
     } catch (e) {
       pane.toast(String(e));
     }
@@ -351,7 +392,32 @@ const EnvFile: React.FC<{ env: ApiEnvSummary; onDirty: (dirty: boolean) => void 
                       <input className="api-kv-input" spellCheck={false} readOnly={ro} value={row.name} onChange={(e) => renameRow(i, e.target.value)} />
                     </td>
                     <td className="api-kv-value">
-                      {row.secret ? (
+                      {row.secret && refOf(row.name) ? (
+                        <span className="api-secret-cell api-secret-ref" title={t("api.more.secretRef.hint")}>
+                          <KeyRound size={12} />
+                          <span className="api-break">
+                            {t("api.more.secretRef.label", {
+                              name: credentialName(refOf(row.name)!.credential) ?? (credentials ? t("api.more.secretRef.missing") : "…"),
+                              field: t(`api.more.secretRef.f.${refOf(row.name)!.field}`),
+                            })}
+                          </span>
+                          {!ro && (
+                            <button type="button" className="btn-ghost btn-xs" title={t("api.more.secretRef.clear")} onClick={() => setPendingRefs((p) => ({ ...p, [row.name]: null }))}>
+                              <X size={12} />
+                            </button>
+                          )}
+                        </span>
+                      ) : row.secret && picking === i ? (
+                        <CredentialRefPicker
+                          credentials={credentials}
+                          onPick={(r) => {
+                            setPicking(null);
+                            if (!r) return;
+                            setPendingRefs((p) => ({ ...p, [row.name]: r }));
+                            setPending((p) => ({ ...p, [row.name]: null }));
+                          }}
+                        />
+                      ) : row.secret ? (
                         <span className="api-secret-cell">
                           <input
                             className="api-kv-input"
@@ -376,9 +442,17 @@ const EnvFile: React.FC<{ env: ApiEnvSummary; onDirty: (dirty: boolean) => void 
                           >
                             {shown.has(i) ? <EyeOff size={12} /> : <Eye size={12} />}
                           </button>
+                          {!ro && (
+                            <button type="button" className="btn-ghost btn-xs" tabIndex={-1} title={t("api.more.secretRef.use")} onClick={() => setPicking(i)}>
+                              <KeyRound size={12} />
+                            </button>
+                          )}
                         </span>
                       ) : (
-                        <VarInput value={v.text} readOnly={ro} title={v.variants ? t("api.vars.variantsHint") : undefined} onChange={(text) => setRow(i, { ...row, value: withTypedValue(row.value, text, v.type) })} />
+                        <span className="api-value-cell">
+                          <VarInput value={v.text} readOnly={ro} title={v.variants ? t("api.vars.variantsHint") : undefined} onChange={(text) => setRow(i, { ...row, value: withTypedValue(row.value, text, v.type) })} />
+                          <ValueVariants value={row.value} readOnly={ro} onChange={(value) => setRow(i, { ...row, value })} />
+                        </span>
                       )}
                     </td>
                     <td className="api-env-type">
@@ -405,6 +479,7 @@ const EnvFile: React.FC<{ env: ApiEnvSummary; onDirty: (dirty: boolean) => void 
                           className="btn-ghost btn-xs"
                           onClick={() => {
                             if (row.secret) setPending((p) => ({ ...p, [row.name]: null }));
+                            if (row.secret && refOf(row.name)) setPendingRefs((p) => ({ ...p, [row.name]: null }));
                             setRows(rows.filter((_, j) => j !== i));
                           }}
                         >
@@ -428,5 +503,41 @@ const EnvFile: React.FC<{ env: ApiEnvSummary; onDirty: (dirty: boolean) => void 
         </div>
       </div>
     </VarIndexContext.Provider>
+  );
+};
+
+/** Picks a saved credential and which of its fields a secret variable takes. */
+const CredentialRefPicker: React.FC<{ credentials: CredentialSummary[] | null; onPick: (r: ApiSecretRef | null) => void }> = ({ credentials, onPick }) => {
+  const { t } = useTranslation();
+  const [id, setId] = useState("");
+  const chosen = credentials?.find((c) => c.id === id);
+  const fields = chosen ? credentialFields(chosen) : [];
+  const [field, setField] = useState<SecretRefField | "">("");
+  const usable = (credentials ?? []).filter((c) => credentialFields(c).length);
+  return (
+    <span className="api-secret-cell api-secret-picker">
+      <select className="api-kv-input" autoFocus value={id} onChange={(e) => (setId(e.target.value), setField(""))}>
+        <option value="">{credentials ? (usable.length ? t("api.more.secretRef.pickCredential") : t("api.more.secretRef.none")) : "…"}</option>
+        {usable.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.username ? `${c.name} (${c.username})` : c.name}
+          </option>
+        ))}
+      </select>
+      <select className="api-kv-input" disabled={!chosen} value={field} onChange={(e) => setField(e.target.value as SecretRefField)}>
+        <option value="">{t("api.more.secretRef.pickField")}</option>
+        {fields.map((f) => (
+          <option key={f} value={f}>
+            {t(`api.more.secretRef.f.${f}`)}
+          </option>
+        ))}
+      </select>
+      <button type="button" className="btn-primary btn-xs" disabled={!chosen || !field} onClick={() => chosen && field && onPick({ credential: chosen.id, field })}>
+        {t("api.more.secretRef.apply")}
+      </button>
+      <button type="button" className="btn-ghost btn-xs" onClick={() => onPick(null)}>
+        <X size={12} />
+      </button>
+    </span>
   );
 };
