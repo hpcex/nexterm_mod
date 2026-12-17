@@ -41,14 +41,14 @@ const OUT_HEAD: usize = 4_000;
 const OUT_TAIL: usize = 26_000;
 
 const INSTRUCTIONS: &str = "Nexterm 支持终端、数据库和 RDP / VNC 远程桌面窗格。先用 list_panes 查看窗格；操作某个窗格前用 request_control 申请，\
-用户在 Nexterm 中确认后才能读屏和输入（control 为 active 的窗格可以直接操作）。\
+用户在 Nexterm 中确认（开启 MCP 免确认时自动允许）后才能读屏和输入（control 为 active 的窗格可以直接操作）。\
 普通 shell 命令用 run_command（有 Shell 集成时返回输出和退出码）；vim、top、REPL、密码提示等交互程序用 send_keys + read_screen；\
-长时间运行的命令用 wait_for 继续等待；更早的输出（已滚出屏幕和回滚区）用 search_history 搜索、read_history 读取。SSH 窗格可以用 list_files 浏览服务器目录，用 upload_file / download_file 在本机和服务器之间传输文件或文件夹（SFTP，不支持时用 SCP），不要用 cat、base64 或 heredoc 经终端传文件。完成后用 release_control 把窗格还给用户。\
+长时间运行的命令用 wait_for 继续等待；更早的输出（已滚出屏幕和回滚区）用 search_history 搜索、read_history 读取。SSH、Windows 节点 PowerShell / CMD 和文件窗格可以用 list_files 浏览服务器目录，用 upload_file / download_file 在本机和服务器之间传输文件或文件夹（节点使用原生文件通道，SSH 使用 SFTP 或 SCP），不要用 cat、base64 或 heredoc 经终端传文件。完成后用 release_control 把窗格还给用户。\
 数据库窗格（protocol 为 database）不能读屏或输入：同样先 request_control，再用 db_list_objects 浏览库表、db_describe 查看表结构、db_query 执行 SQL（MongoDB 是 runCommand 文档，Redis 是一行命令）。\
 远程桌面窗格（protocol 为 rdp / vnc）同样先 request_control，再用 desktop_screenshot 查看画面、desktop_action 点击、输入和按键：\
 坐标一律使用最近一次全屏截图的坐标（region 截图只用来看清细节，不改变坐标）；desktop_action 默认在动作后附带新截图，不需要每步再单独截图；\
 能用快捷键（如 super+r、ctrl+l、alt+F4）就不要靠找按钮点击；登录界面、UAC 提示、Ctrl+Alt+Del 安全桌面等交给用户处理。\
-需要连接新的机器、数据库、远程桌面或开新的本地终端时，用 list_sessions 找已保存的会话，再用 open_session 打开（用户确认后新窗格直接归你控制）；\
+需要连接新的机器、数据库、远程桌面或开新的本地终端时，用 list_sessions 找已保存的会话，再用 open_session 打开（开启 MCP 免确认时自动打开，否则由用户确认）；\
 自己打开的窗格用完可以用 close_pane 关闭。\
 用户可以随时暂停或收回控制，此时工具会返回错误，请停止操作并等待用户。用户拒绝申请后不要反复申请。\
 不要执行破坏性命令（删除数据、重启、格式化等），除非用户明确要求。";
@@ -108,7 +108,7 @@ struct Registry {
     pending: HashMap<String, ControlRequest>,
     /// Panes the agent opened itself (open_session): only these may it close.
     opened: HashSet<String>,
-    /// open_session waiting for the user, by request id (one at a time).
+    /// open_session waiting for the main window to open a pane, by request id (one at a time).
     open_requests: HashMap<String, OpenRequest>,
     /// The user's answers to open_session, picked up by the waiting call.
     open_results: HashMap<String, OpenResult>,
@@ -121,6 +121,8 @@ pub struct OpenRequest {
     pub request_id: String,
     pub client: String,
     pub reason: String,
+    /// The user enabled automatic MCP approval in settings.
+    pub auto_allow: bool,
     /// A saved session (by id) ...
     pub session_id: Option<String>,
     /// ... or a quick connect line ("ssh root@10.0.0.5", "wsl", "powershell").
@@ -154,7 +156,7 @@ fn registry() -> &'static Mutex<Registry> {
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
-/// settings.extra.mcpAutoAllow: request_control is granted without asking the user.
+/// settings.extra.mcpAutoAllow: MCP control requests and open_session skip the MCP approval dialog.
 static AUTO_ALLOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn set_auto_allow(on: bool) {
@@ -283,7 +285,7 @@ fn alert_user(app: &AppHandle, title: String, body: String, tag: String) {
     }
 }
 
-/// The main window answered an open_session dialog (accepted: the tab is open now and the
+/// The main window answered an open_session request (accepted: the tab is open now and the
 /// agent holds it).
 pub fn respond_open(request_id: &str, result: OpenResult) {
     let accepted = {
@@ -458,7 +460,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "request_control",
-            "description": "申请控制一个窗格：Nexterm 弹窗请用户确认。获批后，终端窗格可以读屏和输入，数据库窗格可以查看结构和执行查询，RDP / VNC 窗格可以用 desktop_screenshot 截图，并在允许输入时用 desktop_action 操作键鼠。控制期间，终端或远程桌面窗格的本地输入被锁定。会等待用户回应（默认最多 50 秒）；超时后弹窗仍在，可再次调用继续等待。被拒绝后不要反复申请。",
+            "description": "申请控制一个窗格：设置开启“MCP 控制和打开会话无需确认”时自动允许（用户手动暂停的窗格仍需确认），否则由用户确认。获准后，终端窗格可以读屏和输入，数据库窗格可以查看结构和执行查询，RDP / VNC 窗格可以用 desktop_screenshot 截图，并在允许输入时用 desktop_action 操作键鼠。控制期间，终端或远程桌面窗格的本地输入被锁定。会等待用户回应（默认最多 50 秒）；超时后弹窗仍在，可再次调用继续等待。被拒绝后不要反复申请。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -480,7 +482,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "open_session",
-            "description": "请用户确认后，在 Nexterm 新开一个标签页连接会话，新窗格直接归你控制（不用再 request_control）。session 是已保存会话的名称或 id（见 list_sessions，终端、数据库或远程桌面会话），target 是快速连接地址（如 \"ssh root@10.0.0.5:22\"、\"wsl\"、\"powershell\"、\"cmd\"、\"mysql://root@10.0.0.5/shop\"），二选一。主机密钥 / 证书确认和密码由用户在 Nexterm 中完成。返回新窗格 id。",
+            "description": "按设置决定是否显示 MCP 授权弹窗；开启“MCP 控制和打开会话无需确认”时直接打开。新标签页连接会话，新窗格直接归你控制（不用再 request_control）。session 是已保存会话的名称或 id（见 list_sessions，终端、数据库或远程桌面会话），target 是快速连接地址（如 \"ssh root@10.0.0.5:22\"、\"wsl\"、\"powershell\"、\"cmd\"、\"mysql://root@10.0.0.5/shop\"），二选一。SSH 主机密钥、RDP 证书和密码等连接安全确认仍由用户在 Nexterm 中完成。返回新窗格 id。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1279,6 +1281,7 @@ fn open_session(app: &AppHandle, ctx: &crate::AppContext, args: &Value, reason: 
         request_id: uuid::Uuid::new_v4().to_string(),
         client: client_display(caller.client.as_deref()),
         reason: reason.to_string(),
+        auto_allow: AUTO_ALLOW.load(std::sync::atomic::Ordering::Relaxed),
         session_id: None,
         target: None,
         label: String::new(),
@@ -1313,7 +1316,9 @@ fn open_session(app: &AppHandle, ctx: &crate::AppContext, args: &Value, reason: 
     }
     let _ = app.emit("mcp-open-request", &request);
     let body = [request.label.as_str(), request.reason.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" · ");
-    alert_user(app, format!("{} 申请打开会话", request.client), body, "mcp-open".into());
+    if !request.auto_allow {
+        alert_user(app, format!("{} 申请打开会话", request.client), body, "mcp-open".into());
+    }
 
     // 1. The user's answer.
     let start = Instant::now();
@@ -1965,6 +1970,21 @@ mod tests {
     }
 
     #[test]
+    fn open_request_includes_auto_approval_for_the_frontend() {
+        let request = OpenRequest {
+            request_id: "open-auto".into(),
+            client: "Codex".into(),
+            reason: "test".into(),
+            auto_allow: true,
+            session_id: Some("saved-1".into()),
+            target: None,
+            label: "saved".into(),
+            summary: "host:22".into(),
+        };
+        assert_eq!(serde_json::to_value(request).unwrap()["autoAllow"], true);
+    }
+
+    #[test]
     fn accepted_open_hands_the_new_pane_to_the_agent() {
         let put = |id: &str| {
             lock(registry()).open_requests.insert(
@@ -1973,6 +1993,7 @@ mod tests {
                     request_id: id.into(),
                     client: "Codex".into(),
                     reason: String::new(),
+                    auto_allow: false,
                     session_id: None,
                     target: Some("wsl".into()),
                     label: "wsl".into(),

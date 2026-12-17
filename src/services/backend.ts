@@ -127,11 +127,13 @@ export type DesktopInput =
 export type { RemoteEntry };
 
 export interface SftpListing {
+  virtualDir?: boolean;
+  nodeEpoch?: string | null;
   path: string;
   entries: RemoteEntry[];
   /** "scp": the server has no SFTP (or the session is SCP); listed with shell commands, transfers use SCP.
    *  "adb" / "ftp" / "webdav" / "s3": what else the pane is (see `utils/filesSession.ts` browserCaps). */
-  mode: "sftp" | "scp" | "adb" | "ftp" | "webdav" | "s3";
+  mode: "sftp" | "scp" | "adb" | "ftp" | "webdav" | "s3" | "node" | "node_read";
 }
 
 /** Mirrors files/mod.rs FilesInfo. */
@@ -157,7 +159,7 @@ export interface TransferInfo {
   instanceId: string;
   label: string;
   direction: "upload" | "download";
-  protocol: "" | "sftp" | "scp" | "zmodem" | "xmodem" | "ymodem";
+  protocol: "" | SftpListing["mode"] | "zmodem" | "xmodem" | "ymodem";
   name: string;
   localPath?: string | null;
   remotePath: string;
@@ -171,6 +173,7 @@ export interface TransferInfo {
   current?: string | null;
   speed: number;
   error?: string | null;
+  warning?: string | null;
   conflict?: TransferConflict | null;
   createdAt: number;
   finishedAt?: number | null;
@@ -203,6 +206,7 @@ export interface SftpEditInfo {
   uploads: number;
   lastUpload?: number | null;
   error?: string | null;
+  warning?: string | null;
 }
 
 export interface TunnelStatus {
@@ -1111,24 +1115,24 @@ export const backend = {
     return invoke<RemoteEntry>("sftp_stat", { instanceId, path });
   },
 
-  async sftpMkdir(instanceId: string, path: string): Promise<void> {
+  async sftpMkdir(instanceId: string, path: string, nodeEpoch?: string): Promise<void> {
     if (!isTauriRuntime()) throw new Error("Browser preview mode");
-    await invoke("sftp_mkdir", { instanceId, path });
+    await invoke("sftp_mkdir", { instanceId, path, nodeEpoch: nodeEpoch ?? null });
   },
 
-  async sftpTouch(instanceId: string, path: string): Promise<void> {
+  async sftpTouch(instanceId: string, path: string, nodeEpoch?: string): Promise<void> {
     if (!isTauriRuntime()) throw new Error("Browser preview mode");
-    await invoke("sftp_touch", { instanceId, path });
+    await invoke("sftp_touch", { instanceId, path, nodeEpoch: nodeEpoch ?? null });
   },
 
-  async sftpRename(instanceId: string, from: string, to: string): Promise<void> {
+  async sftpRename(instanceId: string, from: string, to: string, nodeEpoch?: string): Promise<void> {
     if (!isTauriRuntime()) throw new Error("Browser preview mode");
-    await invoke("sftp_rename", { instanceId, from, to });
+    await invoke("sftp_rename", { instanceId, from, to, nodeEpoch: nodeEpoch ?? null });
   },
 
-  async sftpRemove(instanceId: string, paths: string[]): Promise<void> {
+  async sftpRemove(instanceId: string, paths: string[], nodeEpoch?: string): Promise<void> {
     if (!isTauriRuntime()) throw new Error("Browser preview mode");
-    await invoke("sftp_remove", { instanceId, paths });
+    await invoke("sftp_remove", { instanceId, paths, nodeEpoch: nodeEpoch ?? null });
   },
 
   async sftpChmod(instanceId: string, paths: string[], mode: number): Promise<void> {
@@ -1143,9 +1147,9 @@ export const backend = {
 
   /** Raw bytes of a remote file; rejects with "TOO_LARGE:<size>" above `limit`. */
   /** At most `limit` bytes; above it TOO_LARGE, or with `head` the first `limit` bytes. */
-  async sftpRead(instanceId: string, path: string, limit: number, head = false): Promise<ArrayBuffer> {
+  async sftpRead(instanceId: string, path: string, limit: number, head = false, nodeEpoch?: string): Promise<ArrayBuffer> {
     if (!isTauriRuntime()) throw new Error("Browser preview mode");
-    return invoke<ArrayBuffer>("sftp_read", { instanceId, path, limit, head });
+    return invoke<ArrayBuffer>("sftp_read", { instanceId, path, limit, head, nodeEpoch: nodeEpoch ?? null });
   },
 
   /**
@@ -1168,9 +1172,9 @@ export const backend = {
     return base;
   },
 
-  async sftpEditStart(instanceId: string, path: string, program?: string): Promise<SftpEditInfo> {
+  async sftpEditStart(instanceId: string, path: string, program?: string, nodeEpoch?: string): Promise<SftpEditInfo> {
     if (!isTauriRuntime()) throw new Error("Browser preview mode");
-    return invoke<SftpEditInfo>("sftp_edit_start", { instanceId, path, program: program || null });
+    return invoke<SftpEditInfo>("sftp_edit_start", { instanceId, path, program: program || null, nodeEpoch: nodeEpoch ?? null });
   },
 
   async sftpEditStop(id: string): Promise<void> {
@@ -1193,9 +1197,17 @@ export const backend = {
     return listen<SftpEditInfo>("sftp-edit", (e) => handler(e.payload));
   },
 
-  async transferEnqueue(requests: TransferRequest[]): Promise<TransferInfo[]> {
+  async nodeFileSession(instanceId: string, dir?: string): Promise<{ epoch: string; path: string | null }> {
+    return invoke("node_file_session", { instanceId, dir: dir ?? null });
+  },
+
+  async sftpDiscardStage(tokens: string[]): Promise<void> {
+    if (isTauriRuntime() && tokens.length) await invoke("sftp_discard_stage", { tokens });
+  },
+
+  async transferEnqueue(requests: TransferRequest[], nodeEpoch?: string): Promise<TransferInfo[]> {
     if (!isTauriRuntime()) return [];
-    return invoke<TransferInfo[]>("transfer_enqueue", { requests });
+    return invoke<TransferInfo[]>("transfer_enqueue", { requests, nodeEpoch: nodeEpoch ?? null });
   },
 
   async transferList(): Promise<TransferInfo[]> {

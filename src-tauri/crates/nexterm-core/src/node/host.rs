@@ -321,6 +321,8 @@ impl State {
 pub(super) struct Inner {
     pub store: NodeStore,
     pub audit: AuditLog,
+    #[cfg(windows)]
+    pub offline_file_roots: Mutex<std::collections::HashSet<String>>,
     started: Instant,
     pub state: Mutex<State>,
     cfg_mtime: Mutex<Option<SystemTime>>,
@@ -489,6 +491,8 @@ impl NodeHost {
             inner: Arc::new(Inner {
                 store,
                 audit,
+                #[cfg(windows)]
+                offline_file_roots: Mutex::default(),
                 started: Instant::now(),
                 state: Mutex::new(state),
                 cfg_mtime: Mutex::new(mtime),
@@ -566,6 +570,10 @@ impl NodeHost {
                     }
                 }
             }
+            #[cfg(windows)]
+            self.inner.offline_file_roots.lock().unwrap_or_else(|e| e.into_inner()).retain(|root| {
+                cfg.default_policy.file_roots.contains(root) || cfg.password_policy.as_ref().is_some_and(|p| p.file_roots.contains(root))
+            });
             st.cfg = cfg;
             (reconnect, direct)
         };

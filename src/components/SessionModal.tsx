@@ -15,6 +15,7 @@ import { DbEngineIcon } from "./DbEngineIcon";
 import { FilesBackendIcon } from "./ProtocolBadge";
 import { DB_ENGINE_LABELS, DEFAULT_DB, dbDefaultPort, dbFallbackLabel } from "../utils/dbSession";
 import { useCloseGuard } from "./useCloseGuard";
+import { PasswordInput } from "./PasswordInput";
 import { CredentialManager } from "./CredentialManager";
 import { CredentialPicker } from "./CredentialPicker";
 import { NodePicker } from "./NodePicker";
@@ -103,6 +104,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
   const [newId] = useState(makeUuid);
   const [label, setLabel] = useState(initial?.label ?? "");
   const [icon, setIcon] = useState<string | undefined>(initial?.icon);
+  const [notes, setNotes] = useState(initial?.notes ?? "");
   const labelInputId = useId();
   const [group, setGroup] = useState(
     initial?.group ?? defaultGroup ?? t("sessionModal.defaultGroup")
@@ -238,7 +240,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
             {login.credentialId ? null : authType === "password" ? (
               <label className="field">
                 <span>{t("sessionModal.pwdLabel")}</span>
-                <input type="password" className="text-input" value={password} onChange={(e) => setPassword(e.target.value)} />
+                <PasswordInput value={password} onChange={setPassword} />
               </label>
             ) : (
               <div className="form-grid-2">
@@ -264,7 +266,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                 </label>
                 <label className="field">
                   <span>{t("sessionModal.passphrase")}</span>
-                  <input type="password" className="text-input" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} />
+                  <PasswordInput value={passphrase} onChange={setPassphrase} />
                 </label>
               </div>
             )}
@@ -321,6 +323,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
       label: label.trim() || fallbackLabel(),
       group: group.trim(),
       icon,
+      notes: notes.trim() ? notes.trimEnd() : undefined,
       protocol,
       host: host.trim(),
       port: protocol === "serial" || (protocol === "adb" && adbCfg.connect !== "wlan") || (isDb && dbCfg.engine === "sqlite") ? 0 : protocol === "adb" ? Number(port) || 5555 : isDb ? Number(port) || dbDefaultPort(dbCfg.engine, dbCfg.variant) : isFiles ? Number(port) || filesDefaultPort(filesCfg) : Number(port) || DEFAULT_PORTS[protocol] || 0,
@@ -556,7 +559,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                       {!login.credentialId && (
                         <label className="field">
                           <span>{filesCfg.backend === "s3" ? t("files.form.secretKey") : t("sessionModal.pwdLabel")}</span>
-                          <input type="password" className="text-input" value={password} onChange={(e) => setPassword(e.target.value)} />
+                          <PasswordInput value={password} onChange={setPassword} />
                         </label>
                       )}
                     </div>
@@ -627,7 +630,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                         {!login.credentialId && (
                           <label className="field">
                             <span>{t("sessionModal.pwdLabel")}</span>
-                            <input type="password" className="text-input" value={password} onChange={(e) => setPassword(e.target.value)} />
+                            <PasswordInput value={password} onChange={setPassword} />
                           </label>
                         )}
                       </div>
@@ -712,7 +715,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                   {!login.credentialId && (
                     <label className="field">
                       <span>{t("sessionModal.telnetPwdLabel")}</span>
-                      <input type="password" className="text-input" value={password} onChange={(e) => setPassword(e.target.value)} />
+                      <PasswordInput value={password} onChange={setPassword} />
                     </label>
                   )}
                 </div>
@@ -749,7 +752,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                   {!login.credentialId && (
                     <label className="field">
                       <span>{t("sessionModal.pwdLabel")}</span>
-                      <input type="password" className="text-input" value={password} onChange={(e) => setPassword(e.target.value)} />
+                      <PasswordInput value={password} onChange={setPassword} />
                     </label>
                   )}
                 </div>
@@ -941,6 +944,16 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                 />
               </label>
             </div>
+            <label className="field">
+              <span>{t("sessionForm.notes")}</span>
+              <textarea
+                className="text-input"
+                rows={3}
+                placeholder={t("sessionForm.notesPlaceholder")}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+              />
+            </label>
           </section>
 
           <section className={`form-section form-more ${moreOpen ? "open" : ""}`}>
@@ -1080,7 +1093,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                         {jumpLogin.credentialId ? null : jumpAuth === "password" ? (
                           <label className="field">
                             <span>{t("sessionModal.jumpPwd")}</span>
-                            <input type="password" className="text-input" value={jumpPassword} onChange={(e) => setJumpPassword(e.target.value)} />
+                            <PasswordInput value={jumpPassword} onChange={setJumpPassword} />
                           </label>
                         ) : (
                           <label className="field">

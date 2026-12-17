@@ -289,7 +289,7 @@ export const resources = {
       sidebar: {
         title: "会话管理",
         newBtn: "新建",
-        searchPlaceholder: "搜索名称、IP、分组...",
+        searchPlaceholder: "搜索名称、IP、分组、备注...",
         empty: "未找到匹配的会话",
         doubleClickHint: "双击打开连接，或拖到终端区域（拖到边缘即分屏）",
         connectTab: "在新标签页打开",

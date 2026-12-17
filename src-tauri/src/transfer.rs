@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
+use crate::files::RemoteFs;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{oneshot, Notify};
@@ -49,7 +50,7 @@ pub struct TransferInfo {
     pub label: String,
     /// "upload" | "download".
     pub direction: String,
-    /// "sftp" | "scp" | "adb" | "ftp" | "webdav" | "s3" | "zmodem" | "xmodem" | "ymodem" ("" until the engine is chosen).
+    /// "sftp" | "scp" | "adb" | "ftp" | "webdav" | "s3" | "node" | "node_read" | "zmodem" | "xmodem" | "ymodem" ("" until the engine is chosen).
     pub protocol: String,
     pub name: String,
     /// Local file or folder: the source of an upload, the target of a download. None for
@@ -70,6 +71,7 @@ pub struct TransferInfo {
     /// Bytes per second over the last seconds.
     pub speed: u64,
     pub error: Option<String>,
+    pub warning: Option<String>,
     pub conflict: Option<ConflictInfo>,
     pub created_at: u64,
     pub finished_at: Option<u64>,
@@ -242,6 +244,7 @@ pub fn numbered_name(name: &str, n: u32) -> String {
 
 /// Counts a job's progress, reports it (throttled) and asks about existing targets.
 pub struct Meter {
+    pub warning: Option<String>,
     pub ctl: Arc<Ctl>,
     job: Option<String>,
     pub policy: Policy,
@@ -265,6 +268,7 @@ impl Meter {
 
     fn new(job: Option<String>, ctl: Arc<Ctl>, policy: Policy, preserve_times: bool) -> Self {
         Self {
+            warning: None,
             ctl,
             job,
             policy,
@@ -294,6 +298,20 @@ impl Meter {
     pub fn grow_total(&mut self, bytes: u64, files: u32) {
         self.total += bytes;
         self.files_total += files;
+    }
+
+    pub fn warn(&mut self, warning: String) {
+        // Avoid unbounded progress events when a whole folder is affected.
+        if let Some(previous) = &mut self.warning {
+            if previous.len() < 4096 {
+                previous.push('\n');
+                previous.push_str(&warning);
+            } else if !previous.ends_with("…") {
+                previous.push_str("\n…");
+            }
+        } else {
+            self.warning = Some(warning);
+        }
     }
 
     pub fn begin_file(&mut self, name: &str) {
@@ -533,7 +551,13 @@ pub fn shell_quote(s: &str) -> String {
 // ---------------------------------------------------------------------------------------
 // The queue
 
+pub(crate) fn same_node(expected: Option<[u8; 32]>, current: Option<&dyn RemoteFs>) -> bool {
+    expected == current.and_then(|f| f.node_identity())
+}
+
 struct Job {
+    bound: Option<Arc<crate::files::node::NodeFs>>,
+    node_identity: Option<[u8; 32]>,
     info: TransferInfo,
     req: TransferRequest,
     sync: Option<Arc<crate::sftp_sync::Item>>,
@@ -609,9 +633,28 @@ impl Hub {
         self.enqueue_jobs(reqs.into_iter().map(|req| (req, None)))
     }
 
+    /// A staged batch is pinned to the exact pane generation until initial execution.
+    /// Manual retry may reconnect, but never to a different verified identity.
+    pub fn enqueue_node(&'static self, reqs: Vec<TransferRequest>, epoch: &str) -> Result<Vec<TransferInfo>> {
+        let ctx = self.app.state::<crate::AppContext>();
+        let first = reqs.first().ok_or_else(|| anyhow::anyhow!("没有传输任务"))?;
+        anyhow::ensure!(reqs.iter().all(|r| r.instance_id == first.instance_id), "目标窗格不一致");
+        let fs = ctx.connections.node_files(&first.instance_id).ok_or_else(|| anyhow::anyhow!("节点已断开"))?;
+        anyhow::ensure!(fs.epoch()? == epoch, "节点连接已变化，请刷新目录后重试");
+        Ok(self.enqueue_inner(reqs.into_iter().map(|r| (r, None)), Some(fs)))
+    }
+
     pub(crate) fn enqueue_jobs(
         &'static self,
         reqs: impl Iterator<Item = (TransferRequest, Option<Arc<crate::sftp_sync::Item>>)>,
+    ) -> Vec<TransferInfo> {
+        self.enqueue_inner(reqs, None)
+    }
+
+    fn enqueue_inner(
+        &'static self,
+        reqs: impl Iterator<Item = (TransferRequest, Option<Arc<crate::sftp_sync::Item>>)>,
+        bound: Option<Arc<crate::files::node::NodeFs>>,
     ) -> Vec<TransferInfo> {
         let ctx = self.app.state::<crate::AppContext>();
         let mut added = Vec::new();
@@ -650,13 +693,15 @@ impl Hub {
                     current: None,
                     speed: 0,
                     error: None,
+                    warning: None,
                     conflict: None,
                     created_at: now_ms(),
                     finished_at: None,
                 };
                 self.emit(&info);
                 added.push(info.clone());
-                jobs.push(Job { info, req, sync, ctl: Arc::default(), started: false, conflict_tx: None });
+                let node_identity = bound.clone().or_else(|| ctx.connections.node_files(&req.instance_id)).and_then(|fs| fs.node_identity());
+                jobs.push(Job { bound: bound.clone(), node_identity, info, req, sync, ctl: Arc::default(), started: false, conflict_tx: None });
             }
         }
         self.schedule();
@@ -686,10 +731,10 @@ impl Hub {
     }
 
     async fn run(&'static self, id: String) {
-        let Some((req, ctl, sync)) = lock(&self.jobs)
-            .iter()
+        let Some((req, ctl, sync, node_identity, bound)) = lock(&self.jobs)
+            .iter_mut()
             .find(|j| j.info.id == id)
-            .map(|j| (j.req.clone(), Arc::clone(&j.ctl), j.sync.clone()))
+            .map(|j| (j.req.clone(), Arc::clone(&j.ctl), j.sync.clone(), j.node_identity, j.bound.take()))
         else {
             return;
         };
@@ -701,7 +746,7 @@ impl Hub {
             self.patch(&id, |i| i.protocol = "sftp".into());
             item.execute(&self.app.state::<crate::AppContext>(), &req, &mut meter).await
         } else {
-            self.execute(&id, &req, &mut meter).await
+            self.execute(&id, &req, &mut meter, node_identity, bound).await
         };
         meter.flush();
         let (state, error) = match &result {
@@ -717,6 +762,7 @@ impl Hub {
                 job.conflict_tx = None;
                 job.info.state = state.into();
                 job.info.error = error;
+                job.info.warning = meter.warning.take();
                 job.info.speed = 0;
                 job.info.current = None;
                 job.info.conflict = None;
@@ -733,25 +779,31 @@ impl Hub {
         self.schedule();
     }
 
-    async fn execute(&self, id: &str, req: &TransferRequest, m: &mut Meter) -> Result<()> {
-        let adb = self.app.state::<crate::AppContext>().connections.adb_device(&req.instance_id);
-        if let Ok(device) = adb {
-            self.patch(id, |i| i.protocol = "adb".into());
-            let local = Path::new(&req.local_path);
-            return if req.direction == "upload" {
-                crate::adb::sync::upload(&device, local, &req.remote_path, m).await
-            } else {
-                crate::adb::sync::download(&device, &req.remote_path, local, m).await
-            };
-        }
+    async fn execute(&self, id: &str, req: &TransferRequest, m: &mut Meter, node_identity: Option<[u8; 32]>, bound: Option<Arc<crate::files::node::NodeFs>>) -> Result<()> {
         let ctx = self.app.state::<crate::AppContext>();
-        if let Some(fs) = ctx.files.remote(&req.instance_id) {
+        let fs: Option<Arc<dyn RemoteFs>> = match bound {
+            Some(node) => { node.epoch()?; Some(node) }
+            None => ctx.remote_fs(&req.instance_id),
+        };
+        if !same_node(node_identity, fs.as_deref()) {
+            anyhow::bail!("文件传输的节点已断开或发生变化，请重新连接原节点");
+        }
+        if let Some(fs) = fs {
             self.patch(id, |i| i.protocol = fs.mode().into());
             let local = Path::new(&req.local_path);
             return if req.direction == "upload" {
                 crate::files::xfer::upload(fs.as_ref(), local, &req.remote_path, m).await
             } else {
                 crate::files::xfer::download(fs.as_ref(), &req.remote_path, local, m).await
+            };
+        }
+        if let Ok(device) = ctx.connections.adb_device(&req.instance_id) {
+            self.patch(id, |i| i.protocol = "adb".into());
+            let local = Path::new(&req.local_path);
+            return if req.direction == "upload" {
+                crate::adb::sync::upload(&device, local, &req.remote_path, m).await
+            } else {
+                crate::adb::sync::download(&device, &req.remote_path, local, m).await
             };
         }
         // File manager panes on SFTP / SCP, else the SSH terminal pane's connection.
@@ -822,6 +874,7 @@ impl Hub {
                     let _ = tx.send(ConflictAnswer { action: "cancel".into(), apply_all: false });
                 }
                 if !job.started {
+                    job.bound = None;
                     job.info.state = "cancelled".into();
                     job.info.finished_at = Some(now_ms());
                     cleanup = job.req.options.cleanup.take();
@@ -842,7 +895,7 @@ impl Hub {
             .find(|j| j.info.id == id && matches!(j.info.state.as_str(), "error" | "cancelled"))
         {
             // Recorded ZModem results and cleaned-up drops cannot run again.
-            if !matches!(job.info.protocol.as_str(), "" | "sftp" | "scp" | "ftp" | "webdav" | "s3") {
+            if !matches!(job.info.protocol.as_str(), "" | "sftp" | "scp" | "ftp" | "webdav" | "s3" | "node" | "node_read") {
                 return;
             }
             if job.req.options.cleanup.is_none() && job.info.direction == "upload" && !Path::new(&job.req.local_path).exists() {
@@ -857,6 +910,7 @@ impl Hub {
             i.files_total = 0;
             i.skipped = 0;
             i.error = None;
+            i.warning = None;
             i.finished_at = None;
             self.emit(&job.info);
         }
@@ -916,7 +970,7 @@ impl Hub {
             options: TransferOptions::default(),
         };
         self.emit(&info);
-        lock(&self.jobs).push(Job { info, req, sync: None, ctl: Arc::default(), started: false, conflict_tx: None });
+        lock(&self.jobs).push(Job { bound: None, node_identity: None, info, req, sync: None, ctl: Arc::default(), started: false, conflict_tx: None });
     }
 }
 
@@ -925,10 +979,32 @@ pub fn staging_root() -> PathBuf {
     crate::app_paths::data_dir().join("sftp-drop")
 }
 
+pub(crate) fn valid_stage_token(token: &str) -> bool {
+    token.len() == 33 && token.starts_with('d') && token[1..].bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+pub(crate) fn discard_unqueued(tokens: Vec<String>) -> Result<()> {
+    for token in tokens {
+        anyhow::ensure!(valid_stage_token(&token), "无效暂存标识");
+        let path = staging_root().join(&token);
+        // An enqueue may have succeeded even if the caller missed the response.
+        let owned = hub().is_some_and(|h| {
+            lock(&h.jobs).iter().any(|j| j.req.options.cleanup.as_deref().map(Path::new) == Some(path.as_path()))
+        });
+        if !owned && path.is_dir() {
+            std::fs::remove_dir_all(path)?;
+        }
+    }
+    Ok(())
+}
+
 fn remove_staging(dir: &str) {
-    let path = PathBuf::from(dir);
-    // Only folders of our own staging area.
-    if path.starts_with(staging_root()) {
+    let path = Path::new(dir);
+    // The standalone file explorer still uses a short alphanumeric drop ID.
+    let drop_id = path.file_name().and_then(|s| s.to_str()).is_some_and(|s| {
+        s.starts_with('d') && s.len() > 1 && s.bytes().all(|b| b.is_ascii_alphanumeric())
+    });
+    if drop_id && path.parent() == Some(staging_root().as_path()) {
         let _ = std::fs::remove_dir_all(path);
     }
 }
@@ -964,6 +1040,7 @@ pub fn record_modem(
         current: None,
         speed: 0,
         error: None,
+        warning: None,
         conflict: None,
         created_at: now_ms(),
         finished_at: Some(now_ms()),
@@ -994,6 +1071,15 @@ pub fn record_modem(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_generated_drop_tokens_are_accepted() {
+        let token = "d0123456789abcdef0123456789abcdef";
+        assert!(super::valid_stage_token(token));
+        for bad in ["", "d", "d../a", "d0123456789abcdef0123456789abcde/", "d0123456789abcdef0123456789abcde."] {
+            assert!(!super::valid_stage_token(bad));
+        }
+    }
+
     use super::*;
 
     #[test]

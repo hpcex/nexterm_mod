@@ -9,6 +9,11 @@
 //! `policy::Denied` becomes `proto::OpenErr { code: "denied" }` via `From`.
 
 pub mod audit;
+pub mod files;
+#[cfg(windows)]
+mod host_files;
+#[cfg(windows)]
+pub mod windows_files;
 pub mod auth;
 pub mod client;
 pub mod devices;

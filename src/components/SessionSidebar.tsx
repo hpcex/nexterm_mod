@@ -13,6 +13,7 @@ import {
   History,
   KeyRound,
   LayoutList,
+  Pin,
   Play,
   Plus,
   Save,
@@ -23,17 +24,19 @@ import {
 } from "lucide-react";
 import {
   buildSessionTree,
+  frequentSessions,
   groupNameError,
   isInGroupPath,
   normalizeGroupPath,
   parentGroup,
   renamedGroupPath,
+  setSessionFrequent,
   type SessionSortMode,
   type SessionTreeNode,
   type SessionUsage,
 } from "../utils/sessionTree";
 import { allGroupPaths, siblingsAfterDrop, type SessionFolders } from "../utils/sessionFolders";
-import type { SessionConfig } from "../types/domain";
+import type { SessionConfig, SessionSections } from "../types/domain";
 import { QuickIcon } from "./QuickIcon";
 import { IconPickerDialog } from "./IconPicker";
 import { ProtocolBadge } from "./ProtocolBadge";
@@ -70,8 +73,8 @@ interface SessionSidebarProps {
   openState: Record<string, SessionOpenState>;
   /** Saved sessions, most recently opened first. */
   recentIds: string[];
-  /** Saved sessions, most often opened first. */
-  frequentIds?: string[];
+  sections?: SessionSections;
+  onChangeSections: (sections: SessionSections) => void;
   quickHistory: string[];
   onQuickConnect: (raw: string) => void;
   /** Open the session editor prefilled from a quick connect address, to save it as a new session. */
@@ -130,6 +133,7 @@ interface SessionSidebarProps {
 }
 
 const EMPTY_FOLDERS: SessionFolders = {};
+const DEFAULT_SECTIONS: SessionSections = {};
 
 const SORT_MODES: SessionSortMode[] = ["default", "name", "recent", "frequent"];
 
@@ -143,7 +147,8 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
   onFocusPluginSession,
   openState,
   recentIds,
-  frequentIds = [],
+  sections: savedSections,
+  onChangeSections,
   quickHistory,
   onQuickConnect,
   onSaveQuickConnect,
@@ -401,14 +406,11 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
     [recentIds, sessions]
   );
 
-  /** Most used sessions, in that order (the same row may also appear under "Recent"). */
-  const frequent = useMemo(
-    () =>
-      frequentIds
-        .slice(0, 5)
-        .map((id) => sessions.find((s) => s.id === id))
-        .filter((s): s is SessionConfig => Boolean(s)),
-    [frequentIds, sessions]
+  const sections = savedSections ?? DEFAULT_SECTIONS;
+  const { showRecent = true, showFrequent = true } = sections;
+  const { rows: frequent, pinned } = useMemo(
+    () => frequentSessions(sessions, usage, sections),
+    [sessions, usage, sections]
   );
 
   /** One collapsible section above the tree ("Recent", "Frequent"). */
@@ -557,12 +559,20 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
     else onOpenSession(s);
   };
 
+  /** The session's notes under the row's tooltip, shortened. */
+  const notesHint = (s: SessionConfig) => {
+    const notes = s.notes?.trim();
+    if (!notes) return "";
+    return `\n\n${t("sessionForm.notes")}\n${notes.length > 500 ? `${notes.slice(0, 500)}…` : notes}`;
+  };
+
   /** `inTree`: a row of the folder tree, where things can be dropped (not "Recent"). */
   const renderSession = (s: SessionConfig, depth: number, key: string, inTree: boolean, showUses = false): React.ReactNode => {
     const isSelected = s.id === selectedSessionId;
     const hintKey = `session:${s.id}`;
     const open = openState[s.id];
     const subtext = sessionTargetSummary(s);
+    const isPinned = pinned.has(s.id);
     const used = usage[s.id];
     const usedText = used
       ? t("sidebar.usedInfo", { count: used.count, time: new Date(used.lastUsed).toLocaleString() })
@@ -590,21 +600,31 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
         }}
         onContextMenu={(e) => {
           onSelectSession(s.id);
-          openMenu(e, [
-            ...(open ? [{ label: t("sidebar.switchToTab"), onClick: () => onFocusSession(s) }] : []),
+          const isFrequent = frequent.some((row) => row.id === s.id);
+          openMenu(e, compactMenu([
+            open && { label: t("sidebar.switchToTab"), onClick: () => onFocusSession(s) },
             { label: open ? t("sidebar.connectAnother") : t("sidebar.connectTab"), onClick: () => onOpenSession(s) },
             { label: t("sidebar.openSplit"), onClick: () => onOpenInSplit(s) },
-            ...(s.protocol === "ssh" && onOpenFilesTab ? [{ label: t("sidebar.openSftp"), onClick: () => onOpenFilesTab(s) }] : []),
+            s.protocol === "ssh" && onOpenFilesTab && { label: t("sidebar.openSftp"), onClick: () => onOpenFilesTab(s) },
+            { type: "separator" },
+            !isPinned && {
+              label: t(isFrequent ? "sidebar.pinFrequent" : "sidebar.addFrequent"),
+              onClick: () => onChangeSections(setSessionFrequent(sections, s.id, true)),
+            },
+            isFrequent && {
+              label: t("sidebar.removeFrequent"),
+              onClick: () => onChangeSections(setSessionFrequent(sections, s.id, false)),
+            },
             { type: "separator" },
             { label: t("sidebar.edit"), onClick: () => onEditSession(s) },
-            ...(onSetSessionIcon ? [{ label: t("iconPicker.change"), onClick: () => setIconTarget({ kind: "session", session: s }) }] : []),
+            onSetSessionIcon && { label: t("iconPicker.change"), onClick: () => setIconTarget({ kind: "session", session: s }) },
             { label: t("sidebar.duplicate"), onClick: () => onDuplicateSession(s) },
             { label: t("sidebar.delete"), danger: true, onClick: () => onDeleteSession(s) },
             { type: "separator" },
             { label: t("sidebar.manager"), onClick: onOpenManager },
-          ]);
+          ]));
         }}
-        title={`${open ? t("sidebar.openHint", { count: open.count }) : t("sidebar.doubleClickHint")} (${subtext})\n${usedText}`}
+        title={`${open ? t("sidebar.openHint", { count: open.count }) : t("sidebar.doubleClickHint")} (${subtext})\n${usedText}${isPinned ? "\n" + t("sidebar.pinnedFrequent") : ""}${notesHint(s)}`}
       >
         <span className="session-icon">
           {s.icon ? <QuickIcon icon={s.icon} size={13} /> : <ProtocolBadge protocol={s.protocol} db={s.db} files={s.files} size={13} />}
@@ -615,6 +635,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
           <span className="session-row-label">{s.label}</span>
           <span className="session-row-sub">{subtext}</span>
         </div>
+        {showUses && isPinned && <Pin size={12} className="session-row-pin" aria-label={t("sidebar.pinnedFrequent")} />}
         {showUses && used && <span className="session-row-uses" title={usedText}>{used.count}</span>}
         {showHoverActions && (
           <div className="session-row-actions" onClick={(e) => e.stopPropagation()}>
@@ -670,6 +691,9 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
         items={[
           { label: t("sidebar.manager"), icon: <LayoutList size={13} />, onClick: onOpenManager },
           { label: t("credentials.title"), icon: <KeyRound size={13} />, onClick: onOpenCredentials },
+          { type: "separator" },
+          { label: t("sidebar.showRecent"), checked: showRecent, onClick: () => onChangeSections({ ...sections, showRecent: !showRecent }) },
+          { label: t("sidebar.showFrequent"), checked: showFrequent, onClick: () => onChangeSections({ ...sections, showFrequent: !showFrequent }) },
         ]}
       >
         <button
@@ -754,7 +778,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
           endDrag();
         }}
       >
-        {!filter.trim() && (recent.length > 0 || quickHistory.length > 0) && (
+        {showRecent && !filter.trim() && (recent.length > 0 || quickHistory.length > 0) && (
           <div className="tree-folder-block sidebar-recent">
             <div className="tree-folder-row" style={{ paddingLeft: "8px" }} onClick={onToggleRecent}>
               {recentOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
@@ -808,7 +832,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
             )}
           </div>
         )}
-        {!filter.trim() &&
+        {showFrequent && !filter.trim() &&
           renderSection(
             "frequent",
             <Star size={13} className="frequent-icon" />,

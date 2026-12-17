@@ -256,6 +256,8 @@ export interface SessionConfig {
   group: string;
   /** Icon in the session sidebar instead of the protocol mark, "<shape>-<color>" as quick commands. */
   icon?: string;
+  /** Free-form notes (what runs on the server, environment, ...). Frontend only: kept by the backend's `extra`. */
+  notes?: string;
   protocol: ProtocolType;
   host: string;
   port: number;
@@ -691,8 +693,19 @@ export interface AppSettings {
 
   /** Session sidebar order: saved order, name, most recently used, most used. */
   sessionSort?: "default" | "name" | "recent" | "frequent";
+  /** Sections above the session tree. Visibility is independent of folding. */
+  sessionSections?: SessionSections;
   /** Session sidebar folders by group path ("A>B"): created empty, dragged order, icon. */
   sessionFolders?: Record<string, SessionFolderMeta>;
+}
+
+export interface SessionSections {
+  showRecent?: boolean;
+  showFrequent?: boolean;
+  /** Saved session IDs, most recently pinned first. */
+  pinned?: string[];
+  /** Removed sessions stay out of the automatic ranking until added again. */
+  excluded?: string[];
 }
 
 export interface SessionFolderMeta {
@@ -1025,6 +1038,8 @@ export interface AiOpenRequest {
   requestId: string;
   client: string;
   reason: string;
+  /** MCP auto-approval is enabled in Nexterm settings. */
+  autoAllow: boolean;
   /** A saved session ... */
   sessionId: string | null;
   /** ... or a quick connect line. */

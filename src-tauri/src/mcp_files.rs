@@ -37,7 +37,7 @@ pub fn tool_defs(pane: &Value) -> Vec<Value> {
     vec![
         json!({
             "name": "list_files",
-            "description": "列出 SSH 窗格所连服务器上的目录（服务器支持 SFTP 时用 SFTP，否则用 shell 命令），文件会话（protocol 为 files：SFTP / SCP / FTP / WebDAV / S3）同样可用。path 省略时为登录用户的主目录；相对路径和 ~/ 都相对主目录。",
+            "description": "列出 Windows 节点 PowerShell / CMD 的目录（支持 C:/、D:/ 等路径，/ 列出磁盘），或 SSH 所连服务器上的目录（服务器支持 SFTP 时用 SFTP，否则用 shell 命令），文件会话（protocol 为 files：SFTP / SCP / FTP / WebDAV / S3）同样可用。path 省略时为登录用户的主目录；相对路径和 ~/ 都相对主目录。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -50,7 +50,7 @@ pub fn tool_defs(pane: &Value) -> Vec<Value> {
         }),
         json!({
             "name": "upload_file",
-            "description": "把本机的文件或文件夹上传到 SSH 窗格所连的服务器（SFTP，不支持时用 SCP），等传输结束后返回结果。传输显示在 Nexterm 的传输面板里，用户可以暂停或取消。",
+            "description": "把本机的文件或文件夹上传到 Windows 节点 PowerShell / CMD、文件会话或 SSH 所连的服务器（SFTP，不支持时用 SCP），等传输结束后返回结果。传输显示在 Nexterm 的传输面板里，用户可以暂停或取消。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -66,7 +66,7 @@ pub fn tool_defs(pane: &Value) -> Vec<Value> {
         }),
         json!({
             "name": "download_file",
-            "description": "把 SSH 窗格所连服务器上的文件或文件夹下载到本机（SFTP，不支持时用 SCP），等传输结束后返回结果。传输显示在 Nexterm 的传输面板里，用户可以暂停或取消。",
+            "description": "把 Windows 节点 PowerShell / CMD、文件会话或 SSH 服务器上的文件或文件夹下载到本机（SFTP，不支持时用 SCP），等传输结束后返回结果。传输显示在 Nexterm 的传输面板里，用户可以暂停或取消。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -117,10 +117,10 @@ fn wait_arg(args: &Value, key: &str, default: u64) -> Duration {
 /// The pane's files: SFTP or shell on an SSH pane, or a file manager pane's protocol.
 fn fs_of(app: &AppHandle, pane: &str) -> Result<Fs, String> {
     let ctx = app.state::<crate::AppContext>();
-    if let Some(remote) = ctx.files.remote(pane) {
+    if let Some(remote) = ctx.remote_fs(pane) {
         return Ok(Fs::Remote(remote));
     }
-    let link = ctx.ssh_link(pane).map_err(|e| format!("{e:#}（文件工具只支持 SSH 窗格和文件会话）"))?;
+    let link = ctx.ssh_link(pane).map_err(|e| format!("{e:#}（文件工具支持 SSH、Windows 节点原生终端和文件会话）"))?;
     if ctx.files.ssh(pane).is_some_and(|(_, scp)| scp) {
         return Ok(Fs::Shell(link));
     }
@@ -133,7 +133,11 @@ fn block<T>(f: impl std::future::Future<Output = anyhow::Result<T>>) -> Result<T
 
 /// Remote path as given, with "~", "~/x" and relative paths taken from the home folder.
 fn remote_abs(fs: &Fs, path: Option<&str>) -> Result<String, String> {
-    match path {
+    let node_path = match fs {
+        Fs::Remote(r) if matches!(r.mode(), "node" | "node_read") => path.map(crate::files::node::path_of),
+        _ => None,
+    };
+    match node_path.as_deref().or(path) {
         Some(p) if p.starts_with('/') => Ok(p.to_string()),
         p => {
             let home = block(fs.home())?;
@@ -195,7 +199,12 @@ fn entry_line(e: &RemoteEntry) -> String {
     };
     let mode = e.mode.map(|m| format!("{m:04o}")).unwrap_or_else(|| "----".into());
     let size = if is_dir(e) { "-".to_string() } else { human_size(e.size) };
-    let name = if is_dir(e) { format!("{}/", e.name) } else { e.name.clone() };
+    let name = match e.kind.as_str() {
+        "unsupported" => format!("{} [不支持的 Windows 文件名]", e.name),
+        "unreadable" => format!("{} [无法读取属性]", e.name),
+        _ if is_dir(e) => format!("{}/", e.name),
+        _ => e.name.clone(),
+    };
     let link = e.link_target.as_ref().map(|t| format!(" -> {t}")).unwrap_or_default();
     format!("{kind} {mode} {size:>9}  {}  {name}{link}", time_of(e.mtime))
 }
@@ -248,12 +257,15 @@ fn upload(app: &AppHandle, pane: &str, args: &Value) -> Result<String, String> {
         is_dir: meta.is_dir(),
         options: TransferOptions { conflict, preserve_times: true, protocol: "auto".into(), cleanup: None },
     };
-    start_and_wait(req, wait_arg(args, "timeout_sec", WAIT_DEFAULT))
+    start_and_wait(req, wait_arg(args, "timeout_sec", WAIT_DEFAULT), &fs)
 }
 
 fn download(app: &AppHandle, pane: &str, args: &Value) -> Result<String, String> {
     let fs = fs_of(app, pane)?;
     let remote = remote_abs(&fs, Some(arg(args, "remote_path").ok_or("缺少参数 remote_path")?))?;
+    if matches!(&fs, Fs::Remote(r) if r.node_identity().is_some()) && crate::files::node::is_root(&remote) {
+        return Err("不能下载整个磁盘，请选择具体目录".into());
+    }
     let entry = block(fs.stat(&remote)).map_err(|e| format!("远端路径不可用：{e}"))?;
     let conflict = conflict_arg(args)?;
     let name = split_remote(&remote).1;
@@ -265,7 +277,8 @@ fn download(app: &AppHandle, pane: &str, args: &Value) -> Result<String, String>
         return Err("local_path 必须是绝对路径".into());
     }
     if local.is_dir() {
-        local = local.join(&name);
+        let name = crate::transfer::local_component(&name).ok_or("无效的下载文件名")?;
+        local = local.join(name);
     } else if let Some(parent) = local.parent().filter(|p| !p.as_os_str().is_empty()) {
         if !parent.is_dir() {
             return Err(format!("本机文件夹 {} 不存在", parent.display()));
@@ -279,12 +292,20 @@ fn download(app: &AppHandle, pane: &str, args: &Value) -> Result<String, String>
         is_dir: is_dir(&entry),
         options: TransferOptions { conflict, preserve_times: true, protocol: "auto".into(), cleanup: None },
     };
-    start_and_wait(req, wait_arg(args, "timeout_sec", WAIT_DEFAULT))
+    start_and_wait(req, wait_arg(args, "timeout_sec", WAIT_DEFAULT), &fs)
 }
 
-fn start_and_wait(req: TransferRequest, wait: Duration) -> Result<String, String> {
+fn start_and_wait(req: TransferRequest, wait: Duration, fs: &Fs) -> Result<String, String> {
     let hub = crate::transfer::hub().ok_or("传输队列还没有就绪")?;
-    let info = hub.enqueue(vec![req]).into_iter().next().ok_or("无法加入传输队列")?;
+    let epoch = match fs {
+        Fs::Remote(r) => r.node_epoch(),
+        _ => None,
+    };
+    let queued = match epoch {
+        Some(epoch) => hub.enqueue_node(vec![req], epoch).map_err(|e| format!("{e:#}"))?,
+        None => hub.enqueue(vec![req]),
+    };
+    let info = queued.into_iter().next().ok_or("无法加入传输队列")?;
     lock(started()).insert(info.id.clone());
     let info = wait_for(&info.id, wait).unwrap_or(info);
     Ok(describe(&info))
@@ -346,6 +367,9 @@ fn describe(i: &TransferInfo) -> String {
         _ => format!("进行中（{progress}，{}/s）", human_size(i.speed)),
     };
     out.push_str(&format!("状态：{state}"));
+    if let Some(warning) = &i.warning {
+        out.push_str(&format!("\n{warning}"));
+    }
     if !is_finished(&i.state) {
         out.push_str(&format!("\n还没有结束，可以用 transfer_status（transfer_id: {}）继续等待或取消。", i.id));
     }

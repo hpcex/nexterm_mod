@@ -450,6 +450,7 @@ struct ActiveEntry {
     ssh: SshSlot,
     /// The device of an ADB pane (file browser, monitor, mirror, logcat).
     adb: crate::adb::AdbSlot,
+    node_files: crate::files::node::Slot,
     /// Session name, protocol ("ssh", "powershell" ...) and target ("me@host:22"), for the
     /// MCP pane list.
     label: String,
@@ -515,6 +516,7 @@ impl ConnectionManager {
         };
         self.disconnect(&instance_id);
         let ssh_slot: SshSlot = Arc::default();
+        let node_files: crate::files::node::Slot = Arc::default();
         let adb_slot: crate::adb::AdbSlot = Arc::default();
 
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -596,7 +598,7 @@ impl ConnectionManager {
                     && !matches!(config.protocol, ProtocolType::Rdp | ProtocolType::Vnc | ProtocolType::Database | ProtocolType::Files) =>
             {
                 // The serial port / the shell is on the node's machine.
-                crate::node_session::spawn_node_session(instance_id.clone(), config, cols, rows, Arc::clone(&scoped_sink))
+                crate::node_session::spawn_node_session(instance_id.clone(), config, cols, rows, Arc::clone(&scoped_sink), Arc::clone(&node_files))
             }
             ProtocolType::Powershell
             | ProtocolType::Cmd
@@ -637,6 +639,7 @@ impl ConnectionManager {
                                 sink: scoped,
                                 ssh: ssh_slot,
                                 adb: adb_slot,
+                                node_files,
                                 label,
                                 protocol,
                                 on_node,
@@ -653,7 +656,7 @@ impl ConnectionManager {
             spawn_anti_idle(anti_idle, Arc::clone(&scoped), control.clone(), Arc::clone(&cancelled));
         }
         lock(&self.sessions)
-            .insert(instance_id, ActiveEntry { control, cancelled, log, sink: scoped, ssh: ssh_slot, adb: adb_slot, label, protocol, on_node, target });
+            .insert(instance_id, ActiveEntry { control, cancelled, log, sink: scoped, ssh: ssh_slot, adb: adb_slot, node_files, label, protocol, on_node, target });
         Ok(())
     }
 
@@ -798,6 +801,11 @@ impl ConnectionManager {
             .ok_or_else(|| anyhow::anyhow!("该窗格没有活动的连接"))?;
         let link = lock(&entry.ssh).clone();
         link.ok_or_else(|| anyhow::anyhow!("该窗格不是已连接的 SSH 会话"))
+    }
+
+    pub fn node_files(&self, instance_id: &str) -> Option<Arc<crate::files::node::NodeFs>> {
+        let sessions = lock(&self.sessions);
+        Some(sessions.get(instance_id)?.node_files.get()?.clone())
     }
 
     /// The device behind a connected ADB pane.

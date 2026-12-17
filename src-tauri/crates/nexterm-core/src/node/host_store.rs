@@ -146,7 +146,7 @@ pub struct NodeConfig {
     pub direct: DirectConfig,
     /// Policy of new trusted devices (and of password logins without `[password_policy]`).
     /// Everything is allowed by default; no UI exposes this, it can be tightened by hand in
-    /// `node.toml` (`tcp`, `tcp_allow`, `tcp_deny`, `serial`, `adb`, `pty`, `pty_custom`, `max_streams`).
+    /// `node.toml` (`tcp`, `tcp_allow`, `tcp_deny`, `serial`, `adb`, `pty`, `pty_custom`, `files`, `file_roots`, `max_streams`).
     #[serde(default)]
     pub default_policy: Policy,
     /// Policy of password logins that are not trusted devices; a full policy table (keys that

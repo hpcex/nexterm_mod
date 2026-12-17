@@ -96,7 +96,7 @@ export const SessionManager: React.FC<SessionManagerProps> = ({ sessions, onChan
       if (protoFilter !== "all" && s.protocol !== protoFilter) return false;
       if (groupFilter !== "__all__" && (s.group || "") !== groupFilter) return false;
       if (!q) return true;
-      return [s.label, s.group, s.host, s.username, sessionTargetSummary(s)]
+      return [s.label, s.group, s.host, s.username, sessionTargetSummary(s), s.notes ?? ""]
         .join(" ")
         .toLowerCase()
         .includes(q);

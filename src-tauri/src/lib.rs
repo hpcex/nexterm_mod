@@ -119,6 +119,11 @@ impl AppContext {
             .unwrap_or_default()
     }
 
+    pub fn remote_fs(&self, instance_id: &str) -> Option<Arc<dyn crate::files::RemoteFs>> {
+        if let Some(fs) = self.connections.node_files(instance_id) { return Some(fs); }
+        self.files.remote(instance_id)
+    }
+
     /// The SSH connection behind a pane: an SSH terminal, or a file manager pane on SFTP / SCP.
     pub fn ssh_link(&self, instance_id: &str) -> anyhow::Result<crate::ssh_conn::SshLink> {
         if let Some((link, _)) = self.files.ssh(instance_id) {
@@ -1168,7 +1173,7 @@ where
     if let Ok(device) = ctx.connections.adb_device(instance_id) {
         return f(crate::sftp::Fs::Adb(device)).await.map_err(|e| format!("{:#}", e));
     }
-    if let Some(remote) = ctx.files.remote(instance_id) {
+    if let Some(remote) = ctx.remote_fs(instance_id) {
         return f(crate::sftp::Fs::Remote(remote)).await.map_err(|e| format!("{:#}", e));
     }
     let mut retried = false;
@@ -1215,9 +1220,24 @@ async fn sftp_stat(ctx: State<'_, AppContext>, instance_id: String, path: String
     .await
 }
 
+/// A command from an existing Node listing must stay on that exact PTY,
+/// even if the pane reconnects while a dialog is open.
+async fn with_listing_fs<T, F, Fut>(ctx: &AppContext, instance_id: &str, epoch: Option<String>, f: F) -> Result<T, String>
+where
+    F: Fn(crate::sftp::Fs) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<T>>,
+{
+    let Some(epoch) = epoch else { return with_sftp(ctx, instance_id, f).await };
+    let fs = ctx.connections.node_files(instance_id).ok_or("节点已断开")?;
+    if fs.epoch().map_err(|e| e.to_string())? != epoch {
+        return Err("节点连接已变化，请刷新目录后重试".into());
+    }
+    f(crate::sftp::Fs::Remote(fs)).await.map_err(|e| format!("{e:#}"))
+}
+
 #[tauri::command]
-async fn sftp_mkdir(ctx: State<'_, AppContext>, instance_id: String, path: String) -> Result<(), String> {
-    with_sftp(&ctx, &instance_id, |s| {
+async fn sftp_mkdir(ctx: State<'_, AppContext>, instance_id: String, path: String, node_epoch: Option<String>) -> Result<(), String> {
+    with_listing_fs(&ctx, &instance_id, node_epoch, |s| {
         let path = path.clone();
         async move { s.mkdir(&path).await }
     })
@@ -1225,8 +1245,8 @@ async fn sftp_mkdir(ctx: State<'_, AppContext>, instance_id: String, path: Strin
 }
 
 #[tauri::command]
-async fn sftp_touch(ctx: State<'_, AppContext>, instance_id: String, path: String) -> Result<(), String> {
-    with_sftp(&ctx, &instance_id, |s| {
+async fn sftp_touch(ctx: State<'_, AppContext>, instance_id: String, path: String, node_epoch: Option<String>) -> Result<(), String> {
+    with_listing_fs(&ctx, &instance_id, node_epoch, |s| {
         let path = path.clone();
         async move { s.touch(&path).await }
     })
@@ -1235,8 +1255,8 @@ async fn sftp_touch(ctx: State<'_, AppContext>, instance_id: String, path: Strin
 
 /// Rename or move (to another folder) a remote file or folder.
 #[tauri::command]
-async fn sftp_rename(ctx: State<'_, AppContext>, instance_id: String, from: String, to: String) -> Result<(), String> {
-    with_sftp(&ctx, &instance_id, |s| {
+async fn sftp_rename(ctx: State<'_, AppContext>, instance_id: String, from: String, to: String, node_epoch: Option<String>) -> Result<(), String> {
+    with_listing_fs(&ctx, &instance_id, node_epoch, |s| {
         let (from, to) = (from.clone(), to.clone());
         async move { s.rename(&from, &to).await }
     })
@@ -1244,7 +1264,19 @@ async fn sftp_rename(ctx: State<'_, AppContext>, instance_id: String, from: Stri
 }
 
 #[tauri::command]
-async fn sftp_remove(ctx: State<'_, AppContext>, instance_id: String, paths: Vec<String>) -> Result<(), String> {
+async fn sftp_remove(ctx: State<'_, AppContext>, instance_id: String, paths: Vec<String>, node_epoch: Option<String>) -> Result<(), String> {
+    let node = ctx.connections.node_files(&instance_id);
+    if let Some(epoch) = node_epoch {
+        let active = node.as_ref().ok_or("节点已断开")?.epoch().map_err(|e| e.to_string())?;
+        if active != epoch { return Err("连接已变化，删除已取消".into()); }
+    }
+    if let Some(node) = node {
+        use crate::files::RemoteFs;
+        for path in paths {
+            node.remove_tree(&path).await.map_err(|e| format!("删除 {path}：{e:#}"))?;
+        }
+        return Ok(());
+    }
     for path in paths {
         with_sftp(&ctx, &instance_id, |s| {
             let path = path.clone();
@@ -1279,9 +1311,9 @@ async fn sftp_symlink(ctx: State<'_, AppContext>, instance_id: String, link: Str
 /// A remote file's bytes for the preview (raw, not JSON). Above `limit`: "TOO_LARGE:<size>",
 /// or with `head` the first `limit` bytes (the details pane previews the start of big text).
 #[tauri::command]
-async fn sftp_read(ctx: State<'_, AppContext>, instance_id: String, path: String, limit: u64, head: Option<bool>) -> Result<tauri::ipc::Response, String> {
+async fn sftp_read(ctx: State<'_, AppContext>, instance_id: String, path: String, limit: u64, head: Option<bool>, node_epoch: Option<String>) -> Result<tauri::ipc::Response, String> {
     let head = head.unwrap_or(false);
-    let bytes = with_sftp(&ctx, &instance_id, |s| {
+    let bytes = with_listing_fs(&ctx, &instance_id, node_epoch, |s| {
         let path = path.clone();
         async move {
             match &s {
@@ -1293,6 +1325,24 @@ async fn sftp_read(ctx: State<'_, AppContext>, instance_id: String, path: String
     })
     .await?;
     Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Capture the pane generation before reading any dropped content. A target
+/// folder is checked by the same node before staging, including virtual parents.
+#[tauri::command]
+async fn node_file_session(ctx: State<'_, AppContext>, instance_id: String, dir: Option<String>) -> Result<serde_json::Value, String> {
+    let fs = ctx.connections.node_files(&instance_id).ok_or("节点未连接")?;
+    let path = match dir {
+        Some(p) => Some(fs.destination(&p).await.map_err(|e| format!("{e:#}"))?),
+        None => None,
+    };
+    let epoch = fs.epoch().map_err(|e| format!("{e:#}"))?;
+    Ok(serde_json::json!({"epoch": epoch, "path": path}))
+}
+
+#[tauri::command]
+fn sftp_discard_stage(tokens: Vec<String>) -> Result<(), String> {
+    crate::transfer::discard_unqueued(tokens).map_err(|e| format!("{e:#}"))
 }
 
 /// Write one chunk of an item dropped on the file browser. Headers: x-token (one dropped
@@ -1346,10 +1396,19 @@ async fn sftp_edit_start(
     instance_id: String,
     path: String,
     program: Option<String>,
+    node_epoch: Option<String>,
 ) -> Result<crate::sftp::EditInfo, String> {
-    let target = match ctx.connections.adb_device(&instance_id) {
-        Ok(d) => crate::sftp::EditTarget::Adb(d),
-        Err(_) => match ctx.files.remote(&instance_id) {
+    let target = match (node_epoch, ctx.connections.adb_device(&instance_id)) {
+        (Some(epoch), _) => {
+            use crate::files::RemoteFs;
+            let fs = ctx.connections.node_files(&instance_id).ok_or("节点已断开")?;
+            if fs.epoch().map_err(|e| e.to_string())? != epoch { return Err("节点已经重新连接，请重新打开文件".into()); }
+            if fs.mode() == "node_read" { return Err("节点仅允许读取文件".into()); }
+            crate::sftp::EditTarget::Remote(fs)
+        }
+        (None, Ok(d)) => crate::sftp::EditTarget::Adb(d),
+        (None, Err(_)) => match ctx.remote_fs(&instance_id) {
+            Some(r) if r.mode() == "node_read" => return Err("节点仅允许读取文件".into()),
             Some(r) => crate::sftp::EditTarget::Remote(r),
             None => {
                 if ctx.files.ssh(&instance_id).is_some_and(|(_, scp)| scp) {
@@ -1574,7 +1633,10 @@ fn transfer_hub() -> Result<&'static crate::transfer::Hub, String> {
 }
 
 #[tauri::command]
-fn transfer_enqueue(requests: Vec<crate::transfer::TransferRequest>) -> Result<Vec<crate::transfer::TransferInfo>, String> {
+fn transfer_enqueue(requests: Vec<crate::transfer::TransferRequest>, node_epoch: Option<String>) -> Result<Vec<crate::transfer::TransferInfo>, String> {
+    if let Some(epoch) = node_epoch {
+        return transfer_hub()?.enqueue_node(requests, &epoch).map_err(|e| format!("{e:#}"));
+    }
     Ok(transfer_hub()?.enqueue(requests))
 }
 
@@ -2598,6 +2660,8 @@ pub fn run() {
             sftp_chmod,
             sftp_symlink,
             sftp_read,
+            node_file_session,
+            sftp_discard_stage,
             sftp_stage_chunk,
             sftp_edit_start,
             sftp_edit_stop,
