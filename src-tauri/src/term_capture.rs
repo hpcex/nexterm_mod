@@ -84,8 +84,8 @@ impl Capture {
         self.reported.saturating_sub(self.dropped).min(self.raw.len())
     }
 
-    /// Inspect the same text we will deliver. Do not let a wait match text
-    /// from an older command repainted by ConPTY.
+    /// Inspect the byte stream for a wait condition or a fallback reply.
+    /// Avoid matching text from an older command repainted by ConPTY.
     pub(crate) fn pending_text(&self) -> String {
         let from = self.unreported_start();
         let text = plain_text(&self.raw[from..]);
@@ -110,9 +110,6 @@ impl Capture {
             return plain_text(self.take_unreported());
         }
         let text = self.pending_text();
-        if self.finished.is_none() && self.rdp_prompt.as_mut().is_some_and(|p| !p.remember(&text)) {
-            self.rdp_prompt = None;
-        }
         self.reported = self.dropped + self.raw.len();
         text
     }

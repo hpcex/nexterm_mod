@@ -72,11 +72,11 @@ AI Agent 可以通过视觉截图与键鼠操作直接操控 Nexterm 中打开�
 - 已有 `linkedTerminal` 时，单独对该终端调用 `request_control`。终端的 `transport` 为 `rdp`，`parentPane` 指回原桌面。仅当 `consoleReady` 为真且尚无关联标签时，可用 `open_session` 传 `rdp_pane` 和 `reason` 申请打开。不要同时传 `session` 或 `target`。
 - 关联终端须本机单独确认，仅限获批的 stdio 客户端。归还桌面控制权后再使用终端的 `run_command`、`wait_for`、`read_screen`，结束时调用 `release_control`。
 
-启用 Shell 集成后，`run_command` 返回本次命令的输出、退出码和耗时。命令超时后用 `wait_for` 继续读取。启用完整回滚历史时，Nexterm 会核对执行前的提示行、命令回显和结束后的提示行，从渲染结果中提取正文，保留缩进和重复行。续读时，只有已返回的正文与渲染结果开头完全一致，才会跳过这部分内容。
+启用 Shell 集成后，`run_command` 返回本次命令的输出、退出码和耗时。命令超时后用 `wait_for` 继续读取。启用完整回滚历史时，Nexterm 会根据执行前的提示行和命令回显提取已渲染的正文，命令结束时还会核对新的 PowerShell 提示行。续读时会跳过开头已经返回且内容相同的整行，保留缩进和重复行。例如，超时前已经返回 `q1:`，回答后会从 `q1: yes` 这一行开始返回，包含后续输出。
 
 若关闭了完整回滚历史，或无法确认命令所在的行，Nexterm 会使用终端数据流中的输出。此时 Windows 的屏幕重绘可能导致内容重复或缺失。可用 `read_screen` 核对当前屏幕。
 
-在独立终端标签页中可手动响应 `Read-Host` 等交互提示。MCP 的 `run_command` 适合无需交互的命令。关联终端的命令还在运行时，`send_keys` 只接受 `<C-c>` 中断，继续等待请用 `wait_for`。此功能依赖 ConPTY，需要 Windows 10 1809 或 Windows Server 2019 及以上版本。
+在独立终端标签页中可手动响应 `Read-Host` 等交互提示。MCP 的 `run_command` 适合无需交互的命令；命令超时后若在等输入（`Read-Host`、确认提示等），agent 可用 `send_keys` 回答，再用 `wait_for` 等命令结束并取输出。此功能依赖 ConPTY，需要 Windows 10 1809 或 Windows Server 2019 及以上版本。
 
 ## 终端、文件与数据库工具
 

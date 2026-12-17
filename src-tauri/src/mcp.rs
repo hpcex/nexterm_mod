@@ -37,6 +37,8 @@ const ENDPOINT_FILE: &str = "mcp-endpoint.json";
 const PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const DEFAULT_PROTOCOL: &str = "2025-06-18";
 const POLL: Duration = Duration::from_millis(50);
+/// send_keys waits for output to remain quiet this long.
+const KEYS_QUIET: Duration = Duration::from_millis(300);
 /// run_command: no OSC 133 C and no output for this long = the shell did not start it.
 const NOT_STARTED_QUIET: Duration = Duration::from_secs(3);
 /// Output returned to the model: head + tail characters.
@@ -539,7 +541,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "send_keys",
-            "description": "向窗格发送按键，用于交互程序（vim、top、REPL、确认提示等）。keys 按顺序发送：形如 <Enter> <Esc> <Tab> <Up> <C-c> <M-x> <F5> 的元素是特殊键，其余按原文输入。发送后等输出安静，返回屏幕。",
+            "description": "向窗格发送按键，用于交互程序（vim、top、REPL、确认提示等）；run_command 超时后命令在等输入（Read-Host、[Y/N] 确认等）时也用它回答，之后用 wait_for 等命令结束并取输出。keys 按顺序发送：形如 <Enter> <Esc> <Tab> <Up> <C-c> <M-x> <F5> 的元素是特殊键，其余按原文输入。发送后等输出安静，返回屏幕。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1073,16 +1075,24 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
                 return Err("keys 为空".into());
             }
             let bytes = encode_keys(&keys)?;
-            if rt.rdp_link.is_some() && rt.command_running && bytes.as_slice() != [3] {
-                return Err("命令尚未结束，输入未发送。请先用 wait_for 等待，或用 <C-c> 中断。".into());
-            }
             let wait = Duration::from_millis(arg_u64(args, "wait_ms", 2000, 10_000));
             let summary: String = keys.join(" ").chars().take(60).collect();
             let _busy = Busy::take(&pane, Some(format!("⌨ {summary}")))?;
-            let cap = conns.arm_capture(&pane, CaptureMode::Watch).map_err(|e| e.to_string())?;
+            // Answering a prompt of a command that run_command left running: keep
+            // its capture, so a following wait_for still gets its output and the
+            // linked RDP terminal's rendered rows between prompts.
+            let (cap, own) = match conns.current_capture(&pane).filter(|c| is_running_command(&lock(c))) {
+                Some(cap) => (cap, false),
+                None => (conns.arm_capture(&pane, CaptureMode::Watch).map_err(|e| e.to_string())?, true),
+            };
+            let quiet_from = Instant::now();
             conns.write(&pane, &bytes).map_err(|e| e.to_string())?;
-            let outcome = poll(&pane, &cap, wait, |c, now| c.quiet_for(now) >= Duration::from_millis(300));
-            conns.disarm_capture(&pane, &cap);
+            let outcome = poll(&pane, &cap, wait, |c, now| {
+                c.finished.is_some() || (now.duration_since(quiet_from) >= KEYS_QUIET && c.quiet_for(now) >= KEYS_QUIET)
+            });
+            if own {
+                conns.disarm_capture(&pane, &cap);
+            }
             outcome?;
             screen_after_input(app, &pane, "按键")
         }
@@ -1095,11 +1105,7 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
             let _busy = Busy::take(&pane, Some("等待输出…".into()))?;
             // An earlier run_command / wait_for that timed out left its capture running:
             // continue it, so nothing printed between the two calls is lost.
-            let cap = match conns.current_capture(&pane).filter(|c| {
-                let c = lock(c);
-                // A timed-out command can finish between run_command and wait_for.
-                c.finished.is_none() || c.rdp_command.is_some()
-            }) {
+            let cap = match conns.current_capture(&pane).filter(|c| can_continue_capture(&lock(c))) {
                 Some(c) => c,
                 None => conns.arm_capture(&pane, CaptureMode::Watch).map_err(|e| e.to_string())?,
             };
@@ -1132,7 +1138,7 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
             // Preserve the command boundary if the user waited for a partial
             // result or the command finished just before a subsequent wait.
             let keep = reason == Ok(false) || (reason.is_ok() && c.rdp_command.is_some() && finished.is_none());
-            let out = take_capture_output(&pane, c, reason.is_ok());
+            let out = take_capture_output(&pane, &cap, c, reason.is_ok());
             let out = clip(&out, OUT_HEAD, OUT_TAIL);
             if !keep {
                 conns.disarm_capture(&pane, &cap);
@@ -1570,6 +1576,16 @@ fn close_pane(app: &AppHandle, ctx: &crate::AppContext, pane: &str) -> Result<St
     Err("窗格没有关闭（用户可能锁定了它，禁止关闭）。".into())
 }
 
+fn is_running_command(c: &crate::term_capture::Capture) -> bool {
+    c.mode == CaptureMode::Command && c.started && c.finished.is_none()
+}
+
+// A timed-out command can finish after send_keys and before wait_for. Its
+// remaining output and exit code still belong to the next wait, on every shell.
+fn can_continue_capture(c: &crate::term_capture::Capture) -> bool {
+    c.finished.is_none() || c.mode == CaptureMode::Command
+}
+
 /// Wait until `done` holds (Ok(true)), the timeout passes (Ok(false)), or the user pauses /
 /// takes back the pane (Err).
 fn poll(
@@ -1594,17 +1610,29 @@ fn poll(
     }
 }
 
-fn take_capture_output(pane: &str, mut c: MutexGuard<'_, crate::term_capture::Capture>, allowed: bool) -> String {
-    let raw = c.take_text();
-    if !allowed || c.finished.is_none() || c.dropped > 0 {
-        return raw;
+fn take_capture_output(
+    pane: &str,
+    cap: &SharedCapture,
+    mut c: MutexGuard<'_, crate::term_capture::Capture>,
+    allowed: bool,
+) -> String {
+    if !allowed || c.dropped > 0 {
+        return c.take_text();
     }
-    let Some(prompt) = c.rdp_prompt.take() else { return raw };
-    let Some(command) = c.rdp_command.take() else { return raw };
+    let Some(mut prompt) = c.rdp_prompt.take() else { return c.take_text() };
+    let finished = c.finished.is_some();
+    let raw = c.take_text();
+    let command = if finished { c.rdp_command.take() } else { c.rdp_command.clone() };
+    let Some(command) = command else { return raw };
+    // Only this MCP request consumes output. Let the terminal keep feeding
+    // the capture while the history worker catches up with ConPTY.
     drop(c);
-    crate::history::get(pane)
-        .and_then(|h| rdp_output::completed(&h, &prompt, &command))
-        .unwrap_or(raw)
+    let rendered = crate::history::get(pane)
+        .and_then(|h| rdp_output::rendered(&h, &mut prompt, &command, finished));
+    if !finished && (rendered.is_some() || prompt.remember(&raw)) {
+        lock(cap).rdp_prompt = Some(prompt);
+    }
+    rendered.unwrap_or(raw)
 }
 
 fn run_integrated(
@@ -1630,7 +1658,7 @@ fn run_integrated(
     let c = lock(&cap);
     let (finished, started_cmd, syntax_error) = (c.finished, c.started, c.syntax_error);
     let out = if started_cmd {
-        take_capture_output(pane, c, outcome.is_ok())
+        take_capture_output(pane, &cap, c, outcome.is_ok())
     } else {
         let out = c.pre_text();
         drop(c);
@@ -1662,7 +1690,7 @@ fn run_integrated(
             secs
         )),
         (Ok(_), None) => Ok(format!(
-            "命令在 {} 秒内没有结束，仍在运行。可用 wait_for 继续等待，或 send_keys 发送 <C-c> 中断。\n--- 已收到的输出 ---\n{out}",
+            "命令在 {} 秒内没有结束，仍在运行。可用 wait_for 继续等待；在等输入时用 send_keys 回答；或用 send_keys 发送 <C-c> 中断。\n--- 已收到的输出 ---\n{out}",
             timeout.as_secs()
         )),
     }
@@ -2007,6 +2035,44 @@ fn forward(body: &str, caller: &Caller) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// send_keys answering a prompt keeps the capture of the command that is
+    /// waiting, and only that one.
+    #[test]
+    fn keys_join_only_a_command_that_is_still_running() {
+        use crate::term_capture::Capture;
+        let mut c = Capture::new(CaptureMode::Command, Instant::now());
+        assert!(!is_running_command(&c), "typed, not started yet");
+        c.started = true;
+        assert!(is_running_command(&c));
+        c.finished = Some(Some(0));
+        assert!(!is_running_command(&c), "finished");
+        assert!(!is_running_command(&Capture::new(CaptureMode::Watch, Instant::now())), "an earlier wait");
+    }
+
+    #[test]
+    fn wait_keeps_a_command_that_finished_after_an_answer() {
+        use crate::term_capture::{Capture, ShellTracker};
+        let now = Instant::now();
+        let cap = Arc::new(Mutex::new(Capture::new(CaptureMode::Command, now)));
+        let mut tracker = ShellTracker::default();
+        tracker.capture = Some(cap.clone());
+        tracker.feed(b"\x1b]133;C\x07q1: ", now);
+        {
+            let mut c = lock(&cap);
+            assert!(can_continue_capture(&c));
+            assert_eq!(plain_text(c.take_unreported()), "q1:");
+        }
+        tracker.feed(b"yes\r\nanswer=[yes]\r\nline-2\r\nline-3\r\n\x1b]133;D;0\x07", now);
+        let mut c = lock(&cap);
+        assert_eq!(c.finished, Some(Some(0)));
+        assert!(can_continue_capture(&c));
+        assert_eq!(plain_text(c.take_unreported()), "yes\nanswer=[yes]\nline-2\nline-3");
+        let mut watch = Capture::new(CaptureMode::Watch, now);
+        assert!(can_continue_capture(&watch));
+        watch.finished = Some(Some(0));
+        assert!(!can_continue_capture(&watch));
+    }
 
     #[test]
     fn client_names_for_the_dialog() {
