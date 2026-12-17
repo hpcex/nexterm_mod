@@ -138,8 +138,9 @@ describe("api pane parts", () => {
         unresolved: ["token"],
         url: "https://api.example.com/orders",
         tests: [{ name: "status is 200", passed: false, error: "expected 404 to equal 200" }],
-        assertions: [{ lhsExpr: "res.status", rhsExpr: "eq 200", passed: false }],
-        logs: [{ level: "log", text: "hello", time: 0 }],
+        assertions: [{ name: "res.status eq 200", passed: false }],
+        logs: [{ level: "log", text: "hello", phase: "after-response" }],
+        aborted: false,
       },
     };
     const html = renderToStaticMarkup(<ResponseView result={result} sending={false} onCancel={vi.fn()} />);

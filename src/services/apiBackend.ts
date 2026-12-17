@@ -1,12 +1,23 @@
 // Commands of the API workbench (`src-tauri/src/api/commands.rs`), kept apart from backend.ts
 // because there are many of them.
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { SessionConfig } from "../types/domain";
 import type {
   ApiCookie,
   ApiFileContent,
   ApiFolderKind,
+  ApiGrpcDescription,
+  ApiHistoryDetail,
+  ApiRunnerArgs,
+  ApiRunnerItem,
+  ApiRunnerResult,
+  ApiTrustState,
+  ApiHistoryEntry,
+  ApiGrpcEvent,
+  ApiSendEvent,
+  ApiWsConnectInfo,
+  ApiWsEvent,
   ApiJson,
   ApiManagedCollection,
   ApiNextermSettings,
@@ -19,6 +30,7 @@ import type {
   ApiSnapshot,
   ApiVariable,
 } from "../types/api";
+import type { ImportedCollection, ImportFile } from "../utils/apiImport/types";
 
 const tauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -63,13 +75,70 @@ export const apiBackend = {
   collections: () => call<ApiManagedCollection[]>("api_collections"),
   createCollection: (name: string, folder?: string) => call<ApiManagedCollection>("api_collection_create", { name, folder: folder ?? null }),
   folderKind: (folder: string) => call<ApiFolderKind>("api_folder_kind", { folder }),
-  send: (instanceId: string, args: ApiSendArgs) => call<ApiSendResult>("api_send", { instanceId, args: { requestId: "", ...args } }),
+  /** Runs a request; `onEvent` gets the status and headers when they arrive, server-sent events and progress. */
+  send: (instanceId: string, args: ApiSendArgs, onEvent?: (e: ApiSendEvent) => void) =>
+    call<ApiSendResult>("api_send", { instanceId, args: { requestId: "", ...args }, events: new Channel<ApiSendEvent>(onEvent ?? (() => undefined)) }),
   cancel: (instanceId: string, requestId?: string) => call<void>("api_cancel", { instanceId, requestId: requestId ?? null }),
   /** Part of a response body. */
   responseBody: (responseId: string, offset: number, length: number) => call<ArrayBuffer>("api_response_body", { responseId, offset, length }),
   saveResponse: (responseId: string, path: string) => call<void>("api_response_save", { responseId, path }),
   prepare: (args: ApiSendArgs) => call<{ request: ApiRequestView; unresolved: string[] }>("api_prepare", { args: { requestId: "", ...args } }),
   variables: (args: ApiSendArgs) => call<ApiScopeVars[]>("api_variables", { args: { requestId: "", ...args } }),
+  /** OAuth 2 "Get access token" / "Refresh" / "Clear" for an auth form (`path`: the file it is in). */
+  oauth2: (instanceId: string, args: { root: string; path: string; environment?: string; auth: ApiJson; action: "fetch" | "refresh" | "clear" }) =>
+    call<Record<string, unknown> | null>("api_oauth2", { instanceId, args }),
+  oauth2List: (root: string) => call<{ url: string; credentialsId: string; credentials: Record<string, unknown> }[]>("api_oauth2_list", { root }),
+  /** A GraphQL schema by introspection (the `data` of the response: `{ __schema }`). */
+  graphqlSchema: (instanceId: string, args: ApiSendArgs) => call<Record<string, unknown>>("api_graphql_schema", { instanceId, args: { requestId: "", ...args } }),
+  // ---- gRPC (args: the request, with unsaved edits as `item`)
+  /** Services from server reflection or the `.proto` files (`source` forces one). */
+  grpcDescribe: (instanceId: string, args: ApiSendArgs, source?: "reflection" | "proto") =>
+    call<ApiGrpcDescription>("api_grpc_describe", { instanceId, args, source: source ?? null }),
+  /** Example input message and JSON schema of a method's input type (after `grpcDescribe`). */
+  grpcTemplate: (instanceId: string, path: string, method: string) =>
+    call<{ inputType: string; outputType: string; example: unknown; schema: unknown }>("api_grpc_template", { instanceId, path, method }),
+  grpcStart: (instanceId: string, args: ApiSendArgs, onEvent: (e: ApiGrpcEvent) => void) =>
+    call<{ id: string }>("api_grpc_start", { instanceId, args, events: new Channel<ApiGrpcEvent>(onEvent) }),
+  /** Sends one message (JSON text, `{{vars}}` filled in); unary / server-streaming calls take exactly one. */
+  grpcSend: (id: string, message: string) => call<number>("api_grpc_send", { id, message }),
+  grpcEnd: (id: string) => call<void>("api_grpc_end", { id }),
+  grpcCancel: (id: string) => call<void>("api_grpc_cancel", { id }),
+  // ---- WebSocket
+  wsConnect: (instanceId: string, args: ApiSendArgs, onEvent: (e: ApiWsEvent) => void) =>
+    call<{ id: string; info: ApiWsConnectInfo }>("api_ws_connect", { instanceId, args, events: new Channel<ApiWsEvent>(onEvent) }),
+  /** `kind`: text / json / xml, or binary with base64 `data`. */
+  wsSend: (id: string, kind: "text" | "json" | "xml" | "binary", data: string) => call<void>("api_ws_send", { id, kind, data }),
+  wsPing: (id: string) => call<void>("api_ws_ping", { id }),
+  wsClose: (id: string, code?: number, reason?: string) => call<void>("api_ws_close", { id, code: code ?? null, reason: reason ?? null }),
+  // ---- collection trust (scripts of collections in folders of the user's)
+  trust: (root: string) => call<ApiTrustState>("api_trust_get", { root }),
+  setTrust: (root: string, trusted: boolean) => call<void>("api_trust_set", { root, trusted }),
+  // ---- collection runner
+  /** Runs a folder or the collection; `onItem` gets each request's result as it ends. Cancel with `cancel(paneId, runId)`. */
+  runnerStart: (instanceId: string, args: ApiRunnerArgs, onItem: (item: ApiRunnerItem) => void) =>
+    call<ApiRunnerResult>("api_runner_start", {
+      instanceId,
+      args,
+      events: new Channel<{ type: "item"; item: ApiRunnerItem }>((e) => onItem(e.item)),
+    }),
+  /** Writes the pane's last run: `junit`, `html` or `json`. */
+  runnerReport: (instanceId: string, format: "junit" | "html" | "json", path: string) => call<void>("api_runner_report", { instanceId, format, path }),
+  // ---- history (this machine only)
+  historyList: (collection?: string) => call<ApiHistoryEntry[]>("api_history_list", { collection: collection ?? null }),
+  historyGet: (id: string) => call<ApiHistoryDetail | null>("api_history_get", { id }),
+  historyDelete: (id: string) => call<void>("api_history_delete", { id }),
+  historyClear: (collection?: string) => call<void>("api_history_clear", { collection: collection ?? null }),
+  // ---- import
+  /**
+   * Writes an imported collection (`utils/apiImport`): a new collection in the data folder or a
+   * folder, or a new folder inside an open collection.
+   */
+  importCollection: (
+    target: { kind: "managed" } | { kind: "folder"; folder: string } | { kind: "into"; root: string; parent: string },
+    collection: ImportedCollection
+  ) => call<{ root: string; collectionId?: string; folder?: string; requests: number }>("api_import", { target, collection }),
+  /** Text files of a folder (`.bru` collections, Postman v3, `.http`), for the importers. */
+  readFolder: (folder: string) => call<ImportFile[]>("api_read_folder", { folder }),
   /** A collection changed on disk (edited elsewhere, git pull): its root. */
   onCollectionChanged: (cb: (root: string) => void): Promise<UnlistenFn> => {
     if (!tauri()) return Promise.resolve(() => undefined);

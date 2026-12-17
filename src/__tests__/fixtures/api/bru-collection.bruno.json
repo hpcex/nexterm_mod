@@ -1,0 +1,350 @@
+{
+  "name": "Bru Demo",
+  "root": {
+    "opencollection": "1.0.0",
+    "info": {
+      "name": "Bru Demo"
+    },
+    "request": {
+      "headers": [
+        {
+          "name": "X-Client",
+          "value": "nexterm"
+        }
+      ],
+      "auth": {
+        "type": "bearer",
+        "token": "{{token}}"
+      },
+      "variables": [
+        {
+          "name": "apiVersion",
+          "value": "v2"
+        }
+      ],
+      "scripts": [
+        {
+          "type": "before-request",
+          "code": "bru.setVar(\"start\", Date.now());"
+        }
+      ]
+    },
+    "docs": {
+      "content": "# Demo\nA collection in .bru format.",
+      "type": "text/markdown"
+    },
+    "bundled": false,
+    "extensions": {
+      "bruno": {
+        "ignore": [
+          "node_modules",
+          ".git"
+        ],
+        "scripts": {
+          "flow": "sequential"
+        }
+      }
+    }
+  },
+  "items": [
+    {
+      "kind": "folder",
+      "name": "Users",
+      "folder": {
+        "info": {
+          "name": "Users",
+          "type": "folder",
+          "seq": 1
+        },
+        "request": {
+          "auth": "inherit",
+          "variables": [
+            {
+              "name": "role",
+              "value": "admin"
+            }
+          ]
+        }
+      },
+      "items": [
+        {
+          "kind": "request",
+          "name": "Get user",
+          "json": {
+            "info": {
+              "name": "Get user",
+              "type": "http",
+              "seq": 1
+            },
+            "http": {
+              "method": "GET",
+              "url": "{{baseUrl}}/users/:id",
+              "params": [
+                {
+                  "name": "id",
+                  "value": "42",
+                  "type": "path"
+                }
+              ],
+              "auth": {
+                "type": "basic",
+                "username": "admin",
+                "password": "{{password}}"
+              }
+            },
+            "settings": {
+              "encodeUrl": true,
+              "timeout": 0,
+              "followRedirects": true,
+              "maxRedirects": 5,
+              "forwardAuthorizationHeader": true
+            }
+          }
+        },
+        {
+          "kind": "request",
+          "name": "Create user",
+          "json": {
+            "info": {
+              "name": "Create user",
+              "type": "http",
+              "seq": 2,
+              "tags": [
+                "smoke",
+                "users"
+              ]
+            },
+            "http": {
+              "method": "POST",
+              "url": "{{baseUrl}}/users?notify=true",
+              "headers": [
+                {
+                  "name": "Content-Type",
+                  "value": "application/json"
+                },
+                {
+                  "name": "X-Request-Id",
+                  "value": "{{$guid}}",
+                  "description": "Correlation id"
+                }
+              ],
+              "params": [
+                {
+                  "name": "notify",
+                  "value": "true",
+                  "type": "query"
+                },
+                {
+                  "name": "dryRun",
+                  "value": "1",
+                  "type": "query",
+                  "disabled": true
+                }
+              ],
+              "body": {
+                "type": "json",
+                "data": "{\n  \"name\": \"Ada\",\n  \"tags\": [\"a\", \"b\"]\n}"
+              },
+              "auth": "inherit"
+            },
+            "runtime": {
+              "scripts": [
+                {
+                  "type": "after-response",
+                  "code": "bru.setEnvVar(\"lastUser\", res.body.id);"
+                },
+                {
+                  "type": "tests",
+                  "code": "test(\"created\", function () {\n  expect(res.getStatus()).to.equal(201);\n});"
+                }
+              ],
+              "assertions": [
+                {
+                  "expression": "res.status",
+                  "operator": "eq",
+                  "value": "201"
+                },
+                {
+                  "expression": "res.body.id",
+                  "operator": "isDefined"
+                }
+              ],
+              "actions": [
+                {
+                  "type": "set-variable",
+                  "phase": "after-response",
+                  "selector": {
+                    "expression": "res.body.id",
+                    "method": "jsonq"
+                  },
+                  "variable": {
+                    "name": "userId",
+                    "scope": "runtime"
+                  }
+                },
+                {
+                  "type": "set-variable",
+                  "phase": "after-response",
+                  "selector": {
+                    "expression": "res.body.tmp",
+                    "method": "jsonq"
+                  },
+                  "variable": {
+                    "name": "tmp",
+                    "scope": "request"
+                  }
+                }
+              ]
+            },
+            "settings": {
+              "encodeUrl": true,
+              "timeout": 5000,
+              "followRedirects": true,
+              "maxRedirects": 5,
+              "forwardAuthorizationHeader": true
+            },
+            "docs": "Creates a user."
+          }
+        }
+      ]
+    },
+    {
+      "kind": "request",
+      "name": "Me",
+      "json": {
+        "info": {
+          "name": "Me",
+          "type": "graphql",
+          "seq": 2
+        },
+        "graphql": {
+          "method": "POST",
+          "url": "{{baseUrl}}/graphql",
+          "body": {
+            "query": "query {\n  me {\n    id\n  }\n}",
+            "variables": "{\n  \"x\": 1\n}"
+          },
+          "auth": "inherit"
+        },
+        "settings": {
+          "encodeUrl": true,
+          "timeout": 0,
+          "followRedirects": true,
+          "maxRedirects": 5,
+          "forwardAuthorizationHeader": true
+        }
+      }
+    },
+    {
+      "kind": "request",
+      "name": "Upload",
+      "json": {
+        "info": {
+          "name": "Upload",
+          "type": "http",
+          "seq": 3
+        },
+        "http": {
+          "method": "POST",
+          "url": "{{baseUrl}}/upload",
+          "body": {
+            "type": "multipart-form",
+            "data": [
+              {
+                "name": "file",
+                "type": "file",
+                "value": [
+                  "./files/a.png"
+                ],
+                "contentType": "image/png"
+              },
+              {
+                "name": "note",
+                "type": "text",
+                "value": "hello"
+              },
+              {
+                "name": "skip",
+                "type": "text",
+                "value": "x",
+                "disabled": true
+              }
+            ]
+          }
+        },
+        "settings": {
+          "encodeUrl": true,
+          "timeout": 0,
+          "followRedirects": true,
+          "maxRedirects": 5,
+          "forwardAuthorizationHeader": true
+        }
+      }
+    },
+    {
+      "kind": "request",
+      "name": "Login form",
+      "json": {
+        "info": {
+          "name": "Login form",
+          "type": "http",
+          "seq": 4
+        },
+        "http": {
+          "method": "POST",
+          "url": "{{baseUrl}}/login",
+          "body": {
+            "type": "form-urlencoded",
+            "data": [
+              {
+                "name": "user",
+                "value": "ada"
+              },
+              {
+                "name": "pass",
+                "value": "multi\nline"
+              }
+            ]
+          }
+        },
+        "settings": {
+          "encodeUrl": true,
+          "timeout": 0,
+          "followRedirects": true,
+          "maxRedirects": 5,
+          "forwardAuthorizationHeader": true
+        }
+      }
+    }
+  ],
+  "environments": [
+    {
+      "name": "Local",
+      "json": {
+        "name": "Local",
+        "color": "#00ff00",
+        "variables": [
+          {
+            "name": "baseUrl",
+            "value": "http://localhost:3000"
+          },
+          {
+            "name": "retries",
+            "value": {
+              "type": "number",
+              "data": "3"
+            }
+          },
+          {
+            "secret": true,
+            "name": "token"
+          },
+          {
+            "secret": true,
+            "name": "password"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -35,9 +35,11 @@ flate2 = "1"
 brotli-decompressor = "6"
 zstd = "0.13"
 cookie = "0.18"
+csv = "1"
 form_urlencoded = "1"
 percent-encoding = "2"
 base64 = "0.22"
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 # gRPC (grpc/): our own framing on a hyper HTTP/2 connection, dynamic messages from server
 # reflection or .proto files compiled in pure Rust (no protoc, no tonic at runtime).
 prost = "0.14"
@@ -45,6 +47,19 @@ prost-types = "0.14"
 prost-reflect = { version = "0.16", features = ["serde", "text-format"] }
 protox = "0.10"
 miette = { version = "7", default-features = false }
+# Authentication (src/auth): MD5 / MD4 / HMAC-MD5 for Digest and NTLM (ring has none of them),
+# RSA PKCS#1 v1.5 signing for OAuth 1 RSA-SHA* (ring cannot sign with SHA-1). All already in the
+# lock file through russh / picky.
+md-5 = "0.11"
+md4 = "0.11"
+hmac = "0.13"
+rsa = "0.10.0-rc.18"
+sha1 = { version = "0.11", features = ["oid"] }
+sha2 = { version = "0.11", features = ["oid"] }
+# Scripts (Bruno Safe Mode): QuickJS, C compiled by `cc`; bindings are pregenerated for the
+# Windows / Linux / macOS targets, so no bindgen / libclang.
+rquickjs = { version = "0.15", default-features = false, features = ["std"] }
+encoding_rs = "0.8"
 
 [dev-dependencies]
 tempfile = "3"

@@ -1,0 +1,647 @@
+{
+  "name": "Petstore",
+  "root": {
+    "opencollection": "1.0.0",
+    "info": {
+      "name": "Petstore"
+    },
+    "request": {
+      "auth": {
+        "type": "bearer",
+        "token": "{{token}}"
+      }
+    },
+    "docs": {
+      "content": "A sample pet store.",
+      "type": "text/markdown"
+    },
+    "bundled": false,
+    "extensions": {
+      "bruno": {
+        "ignore": [
+          "node_modules",
+          ".git"
+        ]
+      }
+    }
+  },
+  "items": [
+    {
+      "kind": "folder",
+      "name": "pets",
+      "folder": {
+        "info": {
+          "name": "pets",
+          "type": "folder"
+        },
+        "request": {
+          "auth": "inherit"
+        },
+        "docs": {
+          "content": "Everything about pets",
+          "type": "text/markdown"
+        }
+      },
+      "items": [
+        {
+          "kind": "request",
+          "name": "List pets",
+          "json": {
+            "info": {
+              "name": "List pets",
+              "type": "http",
+              "seq": 1,
+              "tags": [
+                "pets"
+              ]
+            },
+            "http": {
+              "method": "GET",
+              "url": "{{baseUrl}}/pets",
+              "headers": [
+                {
+                  "name": "X-Request-Id",
+                  "value": "",
+                  "disabled": true
+                }
+              ],
+              "params": [
+                {
+                  "name": "limit",
+                  "value": "20",
+                  "type": "query"
+                },
+                {
+                  "name": "status",
+                  "value": "available",
+                  "type": "query"
+                },
+                {
+                  "name": "status",
+                  "value": "pending",
+                  "type": "query",
+                  "disabled": true
+                },
+                {
+                  "name": "status",
+                  "value": "sold",
+                  "type": "query",
+                  "disabled": true
+                }
+              ],
+              "auth": "inherit"
+            },
+            "settings": {
+              "encodeUrl": true,
+              "timeout": 0,
+              "followRedirects": true,
+              "maxRedirects": 5,
+              "forwardAuthorizationHeader": false
+            },
+            "examples": [
+              {
+                "name": "200 Response",
+                "description": "A list of pets",
+                "request": {
+                  "url": "{{baseUrl}}/pets",
+                  "method": "GET",
+                  "headers": [
+                    {
+                      "name": "X-Request-Id",
+                      "value": "",
+                      "disabled": true
+                    }
+                  ],
+                  "params": [
+                    {
+                      "name": "limit",
+                      "value": "20",
+                      "type": "query"
+                    },
+                    {
+                      "name": "status",
+                      "value": "available",
+                      "type": "query"
+                    },
+                    {
+                      "name": "status",
+                      "value": "pending",
+                      "type": "query",
+                      "disabled": true
+                    },
+                    {
+                      "name": "status",
+                      "value": "sold",
+                      "type": "query",
+                      "disabled": true
+                    }
+                  ]
+                },
+                "response": {
+                  "status": 200,
+                  "statusText": "OK",
+                  "headers": [
+                    {
+                      "name": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": {
+                    "type": "json",
+                    "data": "[\n  {\n    \"name\": \"Rex\",\n    \"tag\": \"\",\n    \"owner\": {\n      \"name\": \"\",\n      \"pets\": [\n        {}\n      ]\n    },\n    \"id\": 0\n  }\n]"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "kind": "request",
+          "name": "Create a pet",
+          "json": {
+            "info": {
+              "name": "Create a pet",
+              "type": "http",
+              "seq": 2,
+              "tags": [
+                "pets"
+              ]
+            },
+            "http": {
+              "method": "POST",
+              "url": "{{baseUrl}}/pets",
+              "body": {
+                "type": "json",
+                "data": "{\n  \"name\": \"Rex\",\n  \"tag\": \"\",\n  \"owner\": {\n    \"name\": \"\",\n    \"pets\": []\n  }\n}"
+              },
+              "auth": "inherit"
+            },
+            "runtime": {
+              "scripts": [
+                {
+                  "type": "after-response",
+                  "code": "if (res.status === 201) {\n  bru.setVar('getPet_petId', res.body.id);\n}"
+                }
+              ]
+            },
+            "settings": {
+              "encodeUrl": true,
+              "timeout": 0,
+              "followRedirects": true,
+              "maxRedirects": 5,
+              "forwardAuthorizationHeader": false
+            },
+            "examples": [
+              {
+                "name": "201 Response",
+                "description": "Created",
+                "request": {
+                  "url": "{{baseUrl}}/pets",
+                  "method": "POST",
+                  "body": {
+                    "type": "json",
+                    "data": "{\n  \"name\": \"Rex\",\n  \"tag\": \"\",\n  \"owner\": {\n    \"name\": \"\",\n    \"pets\": []\n  }\n}"
+                  }
+                },
+                "response": {
+                  "status": 201,
+                  "statusText": "Created",
+                  "headers": [
+                    {
+                      "name": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": {
+                    "type": "json",
+                    "data": "{\n  \"id\": 1,\n  \"name\": \"Rex\"\n}"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "kind": "request",
+          "name": "Info for a specific pet",
+          "json": {
+            "info": {
+              "name": "Info for a specific pet",
+              "type": "http",
+              "seq": 3,
+              "tags": [
+                "pets"
+              ]
+            },
+            "http": {
+              "method": "GET",
+              "url": "{{baseUrl}}/pets/:petId",
+              "params": [
+                {
+                  "name": "petId",
+                  "value": "7",
+                  "type": "path"
+                }
+              ],
+              "auth": "inherit"
+            },
+            "settings": {
+              "encodeUrl": true,
+              "timeout": 0,
+              "followRedirects": true,
+              "maxRedirects": 5,
+              "forwardAuthorizationHeader": false
+            },
+            "examples": [
+              {
+                "name": "200 Response",
+                "description": "The pet",
+                "request": {
+                  "url": "{{baseUrl}}/pets/:petId",
+                  "method": "GET",
+                  "params": [
+                    {
+                      "name": "petId",
+                      "value": "7",
+                      "type": "path"
+                    }
+                  ]
+                },
+                "response": {
+                  "status": 200,
+                  "statusText": "OK",
+                  "headers": [
+                    {
+                      "name": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": {
+                    "type": "json",
+                    "data": "{\n  \"name\": \"Rex\",\n  \"tag\": \"\",\n  \"owner\": {\n    \"name\": \"\",\n    \"pets\": [\n      {}\n    ]\n  },\n  \"id\": 0\n}"
+                  }
+                }
+              },
+              {
+                "name": "404 Response",
+                "description": "Not found",
+                "request": {
+                  "url": "{{baseUrl}}/pets/:petId",
+                  "method": "GET",
+                  "params": [
+                    {
+                      "name": "petId",
+                      "value": "7",
+                      "type": "path"
+                    }
+                  ]
+                },
+                "response": {
+                  "status": 404,
+                  "statusText": "Not Found",
+                  "body": {
+                    "type": "text",
+                    "data": ""
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "kind": "request",
+          "name": "deletePet",
+          "json": {
+            "info": {
+              "name": "deletePet",
+              "type": "http",
+              "seq": 4,
+              "tags": [
+                "pets"
+              ]
+            },
+            "http": {
+              "method": "DELETE",
+              "url": "{{baseUrl}}/pets/:petId",
+              "headers": [
+                {
+                  "name": "X-API-Key",
+                  "value": "{{apiKey}}"
+                }
+              ],
+              "params": [
+                {
+                  "name": "petId",
+                  "value": "7",
+                  "type": "path"
+                }
+              ],
+              "auth": {
+                "type": "apikey",
+                "key": "X-API-Key",
+                "value": "{{apiKey}}",
+                "placement": "header"
+              }
+            },
+            "settings": {
+              "encodeUrl": true,
+              "timeout": 0,
+              "followRedirects": true,
+              "maxRedirects": 5,
+              "forwardAuthorizationHeader": false
+            },
+            "examples": [
+              {
+                "name": "204 Response",
+                "description": "Deleted",
+                "request": {
+                  "url": "{{baseUrl}}/pets/:petId",
+                  "method": "DELETE",
+                  "headers": [
+                    {
+                      "name": "X-API-Key",
+                      "value": "{{apiKey}}"
+                    }
+                  ],
+                  "params": [
+                    {
+                      "name": "petId",
+                      "value": "7",
+                      "type": "path"
+                    }
+                  ]
+                },
+                "response": {
+                  "status": 204,
+                  "statusText": "No Content",
+                  "body": {
+                    "type": "text",
+                    "data": ""
+                  }
+                }
+              }
+            ],
+            "docs": "Deletes a pet. Requires the API key."
+          }
+        },
+        {
+          "kind": "request",
+          "name": "Upload a photo",
+          "json": {
+            "info": {
+              "name": "Upload a photo",
+              "type": "http",
+              "seq": 5,
+              "tags": [
+                "pets"
+              ]
+            },
+            "http": {
+              "method": "POST",
+              "url": "{{baseUrl}}/pets/:petId/photo",
+              "params": [
+                {
+                  "name": "petId",
+                  "value": "",
+                  "type": "path"
+                }
+              ],
+              "body": {
+                "type": "multipart-form",
+                "data": [
+                  {
+                    "name": "caption",
+                    "type": "text",
+                    "value": "Rex at the beach"
+                  },
+                  {
+                    "name": "file",
+                    "type": "file",
+                    "value": []
+                  }
+                ]
+              },
+              "auth": "inherit"
+            },
+            "settings": {
+              "encodeUrl": true,
+              "timeout": 0,
+              "followRedirects": true,
+              "maxRedirects": 5,
+              "forwardAuthorizationHeader": false
+            },
+            "examples": [
+              {
+                "name": "200 Response",
+                "description": "OK",
+                "request": {
+                  "url": "{{baseUrl}}/pets/:petId/photo",
+                  "method": "POST",
+                  "params": [
+                    {
+                      "name": "petId",
+                      "value": "",
+                      "type": "path"
+                    }
+                  ],
+                  "body": {
+                    "type": "multipart-form",
+                    "data": [
+                      {
+                        "name": "caption",
+                        "type": "text",
+                        "value": "Rex at the beach"
+                      },
+                      {
+                        "name": "file",
+                        "type": "file",
+                        "value": []
+                      }
+                    ]
+                  }
+                },
+                "response": {
+                  "status": 200,
+                  "statusText": "OK",
+                  "body": {
+                    "type": "text",
+                    "data": ""
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "kind": "folder",
+      "name": "store",
+      "folder": {
+        "info": {
+          "name": "store",
+          "type": "folder"
+        },
+        "request": {
+          "auth": "inherit"
+        }
+      },
+      "items": [
+        {
+          "kind": "request",
+          "name": "Log in",
+          "json": {
+            "info": {
+              "name": "Log in",
+              "type": "http",
+              "seq": 1,
+              "tags": [
+                "store"
+              ]
+            },
+            "http": {
+              "method": "POST",
+              "url": "{{baseUrl}}/store/login",
+              "body": {
+                "type": "form-urlencoded",
+                "data": [
+                  {
+                    "name": "username",
+                    "value": "ada"
+                  },
+                  {
+                    "name": "password",
+                    "value": ""
+                  }
+                ]
+              }
+            },
+            "settings": {
+              "encodeUrl": true,
+              "timeout": 0,
+              "followRedirects": true,
+              "maxRedirects": 5,
+              "forwardAuthorizationHeader": false
+            },
+            "examples": [
+              {
+                "name": "200 Response",
+                "description": "OK",
+                "request": {
+                  "url": "{{baseUrl}}/store/login",
+                  "method": "POST",
+                  "body": {
+                    "type": "form-urlencoded",
+                    "data": [
+                      {
+                        "name": "username",
+                        "value": "ada"
+                      },
+                      {
+                        "name": "password",
+                        "value": ""
+                      }
+                    ]
+                  }
+                },
+                "response": {
+                  "status": 200,
+                  "statusText": "OK",
+                  "body": {
+                    "type": "text",
+                    "data": ""
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "kind": "request",
+      "name": "Health check",
+      "json": {
+        "info": {
+          "name": "Health check",
+          "type": "http",
+          "seq": 1
+        },
+        "http": {
+          "method": "GET",
+          "url": "{{baseUrl}}/health",
+          "auth": "inherit"
+        },
+        "settings": {
+          "encodeUrl": true,
+          "timeout": 0,
+          "followRedirects": true,
+          "maxRedirects": 5,
+          "forwardAuthorizationHeader": false
+        },
+        "examples": [
+          {
+            "name": "200 Response",
+            "description": "OK",
+            "request": {
+              "url": "{{baseUrl}}/health",
+              "method": "GET"
+            },
+            "response": {
+              "status": 200,
+              "statusText": "OK",
+              "headers": [
+                {
+                  "name": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": {
+                "type": "text",
+                "data": "ok"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "environments": [
+    {
+      "name": "Production",
+      "json": {
+        "name": "Production",
+        "variables": [
+          {
+            "name": "baseUrl",
+            "value": "https://petstore.example.com/v1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Staging",
+      "json": {
+        "name": "Staging",
+        "variables": [
+          {
+            "name": "baseUrl",
+            "value": "{{scheme}}://{{host}}:{{port}}/v1"
+          },
+          {
+            "name": "scheme",
+            "value": "https"
+          },
+          {
+            "name": "host",
+            "value": "staging.example.com"
+          },
+          {
+            "name": "port",
+            "value": "8443"
+          }
+        ]
+      }
+    }
+  ]
+}

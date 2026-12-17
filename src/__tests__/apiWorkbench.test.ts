@@ -396,7 +396,7 @@ describe("api documents", () => {
       "ok",
       { http: { method: "POST", url: "{{base}}/x", headers: [{ name: "a", value: "b" }], body: { type: "json", data: "{}" } } },
       { method: "POST", url: "https://h/x", headers: [], body: { kind: "none" } },
-      { status: 201, statusText: "Created", httpVersion: "HTTP/1.1", headers: [["content-type", "application/json"]], timeline: [], totalMs: 1, bodySize: 2, wireSize: 2, unresolved: [], url: "https://h/x" },
+      { status: 201, statusText: "Created", httpVersion: "HTTP/1.1", headers: [["content-type", "application/json"]], timeline: [], totalMs: 1, bodySize: 2, wireSize: 2, unresolved: [], url: "https://h/x", aborted: false, tests: [], assertions: [], logs: [] },
       '{"id":1}',
       "json"
     );

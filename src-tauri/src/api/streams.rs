@@ -1,0 +1,388 @@
+//! gRPC calls and WebSocket connections of API panes. Both stay open while the user sends
+//! messages: each gets an id, its events go to the pane through a `Channel`, and messages sent
+//! later are interpolated with the variables the call started with.
+
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
+
+use nexterm_api::grpc::{self, CallOptions, CallSender, DescriptorPool, GrpcTarget};
+use nexterm_api::http::{ClientConfig, OutgoingRequest, RequestBody};
+use nexterm_api::net::TlsOptions;
+use nexterm_api::vars::Interpolator;
+use nexterm_api::ws::{self, WsOptions, WsSender};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tauri::ipc::Channel;
+use tauri::{AppHandle, State};
+
+use super::commands::{auth_hooks, base_scopes, tls_setup};
+use super::CollectionState;
+use crate::manager::{TauriSink, TerminalSink};
+use crate::AppContext;
+
+enum Handle {
+    Grpc { sender: CallSender, vars: Value },
+    Ws { sender: WsSender, vars: Value },
+}
+
+struct Entry {
+    instance_id: String,
+    handle: Handle,
+}
+
+static STREAMS: LazyLock<Mutex<HashMap<String, Entry>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Descriptors per pane and request (reflection or `.proto` files).
+static POOLS: LazyLock<Mutex<HashMap<(String, String), DescriptorPool>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn streams() -> std::sync::MutexGuard<'static, HashMap<String, Entry>> {
+    STREAMS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+/// Ends every call / connection of a closed pane.
+pub fn close_pane(instance_id: &str) {
+    let mut map = streams();
+    let ids: Vec<String> = map.iter().filter(|(_, e)| e.instance_id == instance_id).map(|(k, _)| k.clone()).collect();
+    for id in ids {
+        if let Some(e) = map.remove(&id) {
+            match e.handle {
+                Handle::Grpc { sender, .. } => sender.cancel(),
+                Handle::Ws { sender, .. } => sender.close(1001, "pane closed"),
+            }
+        }
+    }
+    POOLS.lock().unwrap_or_else(|e| e.into_inner()).retain(|(i, _), _| i != instance_id);
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamArgs {
+    pub root: String,
+    pub path: String,
+    #[serde(default)]
+    pub item: Option<Value>,
+    #[serde(default)]
+    pub environment: Option<String>,
+}
+
+/// Variables, interpolated block of the request, and the headers its auth adds.
+struct Resolved {
+    state: Arc<CollectionState>,
+    vars: Value,
+    /// The request's own block (`grpc` / `websocket`), interpolated.
+    block: Value,
+    /// Headers from collection / folder defaults and from auth (interpolated).
+    headers: Vec<(String, String)>,
+    settings: Value,
+}
+
+async fn resolve(app: &AppHandle, ctx: &AppContext, args: &StreamArgs, kind: &str) -> Result<Resolved, String> {
+    let s = ctx.apis.by_root(&args.root).map_err(err)?;
+    let item_ctx = nexterm_api::run::item_context(&s.collection, &args.path, args.item.clone()).map_err(|e| format!("{e:#}"))?;
+    let (base, _) = base_scopes(&s, args.environment.as_deref());
+    let scopes = nexterm_api::prepare::scopes(&item_ctx, &base);
+    let vars = scopes.combined();
+    let mut interp = Interpolator::from_value(vars.clone());
+    let raw = item_ctx.item.get(kind).cloned().unwrap_or(Value::Object(Default::default()));
+    // Messages are interpolated when they are sent.
+    let mut block_no_msg = raw.clone();
+    if let Some(o) = block_no_msg.as_object_mut() {
+        o.remove("message");
+        o.remove("auth");
+    }
+    let mut block = nexterm_api::prepare::interpolate_value(&block_no_msg, &mut interp);
+    if let (Some(o), Some(m)) = (block.as_object_mut(), raw.get("message")) {
+        o.insert("message".into(), m.clone());
+    }
+    // Default headers (collection, folders) for WebSocket; gRPC metadata defaults.
+    let mut headers: Vec<(String, String)> = Vec::new();
+    let list_key = if kind == "grpc" { "metadata" } else { "headers" };
+    let mut push = |list: Option<&Value>| {
+        for h in list.and_then(Value::as_array).into_iter().flatten() {
+            if h.get("disabled").and_then(Value::as_bool) == Some(true) {
+                continue;
+            }
+            let name = interp.interpolate(h.get("name").and_then(Value::as_str).unwrap_or(""));
+            if name.trim().is_empty() {
+                continue;
+            }
+            let value = interp.interpolate(h.get("value").and_then(Value::as_str).unwrap_or(""));
+            headers.retain(|(k, _)| !k.eq_ignore_ascii_case(&name));
+            headers.push((name, value));
+        }
+    };
+    push(item_ctx.root.pointer(&format!("/request/{list_key}")));
+    for f in item_ctx.folders.iter().flatten() {
+        push(f.pointer(&format!("/request/{list_key}")));
+    }
+    push(raw.get(list_key));
+    // Auth into headers.
+    let auth = nexterm_api::prepare::effective_auth(&item_ctx, raw.get("auth"));
+    if !auth.is_null() {
+        let auth = nexterm_api::prepare::interpolate_value(&auth, &mut interp);
+        let url = block.get("url").and_then(Value::as_str).unwrap_or("").to_string();
+        let http_url = url.replacen("ws://", "http://", 1).replacen("wss://", "https://", 1).replacen("grpcs://", "https://", 1).replacen("grpc://", "http://", 1);
+        let http_url = if http_url.contains("://") { http_url } else { format!("http://{http_url}") };
+        let mut req = OutgoingRequest { method: "GET".into(), url: http_url.clone(), headers: headers.clone(), body: RequestBody::Empty };
+        let sink: Arc<dyn TerminalSink> = Arc::new(TauriSink { app: app.clone() });
+        let _ = sink; // the connector of the pane is only needed for OAuth 2 token requests
+        let client = ClientConfig::new(Arc::new(nexterm_api::net::DirectConnector::default()));
+        let hooks = auth_hooks(app, &s);
+        let cx = nexterm_api::auth::AuthContext { client: &client, oauth2: hooks.oauth2.as_ref(), interactive: hooks.interactive.as_deref(), collection_dir: Some(s.collection.root()) };
+        nexterm_api::auth::apply_detailed(&auth, &mut req, &cx).await.map_err(|e| format!("认证失败：{e:#}"))?;
+        headers = req.headers;
+    }
+    Ok(Resolved { state: s, vars, block, headers, settings: item_ctx.item.get("settings").cloned().unwrap_or(Value::Null) })
+}
+
+fn tls_options(ctx: &AppContext, r: &Resolved, host: &str, environment: Option<&str>) -> Result<TlsOptions, String> {
+    let mut client = ClientConfig::new(Arc::new(nexterm_api::net::DirectConnector::default()));
+    let (scopes, chain) = base_scopes(&r.state, environment);
+    tls_setup(&r.state, &chain, &scopes, &mut client).map_err(|e| format!("{e:#}"))?;
+    let _ = ctx;
+    let identity = client
+        .identities
+        .iter()
+        .find(|d| d.domain == "*" || d.domain.eq_ignore_ascii_case(host) || d.domain.split(':').next().is_some_and(|h| h.eq_ignore_ascii_case(host)))
+        .map(|d| d.identity.clone());
+    Ok(TlsOptions { insecure: client.insecure, alpn: vec![], identity, roots: client.roots })
+}
+
+// ---- gRPC ----
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GrpcDescription {
+    pub services: Vec<grpc::ServiceInfo>,
+    pub warnings: Vec<String>,
+    /// `reflection` or `proto`.
+    pub source: String,
+}
+
+fn proto_sources(r: &Resolved) -> Option<(Vec<std::path::PathBuf>, Vec<std::path::PathBuf>)> {
+    let root = r.state.collection.root();
+    let config = r.state.collection.read(nexterm_api::collection::ROOT_FILE).ok().map(|f| f.node.to_json());
+    let pb = config
+        .as_ref()
+        .and_then(|c| c.pointer("/config/protobuf"))
+        .and_then(|p| grpc::spec::ProtobufConfig::from_json(p).ok())
+        .unwrap_or_default();
+    let own = r.block.get("protoFilePath").and_then(Value::as_str).filter(|p| !p.trim().is_empty());
+    let files = match own {
+        Some(p) => vec![grpc::spec::resolve(root, p)],
+        None => pb.proto_files(root),
+    };
+    if files.is_empty() {
+        None
+    } else {
+        Some((files, pb.import_paths(root)))
+    }
+}
+
+/// The services and methods of the request's server (reflection) or `.proto` files.
+#[tauri::command]
+pub async fn api_grpc_describe(app: AppHandle, ctx: State<'_, AppContext>, instance_id: String, args: StreamArgs, source: Option<String>) -> Result<GrpcDescription, String> {
+    let r = resolve(&app, &ctx, &args, "grpc").await?;
+    let use_proto = match source.as_deref() {
+        Some("proto") => true,
+        Some("reflection") => false,
+        _ => proto_sources(&r).is_some() && r.block.get("protoFilePath").and_then(Value::as_str).is_some_and(|p| !p.trim().is_empty()),
+    };
+    let (pool, warnings, src) = if use_proto {
+        let (files, imports) = proto_sources(&r).ok_or("没有可用的 .proto 文件：请在请求或集合设置里添加")?;
+        (grpc::compile_protos(&files, &imports).map_err(|e| format!("{e:#}"))?, vec![], "proto")
+    } else {
+        let url = r.block.get("url").and_then(Value::as_str).unwrap_or("");
+        let target = GrpcTarget::parse(url).map_err(|e| format!("{e:#}"))?;
+        let sink: Arc<dyn TerminalSink> = Arc::new(TauriSink { app: app.clone() });
+        let connector = ctx.apis.connector(&instance_id, sink).await.map_err(|e| format!("无法建立网络路由：{e:#}"))?;
+        let opts = CallOptions { tls: tls_options(&ctx, &r, &target.host, args.environment.as_deref())?, deadline: Some(Duration::from_secs(30)), ..Default::default() };
+        let result = grpc::reflect(connector, &target, r.headers.clone(), opts).await.map_err(|e| format!("{e:#}"))?;
+        (result.pool, result.warnings, "reflection")
+    };
+    let services = grpc::list_services(&pool);
+    POOLS.lock().unwrap_or_else(|e| e.into_inner()).insert((instance_id, args.path.clone()), pool);
+    Ok(GrpcDescription { services, warnings, source: src.into() })
+}
+
+fn pool_of(instance_id: &str, path: &str) -> Option<DescriptorPool> {
+    POOLS.lock().unwrap_or_else(|e| e.into_inner()).get(&(instance_id.to_string(), path.to_string())).cloned()
+}
+
+/// An example input message and the JSON schema of the input type, for the editor.
+#[tauri::command]
+pub fn api_grpc_template(instance_id: String, path: String, method: String) -> Result<Value, String> {
+    let pool = pool_of(&instance_id, &path).ok_or("请先加载服务列表")?;
+    let m = grpc::find_method(&pool, &method).map_err(|e| format!("{e:#}"))?;
+    let input = m.input().full_name().to_string();
+    let opts = grpc::JsonOptions::default();
+    let example = grpc::example_message(&pool, &input, &opts).map_err(|e| format!("{e:#}"))?;
+    let schema = grpc::message_schema(&pool, &input, &opts).map_err(|e| format!("{e:#}"))?;
+    Ok(serde_json::json!({ "inputType": input, "outputType": m.output().full_name(), "example": example, "schema": schema }))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamStarted {
+    pub id: String,
+}
+
+/// Starts a call; events (`connected`, `headers`, `message`, `trailers`, `error`) arrive on
+/// `events`. Messages are sent with `api_grpc_send`.
+#[tauri::command]
+pub async fn api_grpc_start(app: AppHandle, ctx: State<'_, AppContext>, instance_id: String, args: StreamArgs, events: Channel<Value>) -> Result<StreamStarted, String> {
+    let r = resolve(&app, &ctx, &args, "grpc").await?;
+    let url = r.block.get("url").and_then(Value::as_str).unwrap_or("").to_string();
+    let method = r.block.get("method").and_then(Value::as_str).unwrap_or("").to_string();
+    if method.trim().is_empty() {
+        return Err("请先选择方法".into());
+    }
+    let target = GrpcTarget::parse(&url).map_err(|e| format!("{e:#}"))?;
+    let pool = match pool_of(&instance_id, &args.path) {
+        Some(p) => p,
+        None => {
+            api_grpc_describe(app.clone(), ctx.clone(), instance_id.clone(), StreamArgs { root: args.root.clone(), path: args.path.clone(), item: args.item.clone(), environment: args.environment.clone() }, None).await?;
+            pool_of(&instance_id, &args.path).ok_or("无法获取服务描述")?
+        }
+    };
+    let sink: Arc<dyn TerminalSink> = Arc::new(TauriSink { app: app.clone() });
+    let connector = ctx.apis.connector(&instance_id, sink).await.map_err(|e| format!("无法建立网络路由：{e:#}"))?;
+    let timeout = r.settings.get("timeout").and_then(Value::as_u64).filter(|t| *t > 0).map(Duration::from_millis);
+    let opts = CallOptions { tls: tls_options(&ctx, &r, &target.host, args.environment.as_deref())?, deadline: timeout, ..Default::default() };
+    let call = grpc::start_call(connector, &target, &pool, &method, r.headers.clone(), opts).await.map_err(|e| format!("{e:#}"))?;
+    let (sender, mut stream) = call.split();
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    streams().insert(id.clone(), Entry { instance_id: instance_id.clone(), handle: Handle::Grpc { sender, vars: r.vars } });
+    let done_id = id.clone();
+    tauri::async_runtime::spawn(async move {
+        while let Some(ev) = stream.next().await {
+            let last = matches!(ev, grpc::CallEvent::Trailers(_) | grpc::CallEvent::Error { .. });
+            if events.send(serde_json::to_value(&ev).unwrap_or(Value::Null)).is_err() || last {
+                break;
+            }
+        }
+        streams().remove(&done_id);
+    });
+    Ok(StreamStarted { id })
+}
+
+fn grpc_sender(id: &str) -> Result<(CallSender, Value), String> {
+    match streams().get(id).map(|e| &e.handle) {
+        Some(Handle::Grpc { sender, vars }) => Ok((sender.clone(), vars.clone())),
+        _ => Err("调用已结束".into()),
+    }
+}
+
+#[tauri::command]
+pub async fn api_grpc_send(id: String, message: String) -> Result<usize, String> {
+    let (sender, vars) = grpc_sender(&id)?;
+    let text = Interpolator::from_value(vars).interpolate_json(&message);
+    sender.send(&text).await.map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub fn api_grpc_end(id: String) -> Result<(), String> {
+    let (sender, _) = grpc_sender(&id)?;
+    sender.close_send();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn api_grpc_cancel(id: String) {
+    if let Ok((sender, _)) = grpc_sender(&id) {
+        sender.cancel();
+    }
+}
+
+// ---- WebSocket ----
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WsStarted {
+    pub id: String,
+    pub info: ws::WsConnectInfo,
+}
+
+#[tauri::command]
+pub async fn api_ws_connect(app: AppHandle, ctx: State<'_, AppContext>, instance_id: String, args: StreamArgs, events: Channel<Value>) -> Result<WsStarted, String> {
+    let r = resolve(&app, &ctx, &args, "websocket").await?;
+    let url = r.block.get("url").and_then(Value::as_str).unwrap_or("").to_string();
+    let parsed = ws::normalize_url(&url).map_err(|e| format!("{e:#}"))?;
+    let host = parsed.host_str().unwrap_or("").to_string();
+    let tls = tls_options(&ctx, &r, &host, args.environment.as_deref())?;
+    let ms = |k: &str| r.settings.get(k).and_then(Value::as_u64).filter(|t| *t > 0).map(Duration::from_millis);
+    let mut headers = r.headers.clone();
+    // Sec-WebSocket-Protocol from the headers table becomes the offered subprotocols.
+    let mut subprotocols = Vec::new();
+    headers.retain(|(k, v)| {
+        if k.eq_ignore_ascii_case("sec-websocket-protocol") {
+            subprotocols.extend(v.split(',').map(|p| p.trim().to_string()).filter(|p| !p.is_empty()));
+            false
+        } else {
+            true
+        }
+    });
+    let mut identities = Vec::new();
+    if let Some(id) = tls.identity.clone() {
+        identities.push(nexterm_api::http::DomainIdentity { domain: host.clone(), identity: id });
+    }
+    let opts = WsOptions { headers, subprotocols, insecure: tls.insecure, roots: tls.roots, identities, timeout: ms("timeout").or(Some(Duration::from_secs(30))), keepalive: ms("keepAliveInterval") };
+    let sink: Arc<dyn TerminalSink> = Arc::new(TauriSink { app: app.clone() });
+    let connector = ctx.apis.connector(&instance_id, sink).await.map_err(|e| format!("无法建立网络路由：{e:#}"))?;
+    let conn = ws::connect(connector, parsed.as_str(), opts).await.map_err(|e| format!("{e:#}"))?;
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let ws::WsConnection { info, sender, events: mut incoming } = conn;
+    streams().insert(id.clone(), Entry { instance_id, handle: Handle::Ws { sender, vars: r.vars } });
+    let done_id = id.clone();
+    tauri::async_runtime::spawn(async move {
+        while let Some(ev) = incoming.recv().await {
+            let last = matches!(ev, ws::WsEvent::Closed { .. });
+            if events.send(serde_json::to_value(&ev).unwrap_or(Value::Null)).is_err() || last {
+                break;
+            }
+        }
+        streams().remove(&done_id);
+    });
+    Ok(WsStarted { id, info })
+}
+
+fn ws_sender(id: &str) -> Result<(WsSender, Value), String> {
+    match streams().get(id).map(|e| &e.handle) {
+        Some(Handle::Ws { sender, vars }) => Ok((sender.clone(), vars.clone())),
+        _ => Err("连接已关闭".into()),
+    }
+}
+
+/// `kind`: text, json, xml (interpolated as text, JSON-escaping dynamic values for json) or
+/// binary (`data` is base64).
+#[tauri::command]
+pub fn api_ws_send(id: String, kind: String, data: String) -> Result<(), String> {
+    use base64::Engine;
+    let (sender, vars) = ws_sender(&id)?;
+    let mut interp = Interpolator::from_value(vars);
+    match kind.as_str() {
+        "binary" => {
+            let bytes = base64::engine::general_purpose::STANDARD.decode(data.trim()).map_err(|_| "二进制消息不是合法的 base64".to_string())?;
+            sender.send_binary(bytes).map_err(|e| format!("{e:#}"))
+        }
+        "json" => sender.send_text(&interp.interpolate_json(&data)).map_err(|e| format!("{e:#}")),
+        _ => sender.send_text(&interp.interpolate(&data)).map_err(|e| format!("{e:#}")),
+    }
+}
+
+#[tauri::command]
+pub fn api_ws_ping(id: String) -> Result<(), String> {
+    let (sender, _) = ws_sender(&id)?;
+    sender.ping().map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub fn api_ws_close(id: String, code: Option<u16>, reason: Option<String>) {
+    if let Ok((sender, _)) = ws_sender(&id) {
+        sender.close(code.unwrap_or(1000), reason.as_deref().unwrap_or(""));
+    }
+}

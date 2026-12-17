@@ -1,0 +1,62 @@
+meta {
+  name: Create user
+  type: http
+  seq: 2
+  tags: [
+    smoke
+    users
+  ]
+}
+
+post {
+  url: {{baseUrl}}/users?notify=true
+  body: json
+  auth: inherit
+}
+
+params:query {
+  notify: true
+  ~dryRun: 1
+}
+
+headers {
+  Content-Type: application/json
+  @description('Correlation id')
+  X-Request-Id: {{$guid}}
+}
+
+body:json {
+  {
+    "name": "Ada",
+    "tags": ["a", "b"]
+  }
+}
+
+vars:post-response {
+  userId: res.body.id
+  @tmp: res.body.tmp
+}
+
+assert {
+  res.status: eq 201
+  res.body.id: isDefined
+}
+
+script:post-response {
+  bru.setEnvVar("lastUser", res.body.id);
+}
+
+tests {
+  test("created", function () {
+    expect(res.getStatus()).to.equal(201);
+  });
+}
+
+settings {
+  encodeUrl: true
+  timeout: 5000
+}
+
+docs {
+  Creates a user.
+}

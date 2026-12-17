@@ -44,6 +44,7 @@ const INSTRUCTIONS: &str = "Nexterm 支持终端、数据库和 RDP / VNC 远程
 用户在 Nexterm 中确认后才能读屏和输入（control 为 active 的窗格可以直接操作）。\
 普通 shell 命令用 run_command（有 Shell 集成时返回输出和退出码）；vim、top、REPL、密码提示等交互程序用 send_keys + read_screen；\
 长时间运行的命令用 wait_for 继续等待；更早的输出（已滚出屏幕和回滚区）用 search_history 搜索、read_history 读取。SSH 窗格可以用 list_files 浏览服务器目录，用 upload_file / download_file 在本机和服务器之间传输文件或文件夹（SFTP，不支持时用 SCP），不要用 cat、base64 或 heredoc 经终端传文件。完成后用 release_control 把窗格还给用户。\
+API 窗格（protocol 为 api）是一个 API 集合（Bruno 兼容的 OpenCollection 格式）：同样先 request_control，再用 api_list_requests 查看请求和环境、api_get_request 读取请求定义、api_send 经窗格的网络路由发送已保存或临时的请求、api_run 运行文件夹、api_save_request 新建或修改请求；受保护环境下会修改数据的请求需要 allow_risky。\
 数据库窗格（protocol 为 database）不能读屏或输入：同样先 request_control，再用 db_list_objects 浏览库表、db_describe 查看表结构、db_query 执行 SQL（MongoDB 是 runCommand 文档，Redis 是一行命令）。\
 远程桌面窗格（protocol 为 rdp / vnc）同样先 request_control，再用 desktop_screenshot 查看画面、desktop_action 点击、输入和按键：\
 坐标一律使用最近一次全屏截图的坐标（region 截图只用来看清细节，不改变坐标）；desktop_action 默认在动作后附带新截图，不需要每步再单独截图；\
@@ -253,6 +254,8 @@ pub fn set_control(id: &str, mode: Option<ControlMode>, title: &str) {
             } else {
                 ctx.desktops.agent_left(id);
                 crate::mcp_desktop::released(id);
+                // What the agent sent in an API pane stops.
+                ctx.apis.cancel_prefix(id, "mcp-");
             }
         }
     }
@@ -594,6 +597,7 @@ fn tool_defs() -> Value {
     if let Some(list) = tools.as_array_mut() {
         list.extend(crate::mcp_files::tool_defs(&pane));
         list.extend(crate::mcp_db::tool_defs(&pane));
+        list.extend(crate::mcp_api::tool_defs(&pane));
         list.extend(crate::mcp_desktop::tool_defs(&pane));
     }
     tools
@@ -865,6 +869,23 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
             }
             panes.push(v);
         }
+        for (id, label, root) in ctx.apis.statuses() {
+            if Some(id.as_str()) == own {
+                continue;
+            }
+            let control = controls.get(&id);
+            let title = control.map(|c| c.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| label.clone());
+            let mode = control.map(|c| serde_json::to_value(c.mode).unwrap_or_default()).unwrap_or_else(|| json!("none"));
+            panes.push(json!({
+                "pane": id,
+                "title": title,
+                "control": mode,
+                "requestPending": pending.contains(&id),
+                "protocol": "api",
+                "collection": root,
+                "status": "connected",
+            }));
+        }
         for (id, s) in ctx.files.statuses() {
             if Some(id.as_str()) == own {
                 continue;
@@ -980,6 +1001,9 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
             if ctx.files.is_pane(&pane) {
                 return Ok("已把文件会话还给用户。".into());
             }
+            if ctx.apis.is_pane(&pane) {
+                return Ok("已把 API 窗格还给用户。".into());
+            }
             return Ok("已把窗格还给用户，键盘已解锁。".into());
         }
         "close_pane" => return close_pane(app, &ctx, &pane),
@@ -987,6 +1011,17 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
     }
     if let Some(e) = control_error(&pane) {
         return Err(e);
+    }
+    let is_api = ctx.apis.is_pane(&pane);
+    if crate::mcp_api::TOOL_NAMES.contains(&name) {
+        if !is_api {
+            return Err("这不是 API 窗格。".into());
+        }
+        let _busy = Busy::take(&pane, Some(crate::mcp_api::activity(name, args)))?;
+        return crate::mcp_api::call(app, name, &pane, args);
+    }
+    if is_api {
+        return Err("这是 API 窗格，没有终端。用 api_list_requests 查看请求、api_send 发送、api_run 运行文件夹。".into());
     }
     let is_db = ctx.databases.status(&pane).is_some();
     if crate::mcp_db::TOOL_NAMES.contains(&name) {
@@ -1408,6 +1443,12 @@ fn open_session(app: &AppHandle, ctx: &crate::AppContext, args: &Value, reason: 
                 }
                 _ => {}
             }
+        } else if ctx.apis.is_pane(&pane) {
+            return Ok(format!(
+                "已打开 API 会话「{}」，你已控制它。用 api_list_requests 查看请求和环境、api_send 发送请求。\n{}",
+                request.label,
+                serde_json::to_string_pretty(&json!({ "pane": pane, "protocol": "api" })).unwrap_or_default()
+            ));
         } else if let Some(s) = ctx.databases.status(&pane) {
             match s.status {
                 "connected" => {
@@ -2034,8 +2075,8 @@ mod tests {
         let list = json!({"jsonrpc":"2.0","id":2,"method":"tools/list"});
         let response = local_response(&list).unwrap().unwrap();
         let tools = response["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 21);
-        for name in ["desktop_screenshot", "desktop_action"] {
+        assert_eq!(tools.len(), 26);
+        for name in ["desktop_screenshot", "desktop_action", "api_list_requests", "api_send", "api_run", "api_save_request"] {
             assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
         }
         assert!(local_response(&json!({"jsonrpc":"2.0","method":"notifications/initialized"})).unwrap().is_none());

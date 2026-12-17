@@ -8,8 +8,13 @@
 //! collection is open.
 
 pub mod commands;
+pub mod history;
+pub mod oauth;
 pub mod route;
 pub mod store;
+pub mod streams;
+pub mod sync;
+pub mod trust;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -48,12 +53,81 @@ pub struct CollectionState {
     pub collection: Collection,
     /// Bruno's runtime variables: set by scripts and actions, kept while Nexterm runs.
     pub runtime_vars: Mutex<Map<String, Value>>,
+    /// Environment variables scripts set without `persist`: kept while Nexterm runs, per
+    /// environment, on top of the file.
+    pub env_overrides: Mutex<HashMap<String, Map<String, Value>>>,
     pub cookies: Arc<Mutex<CookieJar>>,
     /// Signature of the files, to notice changes made elsewhere.
     signature: Mutex<u64>,
 }
 
 impl CollectionState {
+    /// Keeps what a request's scripts and actions changed: runtime variables in memory,
+    /// environment variables in memory or (named in `persist`) in the environment file — secret
+    /// ones in the local secret store —, global variables in `api_globals.json`.
+    pub fn apply_changes(&self, environment: Option<&str>, changes: &nexterm_api::script::VarChanges) {
+        changes.runtime.apply(&mut lock(&self.runtime_vars));
+        if let Some(env) = environment.filter(|e| !e.is_empty()) {
+            let persist: Vec<&String> = changes.environment.set.keys().filter(|k| changes.persist.contains(k)).collect();
+            {
+                let mut overrides = lock(&self.env_overrides);
+                let o = overrides.entry(env.to_string()).or_default();
+                for (k, v) in &changes.environment.set {
+                    if !persist.contains(&k) {
+                        o.insert(k.clone(), v.clone());
+                    }
+                }
+                for k in &changes.environment.deleted {
+                    o.remove(k);
+                }
+            }
+            if !persist.is_empty() {
+                if let Err(e) = self.persist_env(env, changes, &persist) {
+                    eprintln!("api persist env: {e:#}");
+                }
+            }
+        }
+        if !changes.global.is_empty() {
+            let mut globals = store::globals();
+            for k in &changes.global.deleted {
+                globals.retain(|g| &g.name != k);
+            }
+            for (k, v) in &changes.global.set {
+                match globals.iter_mut().find(|g| &g.name == k) {
+                    Some(g) => g.value = v.clone(),
+                    None => globals.push(nexterm_api::model::Variable { name: k.clone(), value: v.clone(), ..Default::default() }),
+                }
+            }
+            let _ = store::set_globals(&globals);
+        }
+    }
+
+    fn persist_env(&self, env: &str, changes: &nexterm_api::script::VarChanges, names: &[&String]) -> Result<()> {
+        let Some(rel) = self.collection.environment_path(env) else { return Ok(()) };
+        let f = self.collection.read(&rel)?;
+        let mut json = f.node.to_json();
+        let vars = json.as_object_mut().map(|o| o.entry("variables").or_insert_with(|| Value::Array(vec![])));
+        let Some(Value::Array(list)) = vars else { return Ok(()) };
+        for name in names {
+            let value = changes.environment.set.get(*name).cloned().unwrap_or(Value::Null);
+            let text = match &value {
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            };
+            match list.iter_mut().find(|v| v.get("name").and_then(Value::as_str) == Some(name.as_str())) {
+                Some(v) if v.get("secret").and_then(Value::as_bool) == Some(true) => {
+                    store::set_secret(&self.key, env, name, Some(&text))?;
+                }
+                Some(v) => {
+                    v["value"] = Value::String(text);
+                }
+                None => list.push(serde_json::json!({ "name": name, "value": text })),
+            }
+        }
+        self.collection.write(&rel, &json, Some(&f.hash))?;
+        Ok(())
+    }
+
     pub fn save_cookies(&self) {
         let jar = lock(&self.cookies).clone();
         if let Err(e) = store::save_cookies(&self.key, &jar) {
@@ -183,6 +257,7 @@ impl ApiManager {
     }
 
     pub fn close(&self, instance_id: &str) {
+        streams::close_pane(instance_id);
         let Some(pane) = lock(&self.panes).remove(instance_id) else { return };
         for token in pane.running.values() {
             token.cancel();
@@ -201,6 +276,18 @@ impl ApiManager {
         lock(&self.panes).contains_key(instance_id)
     }
 
+    /// Open panes for `list_panes`: (pane, session label, collection root).
+    pub fn statuses(&self) -> Vec<(String, String, String)> {
+        lock(&self.panes).iter().map(|(id, p)| (id.clone(), p.session.label.clone(), p.root.to_string_lossy().into_owned())).collect()
+    }
+
+    /// Cancels the pane's requests whose id starts with `prefix` (the agent's: "mcp-").
+    pub fn cancel_prefix(&self, instance_id: &str, prefix: &str) {
+        if let Some(p) = lock(&self.panes).get(instance_id) {
+            p.running.iter().filter(|(k, _)| k.starts_with(prefix)).for_each(|(_, t)| t.cancel());
+        }
+    }
+
     /// The open collection at `root` (opened now when needed).
     pub fn collection(&self, root: &Path, key: &str) -> Result<Arc<CollectionState>> {
         let mut map = lock(&self.collections);
@@ -212,6 +299,7 @@ impl ApiManager {
             key: key.to_string(),
             collection,
             runtime_vars: Mutex::new(Map::new()),
+            env_overrides: Mutex::new(HashMap::new()),
             cookies: Arc::new(Mutex::new(store::load_cookies(key))),
             signature: Mutex::new(0),
         });

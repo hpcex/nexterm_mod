@@ -8,7 +8,7 @@ use nexterm_api::http::{ClientConfig, DomainIdentity, ResponseBody};
 use nexterm_api::model::{Environment, Variable};
 use nexterm_api::net::TlsOptions;
 use nexterm_api::prepare::{environment_vars, RequestView};
-use nexterm_api::run::{self, RunInput, RunSummary};
+use nexterm_api::run::{self, AuthHooks, RunInput, RunSummary};
 use nexterm_api::vars::{Interpolator, Scopes};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -338,21 +338,28 @@ fn environment_chain(s: &CollectionState, environment: Option<&str>) -> Vec<Envi
 }
 
 /// Global, environment (with secrets), runtime and process.env variables.
-fn base_scopes(s: &CollectionState, environment: Option<&str>) -> (Scopes, Vec<Environment>) {
+pub(crate) fn base_scopes(s: &CollectionState, environment: Option<&str>) -> (Scopes, Vec<Environment>) {
     let chain = environment_chain(s, environment);
     let secrets = environment.map(|e| store::secrets(&s.key, e)).unwrap_or_default();
     let scopes = Scopes {
         global: store::global_values(),
-        environment: environment_vars(&chain, &secrets),
+        environment: {
+            let mut e = environment_vars(&chain, &secrets);
+            if let Some(o) = environment.and_then(|n| s.env_overrides.lock().unwrap_or_else(|e| e.into_inner()).get(n).cloned()) {
+                e.extend(o);
+            }
+            e
+        },
         runtime: s.runtime_vars.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         process_env: run::process_env(s.collection.root(), &chain),
+        oauth2: nexterm_api::auth::oauth2_variables(&super::oauth::CollectionTokens { key: s.key.clone() }),
         ..Default::default()
     };
     (scopes, chain)
 }
 
 /// Client certificates from the collection and the environment, and Nexterm's TLS settings.
-fn tls_setup(s: &CollectionState, chain: &[Environment], scopes: &Scopes, cfg: &mut ClientConfig) -> anyhow::Result<()> {
+pub(crate) fn tls_setup(s: &CollectionState, chain: &[Environment], scopes: &Scopes, cfg: &mut ClientConfig) -> anyhow::Result<()> {
     let settings = s.collection.settings();
     cfg.insecure = settings.extra.get("insecureTls").and_then(Value::as_bool).unwrap_or(false);
     let root_dir = s.collection.root();
@@ -390,10 +397,11 @@ fn tls_setup(s: &CollectionState, chain: &[Environment], scopes: &Scopes, cfg: &
 }
 
 #[tauri::command]
-pub async fn api_send(app: AppHandle, ctx: State<'_, AppContext>, instance_id: String, args: SendArgs) -> Result<SendResult, String> {
+pub async fn api_send(app: AppHandle, ctx: State<'_, AppContext>, instance_id: String, args: SendArgs, events: tauri::ipc::Channel<Value>) -> Result<SendResult, String> {
     let s = ctx.apis.by_root(&args.root).map_err(err)?;
     let item_ctx = run::item_context(&s.collection, &args.path, args.item.clone()).map_err(err)?;
     let (scopes, chain) = base_scopes(&s, args.environment.as_deref());
+    let hooks = auth_hooks(&app, &s);
     let sink: Arc<dyn TerminalSink> = Arc::new(TauriSink { app });
     let connector = match ctx.apis.connector(&instance_id, sink).await {
         Ok(c) => c,
@@ -411,6 +419,13 @@ pub async fn api_send(app: AppHandle, ctx: State<'_, AppContext>, instance_id: S
                 unresolved: vec![],
                 error: Some(format!("无法建立网络路由：{e:#}")),
                 url: String::new(),
+                aborted: false,
+                tests: vec![],
+                assertions: vec![],
+                logs: vec![],
+                script_errors: vec![],
+                runtime_after: None,
+                next: None,
             };
             return Ok(SendResult { response_id: None, summary, spilled: false });
         }
@@ -419,16 +434,32 @@ pub async fn api_send(app: AppHandle, ctx: State<'_, AppContext>, instance_id: S
     client.cookies = Some(Arc::clone(&s.cookies));
     client.spill_dir = Some(super::spill_dir());
     client.cancel = ctx.apis.start(&instance_id, &args.request_id);
+    stream_events(&mut client, events);
     if let Err(e) = tls_setup(&s, &chain, &scopes, &mut client) {
         ctx.apis.finish(&instance_id, &args.request_id);
         return Err(err(e));
     }
-    let out = run::run_http(RunInput { ctx: item_ctx, scopes, client }).await;
+    let name = item_ctx.item.pointer("/info/name").and_then(Value::as_str).unwrap_or("").to_string();
+    let setup = script_setup(&s, &args.path, args.environment.as_deref(), nexterm_api::script::ExecutionMode::Standalone);
+    let out = run::run_http(RunInput { ctx: item_ctx, scopes, client, auth: hooks, script: setup }).await;
+    s.apply_changes(args.environment.as_deref(), &out.changes);
     ctx.apis.finish(&instance_id, &args.request_id);
     if out.summary.error.as_deref().is_some_and(|e| e.contains("跳板机") || e.contains("节点")) {
         ctx.apis.reset_connector(&instance_id);
     }
     s.save_cookies();
+    if history_enabled(&ctx) {
+        let secrets = args.environment.as_deref().map(|e| store::secrets(&s.key, e)).unwrap_or_default();
+        super::history::record(super::history::Record {
+            collection: &s.key,
+            root: &args.root,
+            path: &args.path,
+            name: &name,
+            summary: &out.summary,
+            body: out.response.as_ref().and_then(|r| r.bytes()),
+            secrets: &super::history::secret_values(&secrets),
+        });
+    }
     let (response_id, spilled) = match out.response {
         Some(r) => {
             let spilled = matches!(r.body, ResponseBody::File { .. });
@@ -544,4 +575,539 @@ pub fn api_variables(ctx: State<'_, AppContext>, args: SendArgs) -> Result<Vec<S
         list("runtime", &scopes.runtime, &[]),
         list("processEnv", &process, &[]),
     ])
+}
+
+pub(crate) fn auth_hooks(app: &AppHandle, s: &CollectionState) -> AuthHooks {
+    AuthHooks {
+        oauth2: Arc::new(super::oauth::CollectionTokens { key: s.key.clone() }),
+        interactive: Some(Arc::new(super::oauth::WindowAuthorizer { app: app.clone() })),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OAuth2Args {
+    pub root: String,
+    /// The request (or folder / collection file) the auth belongs to, for its variables.
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub environment: Option<String>,
+    /// The OAuth 2 auth object as in the file (variables not yet replaced).
+    pub auth: Value,
+    /// `fetch`, `refresh` or `clear`.
+    pub action: String,
+}
+
+/// "Get access token" / "Refresh" / "Clear" of an OAuth 2 auth form. Returns the stored
+/// credentials (token response) after fetching or refreshing.
+#[tauri::command]
+pub async fn api_oauth2(app: AppHandle, ctx: State<'_, AppContext>, instance_id: String, args: OAuth2Args) -> Result<Value, String> {
+    let s = ctx.apis.by_root(&args.root).map_err(err)?;
+    let (base, _) = base_scopes(&s, args.environment.as_deref());
+    let scopes = if args.path.ends_with(".yml") && !args.path.ends_with(nexterm_api::collection::FOLDER_FILE) && args.path != nexterm_api::collection::ROOT_FILE {
+        run::item_context(&s.collection, &args.path, None).map(|c| nexterm_api::prepare::scopes(&c, &base)).unwrap_or(base)
+    } else {
+        base
+    };
+    let mut interp = Interpolator::new(&scopes);
+    let auth = nexterm_api::prepare::interpolate_value(&args.auth, &mut interp);
+    let hooks = auth_hooks(&app, &s);
+    if args.action == "clear" {
+        nexterm_api::auth::oauth2_clear(&auth, hooks.oauth2.as_ref()).map_err(err)?;
+        return Ok(Value::Null);
+    }
+    let sink: Arc<dyn TerminalSink> = Arc::new(TauriSink { app });
+    let connector = ctx.apis.connector(&instance_id, sink).await.map_err(err)?;
+    let mut client = ClientConfig::new(connector);
+    client.cookies = Some(Arc::clone(&s.cookies));
+    let cx = nexterm_api::auth::AuthContext {
+        client: &client,
+        oauth2: hooks.oauth2.as_ref(),
+        interactive: hooks.interactive.as_deref(),
+        collection_dir: Some(s.collection.root()),
+    };
+    let result = if args.action == "refresh" {
+        nexterm_api::auth::oauth2_refresh_token(&auth, &cx).await
+    } else {
+        nexterm_api::auth::oauth2_fetch_token(&auth, &cx).await
+    }
+    .map_err(err)?;
+    Ok(result.credentials.map(|c| c.credentials).unwrap_or(Value::Null))
+}
+
+/// Stored OAuth 2 tokens of a collection.
+#[tauri::command]
+pub fn api_oauth2_list(ctx: State<'_, AppContext>, root: String) -> Result<Vec<Value>, String> {
+    use nexterm_api::auth::OAuth2Store;
+    let s = ctx.apis.by_root(&root).map_err(err)?;
+    let store = super::oauth::CollectionTokens { key: s.key.clone() };
+    Ok(store.list().into_iter().map(|c| serde_json::json!({ "url": c.url, "credentialsId": c.credentials_id, "credentials": c.credentials })).collect())
+}
+
+/// Live events of a request while its response arrives: `start` (status, headers), `sse` (each
+/// server-sent event) and `progress` (bytes received).
+fn stream_events(client: &mut ClientConfig, events: tauri::ipc::Channel<Value>) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Mutex;
+    let parser: Arc<Mutex<Option<nexterm_api::sse::SseParser>>> = Arc::new(Mutex::new(None));
+    let start_parser = Arc::clone(&parser);
+    let start_events = events.clone();
+    client.on_response_start = Some(Arc::new(move |status, headers| {
+        let ct = headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-type")).map(|(_, v)| v.as_str()).unwrap_or("");
+        let sse = nexterm_api::sse::is_event_stream(ct);
+        *start_parser.lock().unwrap_or_else(|e| e.into_inner()) = sse.then(nexterm_api::sse::SseParser::new);
+        let _ = start_events.send(serde_json::json!({ "type": "start", "status": status, "headers": headers, "sse": sse }));
+    }));
+    let received = Arc::new(AtomicU64::new(0));
+    let reported = Arc::new(AtomicU64::new(0));
+    client.on_chunk = Some(Arc::new(move |chunk: &[u8]| {
+        if let Some(p) = parser.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            for ev in p.push(chunk) {
+                let _ = events.send(serde_json::json!({ "type": "sse", "event": ev }));
+            }
+        }
+        let total = received.fetch_add(chunk.len() as u64, Ordering::Relaxed) + chunk.len() as u64;
+        if total - reported.load(Ordering::Relaxed) >= 256 * 1024 {
+            reported.store(total, Ordering::Relaxed);
+            let _ = events.send(serde_json::json!({ "type": "progress", "received": total }));
+        }
+    }));
+}
+
+/// The standard introspection query (graphql-js `getIntrospectionQuery()` with descriptions).
+const INTROSPECTION_QUERY: &str = "query IntrospectionQuery { __schema { queryType { name } mutationType { name } subscriptionType { name } types { ...FullType } directives { name description locations args { ...InputValue } } } } fragment FullType on __Type { kind name description fields(includeDeprecated: true) { name description args { ...InputValue } type { ...TypeRef } isDeprecated deprecationReason } inputFields { ...InputValue } interfaces { ...TypeRef } enumValues(includeDeprecated: true) { name description isDeprecated deprecationReason } possibleTypes { ...TypeRef } } fragment InputValue on __InputValue { name description type { ...TypeRef } defaultValue } fragment TypeRef on __Type { kind name ofType { kind name ofType { kind name ofType { kind name ofType { kind name ofType { kind name ofType { kind name ofType { kind name } } } } } } } }";
+
+/// Fetches a GraphQL schema by introspection, through the request's URL, headers, auth and
+/// route. Returns the `data` of the response (`{ __schema }`).
+#[tauri::command]
+pub async fn api_graphql_schema(app: AppHandle, ctx: State<'_, AppContext>, instance_id: String, args: SendArgs) -> Result<Value, String> {
+    let s = ctx.apis.by_root(&args.root).map_err(err)?;
+    let mut item = match args.item.clone() {
+        Some(i) => i,
+        None => s.collection.read(&args.path).map_err(err)?.node.to_json(),
+    };
+    let block = item.get_mut("graphql").and_then(Value::as_object_mut).ok_or("不是 GraphQL 请求")?;
+    block.insert("method".into(), Value::String("POST".into()));
+    block.insert("body".into(), serde_json::json!({ "query": INTROSPECTION_QUERY, "variables": "" }));
+    let mut item_ctx = run::item_context(&s.collection, &args.path, Some(item)).map_err(err)?;
+    // Scripts and assertions of the request are not for this.
+    if let Some(o) = item_ctx.item.as_object_mut() {
+        o.remove("runtime");
+    }
+    let (scopes, chain) = base_scopes(&s, args.environment.as_deref());
+    let hooks = auth_hooks(&app, &s);
+    let sink: Arc<dyn TerminalSink> = Arc::new(TauriSink { app });
+    let connector = ctx.apis.connector(&instance_id, sink).await.map_err(|e| format!("无法建立网络路由：{e:#}"))?;
+    let mut client = ClientConfig::new(connector);
+    client.cookies = Some(Arc::clone(&s.cookies));
+    tls_setup(&s, &chain, &scopes, &mut client).map_err(err)?;
+    let out = run::run_http(RunInput { ctx: item_ctx, scopes, client, auth: hooks, script: Default::default() }).await;
+    if let Some(e) = out.summary.error {
+        return Err(e);
+    }
+    let resp = out.response.ok_or("没有响应")?;
+    let body = resp.bytes().ok_or("响应太大")?;
+    let json: Value = serde_json::from_slice(body).map_err(|_| format!("服务器没有返回 JSON（HTTP {}）", resp.status))?;
+    if let Some(errors) = json.get("errors").filter(|e| e.as_array().is_some_and(|a| !a.is_empty())) {
+        if json.get("data").is_none_or(Value::is_null) {
+            return Err(format!("内省查询失败：{}", errors));
+        }
+    }
+    json.get("data").cloned().filter(|d| d.get("__schema").is_some()).ok_or_else(|| format!("内省查询没有返回 schema（HTTP {}）", resp.status))
+}
+
+/// `settings.extra.apiHistory` (default on).
+fn history_enabled(ctx: &AppContext) -> bool {
+    ctx.settings_extra("apiHistory").and_then(|v| v.as_bool()).unwrap_or(true)
+}
+
+#[tauri::command]
+pub fn api_history_list(collection: Option<String>) -> Vec<super::history::Entry> {
+    super::history::list(collection.as_deref())
+}
+
+#[tauri::command]
+pub fn api_history_get(id: String) -> Option<super::history::Detail> {
+    super::history::get(&id)
+}
+
+#[tauri::command]
+pub fn api_history_delete(id: String) {
+    super::history::delete(&id);
+}
+
+#[tauri::command]
+pub fn api_history_clear(collection: Option<String>) {
+    super::history::clear(collection.as_deref());
+}
+
+// ---- import ----
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedItem {
+    pub kind: String,
+    pub name: String,
+    #[serde(default)]
+    pub folder: Option<Value>,
+    #[serde(default)]
+    pub json: Option<Value>,
+    #[serde(default)]
+    pub items: Vec<ImportedItem>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedEnv {
+    pub name: String,
+    pub json: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedSecret {
+    pub environment: String,
+    pub name: String,
+    pub value: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedCollection {
+    pub name: String,
+    #[serde(default)]
+    pub root: Value,
+    #[serde(default)]
+    pub items: Vec<ImportedItem>,
+    #[serde(default)]
+    pub environments: Vec<ImportedEnv>,
+    #[serde(default)]
+    pub secrets: Vec<ImportedSecret>,
+    #[serde(default)]
+    pub globals: Vec<Variable>,
+}
+
+/// Where an import goes: a new collection in the data folder, a new collection in a folder, or
+/// a new folder inside an open collection.
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ImportTarget {
+    Managed,
+    Folder { folder: String },
+    Into { root: String, parent: String },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportDone {
+    pub root: String,
+    /// New collection in the data folder: its id (for the session).
+    pub collection_id: Option<String>,
+    /// Imported into an open collection: the new folder's path.
+    pub folder: Option<String>,
+    pub requests: usize,
+}
+
+fn write_items(c: &nexterm_api::collection::Collection, parent: &str, items: &[ImportedItem], count: &mut usize) -> anyhow::Result<()> {
+    use nexterm_api::collection::{join_rel, sanitize_name, FOLDER_FILE};
+    let dir = c.resolve(parent)?;
+    std::fs::create_dir_all(&dir)?;
+    for (i, item) in items.iter().enumerate() {
+        let seq = i as i64 + 1;
+        if item.kind == "folder" {
+            let name = unique_name(&dir, &sanitize_name(&item.name), "");
+            let rel = join_rel(parent, &name);
+            std::fs::create_dir_all(c.resolve(&rel)?)?;
+            let mut f = item.folder.clone().filter(Value::is_object).unwrap_or_else(|| serde_json::json!({}));
+            if !f.get("info").is_some_and(Value::is_object) {
+                f["info"] = serde_json::json!({});
+            }
+            f["info"]["name"] = Value::String(item.name.clone());
+            f["info"]["type"] = Value::String("folder".into());
+            if f["info"].get("seq").is_none() {
+                f["info"]["seq"] = Value::from(seq);
+            }
+            if f.get("request").is_none() {
+                f["request"] = serde_json::json!({ "auth": "inherit" });
+            }
+            c.write(&join_rel(&rel, FOLDER_FILE), &f, None)?;
+            write_items(c, &rel, &item.items, count)?;
+        } else {
+            let mut json = item.json.clone().filter(Value::is_object).unwrap_or_else(|| serde_json::json!({}));
+            if !json.get("info").is_some_and(Value::is_object) {
+                json["info"] = serde_json::json!({});
+            }
+            if json["info"].get("name").is_none() {
+                json["info"]["name"] = Value::String(item.name.clone());
+            }
+            if json["info"].get("seq").is_none() {
+                json["info"]["seq"] = Value::from(seq);
+            }
+            let name = unique_name(&dir, &sanitize_name(&item.name), ".yml");
+            c.write(&join_rel(parent, &name), &json, None)?;
+            *count += 1;
+        }
+    }
+    Ok(())
+}
+
+fn unique_name(dir: &Path, stem: &str, ext: &str) -> String {
+    let taken = |n: &str| dir.join(n).exists() || std::fs::read_dir(dir).map(|it| it.flatten().any(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(n))).unwrap_or(false);
+    let first = format!("{stem}{ext}");
+    if !taken(&first) {
+        return first;
+    }
+    (2..1000).map(|n| format!("{stem} ({n}){ext}")).find(|c| !taken(c)).unwrap_or(first)
+}
+
+/// Writes an imported collection (from the frontend importers) as OpenCollection files.
+#[tauri::command]
+pub fn api_import(ctx: State<'_, AppContext>, target: ImportTarget, collection: ImportedCollection) -> Result<ImportDone, String> {
+    use nexterm_api::collection::{Collection, ROOT_FILE};
+    let mut count = 0usize;
+    let name = if collection.name.trim().is_empty() { "Imported".to_string() } else { collection.name.trim().to_string() };
+    let (c, collection_id, folder, key) = match target {
+        ImportTarget::Into { root, parent } => {
+            let s = ctx.apis.by_root(&root).map_err(err)?;
+            let dir = s.collection.resolve(&parent).map_err(err)?;
+            let folder_name = unique_name(&dir, &nexterm_api::collection::sanitize_name(&name), "");
+            let rel = nexterm_api::collection::join_rel(&parent, &folder_name);
+            let c = Collection::open(s.collection.root()).map_err(err)?;
+            // The collection's own defaults become the new folder's.
+            let mut f = serde_json::json!({ "info": { "name": name, "type": "folder" } });
+            if let Some(req) = collection.root.get("request").filter(|r| r.is_object()) {
+                f["request"] = req.clone();
+            } else {
+                f["request"] = serde_json::json!({ "auth": "inherit" });
+            }
+            if let Some(docs) = collection.root.get("docs") {
+                f["docs"] = docs.clone();
+            }
+            std::fs::create_dir_all(c.resolve(&rel).map_err(err)?).map_err(|e| e.to_string())?;
+            c.write(&format!("{rel}/{}", nexterm_api::collection::FOLDER_FILE), &f, None).map_err(err)?;
+            write_items(&c, &rel, &collection.items, &mut count).map_err(err)?;
+            let key = s.key.clone();
+            ctx.apis.touch(&s);
+            (c, None, Some(rel), key)
+        }
+        ImportTarget::Managed => {
+            let id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
+            let c = Collection::create(super::managed_root().join(&id), &name).map_err(err)?;
+            (c, Some(id.clone()), None, format!("id:{id}"))
+        }
+        ImportTarget::Folder { folder } => {
+            let path = std::path::PathBuf::from(folder.trim());
+            if path.join(ROOT_FILE).exists() {
+                return Err("目标目录里已经有集合".into());
+            }
+            let c = Collection::create(&path, &name).map_err(err)?;
+            let canon = std::fs::canonicalize(&path).unwrap_or(path.clone());
+            let s = canon.to_string_lossy();
+            let key = format!("path:{}", s.strip_prefix(r"\\?\").unwrap_or(&s).to_lowercase());
+            (c, None, None, key)
+        }
+    };
+    if folder.is_none() {
+        // opencollection.yml: what the importer made, with our version and the name.
+        let mut root = collection.root.clone();
+        if !root.is_object() {
+            root = serde_json::json!({});
+        }
+        root["opencollection"] = Value::String("1.0.0".into());
+        if !root.get("info").is_some_and(Value::is_object) {
+            root["info"] = serde_json::json!({});
+        }
+        root["info"]["name"] = Value::String(name.clone());
+        let mut existing = c.read(ROOT_FILE).map(|f| f.node.to_json()).unwrap_or(Value::Null);
+        if let (Some(e), Some(r)) = (existing.as_object_mut(), root.as_object()) {
+            for (k, v) in r {
+                e.insert(k.clone(), v.clone());
+            }
+        }
+        c.write(ROOT_FILE, &existing, None).map_err(err)?;
+        write_items(&c, "", &collection.items, &mut count).map_err(err)?;
+        for env in &collection.environments {
+            let rel = c.create_environment(&env.name).map_err(err)?;
+            let mut json = env.json.clone();
+            if json.is_object() {
+                json["name"] = Value::String(env.name.clone());
+                c.write(&rel, &json, None).map_err(err)?;
+            }
+        }
+    }
+    for s in &collection.secrets {
+        store::set_secret(&key, &s.environment, &s.name, Some(&s.value)).map_err(err)?;
+    }
+    if !collection.globals.is_empty() {
+        let mut globals = store::globals();
+        for g in collection.globals {
+            if !globals.iter().any(|x| x.name == g.name) {
+                globals.push(g);
+            }
+        }
+        store::set_globals(&globals).map_err(err)?;
+    }
+    Ok(ImportDone { root: c.root().to_string_lossy().into_owned(), collection_id, folder, requests: count })
+}
+
+/// Reads a folder for the multi-file importers (`.bru` collections, Postman v3, `.http` files):
+/// text files up to 4 MB, at most 5000, paths relative to `folder` with `/`.
+#[tauri::command]
+pub fn api_read_folder(folder: String) -> Result<Vec<Value>, String> {
+    let root = std::path::PathBuf::from(&folder);
+    if !root.is_dir() {
+        return Err("目录不存在".into());
+    }
+    let mut out = Vec::new();
+    let mut stack = vec![root.clone()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).map_err(|e| e.to_string())?.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name == "node_modules" || name == ".git" {
+                continue;
+            }
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+                continue;
+            }
+            if e.metadata().map(|m| m.len()).unwrap_or(0) > 4 * 1024 * 1024 || out.len() >= 5000 {
+                continue;
+            }
+            if let Ok(text) = std::fs::read_to_string(&p) {
+                let rel = p.strip_prefix(&root).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+                out.push(serde_json::json!({ "path": rel, "text": text }));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Scripts of the request run when the collection is trusted (`trust.rs`).
+pub(crate) fn script_setup(s: &CollectionState, path: &str, environment: Option<&str>, mode: nexterm_api::script::ExecutionMode) -> run::ScriptSetup {
+    run::ScriptSetup {
+        enabled: super::trust::trusted(&s.key),
+        path: path.to_string(),
+        env_name: environment.map(str::to_string),
+        collection_name: s.collection.snapshot().map(|sn| sn.name).unwrap_or_default(),
+        mode,
+        hooks: Default::default(),
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrustState {
+    pub trusted: bool,
+    /// The collection has script code (so trusting it matters).
+    pub has_scripts: bool,
+    pub managed: bool,
+}
+
+#[tauri::command]
+pub fn api_trust_get(ctx: State<'_, AppContext>, root: String) -> Result<TrustState, String> {
+    let s = ctx.apis.by_root(&root).map_err(err)?;
+    Ok(TrustState { trusted: super::trust::trusted(&s.key), has_scripts: super::trust::has_scripts(&s.collection), managed: s.key.starts_with("id:") })
+}
+
+#[tauri::command]
+pub fn api_trust_set(ctx: State<'_, AppContext>, root: String, trusted: bool) -> Result<(), String> {
+    let s = ctx.apis.by_root(&root).map_err(err)?;
+    super::trust::set(&s.key, trusted);
+    Ok(())
+}
+
+// ---- collection runner ----
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerArgs {
+    pub root: String,
+    #[serde(default)]
+    pub folder: String,
+    #[serde(default)]
+    pub environment: Option<String>,
+    #[serde(default)]
+    pub iterations: Option<u32>,
+    /// A CSV or JSON data file: one iteration per row.
+    #[serde(default)]
+    pub data_file: Option<String>,
+    #[serde(default)]
+    pub delay_ms: Option<u64>,
+    #[serde(default)]
+    pub bail: bool,
+    #[serde(default)]
+    pub include_tags: Vec<String>,
+    #[serde(default)]
+    pub exclude_tags: Vec<String>,
+    #[serde(default)]
+    pub run_id: String,
+}
+
+static LAST_RUNS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, nexterm_api::runner::RunnerResult>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Runs a folder (or the collection); each request's result arrives on `events` as it ends.
+#[tauri::command]
+pub async fn api_runner_start(app: AppHandle, ctx: State<'_, AppContext>, instance_id: String, args: RunnerArgs, events: tauri::ipc::Channel<Value>) -> Result<nexterm_api::runner::RunnerResult, String> {
+    use nexterm_api::runner::{read_data_file, run_collection, RunnerOptions};
+    let s = ctx.apis.by_root(&args.root).map_err(err)?;
+    let env = args.environment.clone().filter(|e| !e.is_empty());
+    let (scopes, chain) = base_scopes(&s, env.as_deref());
+    let sink: Arc<dyn TerminalSink> = Arc::new(TauriSink { app: app.clone() });
+    let connector = ctx.apis.connector(&instance_id, sink).await.map_err(|e| format!("无法建立网络路由：{e:#}"))?;
+    let mut template = ClientConfig::new(connector);
+    template.cookies = Some(Arc::clone(&s.cookies));
+    template.spill_dir = Some(super::spill_dir());
+    tls_setup(&s, &chain, &scopes, &mut template).map_err(err)?;
+    template.cancel = ctx.apis.start(&instance_id, &args.run_id);
+    let token = template.cancel.clone();
+    let data = match args.data_file.as_deref().filter(|d| !d.trim().is_empty()) {
+        Some(p) => read_data_file(std::path::Path::new(p)).map_err(err)?,
+        None => Vec::new(),
+    };
+    let opts = RunnerOptions {
+        folder: args.folder.clone(),
+        iterations: args.iterations.unwrap_or(1).max(1),
+        data,
+        delay: std::time::Duration::from_millis(args.delay_ms.unwrap_or(0)),
+        bail: args.bail,
+        include_tags: args.include_tags.clone(),
+        exclude_tags: args.exclude_tags.clone(),
+    };
+    let hooks = auth_hooks(&app, &s);
+    let template = Arc::new(template);
+    let make_client = {
+        let t = Arc::clone(&template);
+        move || {
+            let mut c = run::client_like(&t);
+            c.cancel = t.cancel.child_token();
+            c
+        }
+    };
+    let cancelled = { let t = token.clone(); move || t.is_cancelled() };
+    let progress = move |r: &nexterm_api::runner::ItemResult| {
+        let _ = events.send(serde_json::json!({ "type": "item", "item": r }));
+    };
+    let result = run_collection(&s.collection, &opts, env.as_deref(), scopes, super::trust::trusted(&s.key), &make_client, hooks, &cancelled, &progress).await;
+    ctx.apis.finish(&instance_id, &args.run_id);
+    let result = result.map_err(err)?;
+    s.apply_changes(env.as_deref(), &result.changes);
+    s.save_cookies();
+    LAST_RUNS.lock().unwrap_or_else(|e| e.into_inner()).insert(instance_id, result.clone());
+    Ok(result)
+}
+
+/// Writes the pane's last run as a report (`junit`, `html` or `json`).
+#[tauri::command]
+pub fn api_runner_report(instance_id: String, format: String, path: String) -> Result<(), String> {
+    let runs = LAST_RUNS.lock().unwrap_or_else(|e| e.into_inner());
+    let r = runs.get(&instance_id).ok_or("还没有运行结果")?;
+    let text = match format.as_str() {
+        "junit" => nexterm_api::runner::junit(r),
+        "html" => nexterm_api::runner::html(r),
+        _ => serde_json::to_string_pretty(r).unwrap_or_default(),
+    };
+    std::fs::write(&path, text).map_err(|e| e.to_string())
 }

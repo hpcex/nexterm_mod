@@ -1,0 +1,136 @@
+{
+  "info": {
+    "_postman_id": "8b1c7f3e-2a4d-4a55-9a1e-3b0f5d6c7e8f",
+    "name": "Orders API",
+    "description": "Order service endpoints.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }]
+  },
+  "event": [
+    { "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["pm.environment.set(\"ts\", Date.now());"] } }
+  ],
+  "variable": [
+    { "key": "baseUrl", "value": "https://api.example.com" },
+    { "key": "page size", "value": 20 }
+  ],
+  "item": [
+    {
+      "name": "Users",
+      "description": "User management",
+      "auth": { "type": "basic", "basic": [{ "key": "username", "value": "admin" }, { "key": "password", "value": "{{adminPass}}" }] },
+      "item": [
+        {
+          "name": "Get user",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "var jsonData = pm.response.json();",
+                  "pm.collectionVariables.set(\"userId\", jsonData.id);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "X-Debug", "value": "1", "disabled": true, "description": "debug flag" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users/:id?expand=orders&fields",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", ":id"],
+              "query": [{ "key": "expand", "value": "orders" }, { "key": "fields", "value": null }],
+              "variable": [{ "key": "id", "value": "42", "description": "User id" }]
+            },
+            "description": "Fetch one user."
+          },
+          "response": [
+            {
+              "name": "OK",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": { "raw": "{{baseUrl}}/users/42", "host": ["{{baseUrl}}"], "path": ["users", "42"] }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\"id\": 42, \"name\": \"Ada\"}"
+            }
+          ]
+        },
+        {
+          "name": "Create user",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "post",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"{{$randomFirstName}}\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/users"
+          }
+        },
+        {
+          "name": "Create user",
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "body": { "mode": "urlencoded", "urlencoded": [{ "key": "name", "value": "Ada" }, { "key": "role", "value": "admin", "disabled": true }] },
+            "url": { "raw": "{{baseUrl}}/users/1", "host": ["{{baseUrl}}"], "path": ["users", "1"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Upload avatar",
+      "protocolProfileBehavior": { "disableUrlEncoding": true, "followRedirects": false, "maxRedirects": 2, "disabledSystemHeaders": { "user-agent": true } },
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            { "key": "file", "type": "file", "src": "/tmp/avatar.png" },
+            { "key": "caption", "value": "me", "type": "text" }
+          ]
+        },
+        "url": { "raw": "{{baseUrl}}/avatar", "host": ["{{baseUrl}}"], "path": ["avatar"] }
+      }
+    },
+    {
+      "name": "Search (GraphQL)",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": { "mode": "graphql", "graphql": { "query": "query Search($q: String!) { search(q: $q) { id } }", "variables": "{\"q\": \"ada\"}" } },
+        "url": { "raw": "{{baseUrl}}/graphql", "host": ["{{baseUrl}}"], "path": ["graphql"] }
+      }
+    },
+    {
+      "name": "Legacy script",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "tests[\"Status is 200\"] = responseCode.code === 200;",
+              "postman.setEnvironmentVariable(\"id\", JSON.parse(responseBody).id);",
+              "pm.sendRequest(\"https://example.com\", function (err, res) {});"
+            ]
+          }
+        }
+      ],
+      "request": { "method": "DELETE", "header": [], "url": { "raw": "{{baseUrl}}/legacy", "host": ["{{baseUrl}}"], "path": ["legacy"] } }
+    }
+  ]
+}

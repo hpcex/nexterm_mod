@@ -443,7 +443,7 @@ fn mime_for(path: &Path) -> &'static str {
 }
 
 /// Interpolates every string inside an auth object.
-fn interpolate_value(v: &Value, interp: &mut Interpolator) -> Value {
+pub fn interpolate_value(v: &Value, interp: &mut Interpolator) -> Value {
     match v {
         Value::String(s) => Value::String(interp.interpolate(s)),
         Value::Array(a) => Value::Array(a.iter().map(|x| interpolate_value(x, interp)).collect()),

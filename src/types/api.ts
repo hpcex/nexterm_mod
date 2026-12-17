@@ -124,44 +124,6 @@ export interface ApiRequestView {
     | { kind: "file"; filePath: string };
 }
 
-/** One `console.*` call of a script (rendered when the summary carries script output). */
-export interface ApiConsoleEntry {
-  level: string;
-  text: string;
-  args?: unknown;
-  /** Unix milliseconds. */
-  time?: number;
-}
-
-/** One `test()` of a tests script. */
-export interface ApiTestResult {
-  name: string;
-  passed: boolean;
-  error?: string;
-  actual?: unknown;
-  expected?: unknown;
-}
-
-/** One row of the Assert table, evaluated. */
-export interface ApiAssertionResult {
-  lhsExpr: string;
-  rhsExpr: string;
-  operator?: string;
-  rhsOperand?: string;
-  passed: boolean;
-  error?: string;
-}
-
-/** A script that failed (where, and why). */
-export interface ApiScriptError {
-  kind?: string;
-  message: string;
-  origin?: { level: string; file: string };
-  line?: number;
-  column?: number;
-  stack?: string;
-}
-
 export interface ApiRunSummary {
   request?: ApiRequestView;
   status?: number;
@@ -175,11 +137,80 @@ export interface ApiRunSummary {
   unresolved: string[];
   error?: string;
   url: string;
-  /** Script output, tests and assertions: shown only when the engine reports them. */
-  logs?: ApiConsoleEntry[];
-  tests?: ApiTestResult[];
-  assertions?: ApiAssertionResult[];
-  scriptErrors?: ApiScriptError[];
+  /** The body was stopped while it was arriving (a stream the user stopped). */
+  aborted: boolean;
+  /** Script tests (`test("name", fn)`). */
+  tests: ApiTestResult[];
+  /** The request's assertions. */
+  assertions: ApiTestResult[];
+  /** `console.*` output of the scripts. */
+  logs: ApiLogEntry[];
+  /** Script errors after the response (a failing pre-request script is `error`). */
+  scriptErrors?: string[];
+  /** Runner directive from a script: a request to go to, "skip" or "stop". */
+  next?: string;
+}
+
+export interface ApiTestResult {
+  name: string;
+  passed: boolean;
+  error?: string;
+}
+
+export interface ApiLogEntry {
+  level: "log" | "debug" | "info" | "warn" | "error";
+  text: string;
+  phase: "before-request" | "after-response" | "tests";
+}
+
+/** Whether scripts of a collection may run (`api_trust_get`). */
+export interface ApiTrustState {
+  trusted: boolean;
+  /** The collection has script code. */
+  hasScripts: boolean;
+  /** In Nexterm's data folder (always trusted). */
+  managed: boolean;
+}
+
+export interface ApiRunnerArgs {
+  root: string;
+  /** Folder path, "" for the whole collection. */
+  folder: string;
+  environment?: string;
+  iterations?: number;
+  /** CSV or JSON data file: one iteration per row. */
+  dataFile?: string;
+  delayMs?: number;
+  /** Stop at the first failure. */
+  bail?: boolean;
+  includeTags?: string[];
+  excludeTags?: string[];
+  runId: string;
+}
+
+export interface ApiRunnerItem {
+  iteration: number;
+  path: string;
+  name: string;
+  method: string;
+  url: string;
+  status?: number;
+  ms: number;
+  error?: string;
+  tests: ApiTestResult[];
+  passed: boolean;
+}
+
+export interface ApiRunnerResult {
+  collection: string;
+  folder: string;
+  environment?: string;
+  startedAt: string;
+  totalMs: number;
+  passed: number;
+  failed: number;
+  items: ApiRunnerItem[];
+  stopped: boolean;
 }
 
 export interface ApiSendResult {
@@ -237,6 +268,105 @@ export interface ApiManagedCollection {
   id: string;
   name: string;
   root: string;
+}
+
+/** Live events while a response arrives (`apiBackend.send`'s `onEvent`). */
+export type ApiSendEvent =
+  | { type: "start"; status: number; headers: [string, string][]; sse: boolean }
+  | { type: "sse"; event: ApiSseEvent }
+  | { type: "progress"; received: number };
+
+export interface ApiSseEvent {
+  event: string;
+  data: string;
+  id?: string;
+  retry?: number;
+}
+
+export type ApiGrpcMethodKind = "unary" | "client-streaming" | "server-streaming" | "bidi-streaming";
+
+export interface ApiGrpcMethod {
+  name: string;
+  fullName: string;
+  /** `/pkg.Service/Method`, as saved in the request's `method`. */
+  path: string;
+  kind: ApiGrpcMethodKind;
+  inputType: string;
+  outputType: string;
+  description?: string;
+}
+
+export interface ApiGrpcService {
+  name: string;
+  description?: string;
+  methods: ApiGrpcMethod[];
+}
+
+export interface ApiGrpcDescription {
+  services: ApiGrpcService[];
+  warnings: string[];
+  source: "reflection" | "proto";
+}
+
+export interface ApiGrpcStatus {
+  code: number;
+  name: string;
+  message: string;
+  details?: unknown;
+  metadata: [string, string][];
+}
+
+/** Events of a gRPC call (Rust `grpc::CallEvent`, tagged by `type`). */
+export type ApiGrpcEvent =
+  | { type: "connected"; [key: string]: unknown }
+  | { type: "headers"; metadata: [string, string][] }
+  | { type: "message"; json: unknown; size: number }
+  | ({ type: "trailers" } & ApiGrpcStatus)
+  | { type: "error"; message: string };
+
+export interface ApiWsConnectInfo {
+  url: string;
+  status: number;
+  requestHeaders: [string, string][];
+  responseHeaders: [string, string][];
+  subprotocol?: string;
+  tls?: ApiTlsInfo;
+  route: string;
+  connectMs: number;
+}
+
+/** Events of a WebSocket connection (Rust `ws::WsEvent`). Binary data is base64. */
+export type ApiWsEvent =
+  | { type: "message"; kind: "text" | "binary"; data: string; size: number; at: number }
+  | { type: "ping"; at: number }
+  | { type: "pong"; at: number }
+  | { type: "closed"; code: number; reason: string; at: number }
+  | { type: "error"; message: string; at: number };
+
+/** A request in the history (`api_history_list`). */
+export interface ApiHistoryEntry {
+  id: string;
+  /** Unix milliseconds. */
+  time: number;
+  /** Collection key (`ApiOpenInfo.key`). */
+  collection: string;
+  root: string;
+  path: string;
+  name: string;
+  method: string;
+  url: string;
+  status?: number;
+  totalMs: number;
+  bodySize: number;
+  error?: string;
+}
+
+export interface ApiHistoryDetail {
+  entry: ApiHistoryEntry;
+  summary: ApiRunSummary;
+  /** Base64 of (the start of) the body; secret values masked. */
+  body?: string;
+  bodyTruncated: boolean;
 }
 
 export type ApiFolderKind = "opencollection" | "bru" | "empty" | "other" | "missing";

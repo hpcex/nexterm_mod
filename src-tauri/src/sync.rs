@@ -56,6 +56,8 @@ pub const CATEGORIES: &[(&str, &[&str])] = &[
     // Passwords and tokens plugins keep in Windows Credential Manager (`plugin_credential`).
     // Not a data file: read from and written to the credential store. Opt-in, see `DEFAULT_OFF`.
     ("credentials", &[CREDENTIALS_FILE]),
+    // API workbench: collections in the data folder, global variables, secret values (`api/sync.rs`).
+    ("api", &["api_globals", crate::api::sync::COLLECTIONS_ENTRY, crate::api::sync::SECRETS_ENTRY]),
 ];
 
 /// Bundle entry holding the plugin credentials (`[{ target, value }]`, sorted by target).
@@ -253,6 +255,18 @@ pub fn collect(base: &Path, categories: &[String]) -> Result<Map<String, Value>,
             }
             continue;
         }
+        if file == crate::api::sync::COLLECTIONS_ENTRY {
+            if let Some(value) = crate::api::sync::collections_value(base) {
+                data.insert(file.to_string(), value);
+            }
+            continue;
+        }
+        if file == crate::api::sync::SECRETS_ENTRY {
+            if let Some(value) = crate::api::sync::secrets_value(base) {
+                data.insert(file.to_string(), value);
+            }
+            continue;
+        }
         let path = base.join(format!("{file}.json"));
         let value = match Kind::named(file) {
             Some(kind) => kind.read(&path, false).map_err(|e| e.to_string())?,
@@ -338,8 +352,8 @@ fn bundle_version(data: &Map<String, Value>) -> u64 {
 }
 
 fn require_export_password(data: &Map<String, Value>, password: &str) -> Result<(), String> {
-    if password.is_empty() && ["sessions", "credentials", CREDENTIALS_FILE].iter().any(|key|
-        data.get(*key).is_some_and(|v| v.as_array().is_none_or(|items| !items.is_empty()))) {
+    if password.is_empty() && ["sessions", "credentials", CREDENTIALS_FILE, crate::api::sync::SECRETS_ENTRY].iter().any(|key|
+        data.get(*key).is_some_and(|v| v.as_array().map_or_else(|| v.as_object().is_none_or(|o| !o.is_empty()), |items| !items.is_empty()))) {
         return Err("exportPasswordRequired".into());
     }
     Ok(())
@@ -551,7 +565,17 @@ pub fn apply(base: &Path, data: &Map<String, Value>, categories: &[String], mode
     let mut unreadable = Vec::new();
     let mut credentials = None;
     let mut background = None;
+    let mut api_collections = None;
+    let mut api_secrets = None;
     for file in &files {
+        if *file == crate::api::sync::COLLECTIONS_ENTRY {
+            api_collections = Some(crate::api::sync::parse_collections(&data[*file])?);
+            continue;
+        }
+        if *file == crate::api::sync::SECRETS_ENTRY {
+            api_secrets = Some(crate::api::sync::parse_secrets(&data[*file])?);
+            continue;
+        }
         if *file == BACKGROUND_FILE {
             background = Some(parse_background(&data[*file])?);
             continue;
@@ -592,13 +616,24 @@ pub fn apply(base: &Path, data: &Map<String, Value>, categories: &[String], mode
         };
         planned.push((path, next));
     }
-    if planned.is_empty() && credentials.is_none() && background.is_none() {
+    if planned.is_empty() && credentials.is_none() && background.is_none() && api_collections.is_none() && api_secrets.is_none() {
         return Ok(Vec::new());
     }
     // Credentials are not copied into the (plain text) backup folder; a background image is
     // never overwritten (each has its own name), so it needs no backup.
-    let backed: Vec<&str> = files.iter().copied().filter(|f| *f != CREDENTIALS_FILE && *f != BACKGROUND_FILE).collect();
-    backup(base, &backed)?;
+    let backed: Vec<&str> = files
+        .iter()
+        .copied()
+        .filter(|f| *f != CREDENTIALS_FILE && *f != BACKGROUND_FILE && *f != crate::api::sync::COLLECTIONS_ENTRY && *f != crate::api::sync::SECRETS_ENTRY)
+        .collect();
+    let backup_dir = backup(base, &backed)?;
+    let replace = !matches!(mode, ImportMode::Merge);
+    if let Some(c) = &api_collections {
+        crate::api::sync::apply_collections(base, c, replace, &backup_dir)?;
+    }
+    if let Some(s) = &api_secrets {
+        crate::api::sync::apply_secrets(base, s, replace)?;
+    }
     for path in &unreadable {
         local_secrets::set_aside(path, true).map_err(|e| e.to_string())?;
     }

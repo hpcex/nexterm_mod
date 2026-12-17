@@ -346,10 +346,7 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
                 {summary.scriptErrors?.map((e, i) => (
                   <div key={`e${i}`} className="api-error-card">
                     <XCircle size={14} />
-                    <pre>
-                      {e.message}
-                      {e.origin ? `\n${e.origin.file}${e.line ? `:${e.line}${e.column ? `:${e.column}` : ""}` : ""}` : ""}
-                    </pre>
+                    <pre>{e}</pre>
                   </div>
                 ))}
                 {tests?.map((r, i) => (
@@ -362,9 +359,7 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
                 {asserts?.map((r, i) => (
                   <div key={`a${i}`} className={`api-test ${r.passed ? "pass" : "fail"}`}>
                     {r.passed ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
-                    <span className="mono">
-                      {r.lhsExpr} {r.rhsExpr}
-                    </span>
+                    <span className="mono">{r.name}</span>
                     {r.error && <span className="api-test-error">{r.error}</span>}
                   </div>
                 ))}
@@ -374,7 +369,6 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
               <div className="api-console">
                 {logs?.map((l, i) => (
                   <div key={i} className={`api-log api-log-${l.level}`}>
-                    {l.time !== undefined && <span className="api-muted">{new Date(l.time).toLocaleTimeString()}</span>}
                     <pre>{l.text}</pre>
                   </div>
                 ))}

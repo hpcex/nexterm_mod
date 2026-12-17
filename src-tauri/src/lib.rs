@@ -34,6 +34,7 @@ pub mod manager;
 pub mod mcp;
 pub mod mcp_files;
 pub mod mcp_db;
+pub mod mcp_api;
 pub mod mcp_desktop;
 pub mod models;
 pub mod node_manager;
@@ -115,6 +116,11 @@ pub struct AppContext {
 }
 
 impl AppContext {
+    /// A value of `settings.extra` (newer settings live there).
+    pub fn settings_extra(&self, key: &str) -> Option<serde_json::Value> {
+        self.settings().extra.get(key).cloned()
+    }
+
     fn settings(&self) -> AppSettings {
         self.storage
             .lock()
@@ -2670,6 +2676,29 @@ pub fn run() {
             api::commands::api_response_save,
             api::commands::api_prepare,
             api::commands::api_variables,
+            api::commands::api_oauth2,
+            api::commands::api_oauth2_list,
+            api::commands::api_graphql_schema,
+            api::commands::api_import,
+            api::commands::api_trust_get,
+            api::commands::api_trust_set,
+            api::commands::api_runner_start,
+            api::commands::api_runner_report,
+            api::commands::api_read_folder,
+            api::commands::api_history_list,
+            api::commands::api_history_get,
+            api::commands::api_history_delete,
+            api::commands::api_history_clear,
+            api::streams::api_grpc_describe,
+            api::streams::api_grpc_template,
+            api::streams::api_grpc_start,
+            api::streams::api_grpc_send,
+            api::streams::api_grpc_end,
+            api::streams::api_grpc_cancel,
+            api::streams::api_ws_connect,
+            api::streams::api_ws_send,
+            api::streams::api_ws_ping,
+            api::streams::api_ws_close,
             files_disconnect,
             transfer_enqueue,
             transfer_list,

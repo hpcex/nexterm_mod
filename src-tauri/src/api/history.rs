@@ -1,0 +1,208 @@
+//! Request history of the API workbench: kept on this machine only (`<data>/api_history/`),
+//! never synced. `index.json` lists the newest entries (up to [`MAX_ENTRIES`]); each entry's
+//! details (request as sent, timeline, up to 1 MB of the body) are in `<id>.json`. Values of
+//! secret variables are masked before anything is written.
+
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use base64::Engine;
+use nexterm_api::run::RunSummary;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::app_paths::data_dir;
+
+pub const MAX_ENTRIES: usize = 500;
+const MAX_BODY: usize = 1024 * 1024;
+const MASK: &str = "••••••";
+
+static LOCK: Mutex<()> = Mutex::new(());
+
+fn dir() -> PathBuf {
+    data_dir().join("api_history")
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Entry {
+    pub id: String,
+    /// Unix milliseconds.
+    pub time: i64,
+    /// Collection store key (`id:...` / `path:...`).
+    pub collection: String,
+    pub root: String,
+    pub path: String,
+    pub name: String,
+    pub method: String,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+    pub total_ms: f64,
+    pub body_size: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Detail {
+    pub entry: Entry,
+    pub summary: Value,
+    /// Base64 of (the start of) the body.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    pub body_truncated: bool,
+}
+
+fn read_index() -> Vec<Entry> {
+    std::fs::read(dir().join("index.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn write_index(list: &[Entry]) {
+    let _ = std::fs::create_dir_all(dir());
+    if let Ok(v) = serde_json::to_value(list) {
+        let _ = crate::local_secrets::write_atomic(&dir().join("index.json"), &v);
+    }
+}
+
+/// Replaces every occurrence of a secret value in all strings of `v`.
+pub fn mask(v: &mut Value, secrets: &[String]) {
+    match v {
+        Value::String(s) => {
+            for sec in secrets {
+                if s.contains(sec.as_str()) {
+                    *s = s.replace(sec.as_str(), MASK);
+                }
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(|x| mask(x, secrets)),
+        Value::Object(o) => o.values_mut().for_each(|x| mask(x, secrets)),
+        _ => {}
+    }
+}
+
+/// Secret values worth masking (very short ones would mask unrelated text).
+pub fn secret_values(secrets: &serde_json::Map<String, Value>) -> Vec<String> {
+    let mut out: Vec<String> = secrets.values().filter_map(Value::as_str).filter(|s| s.chars().count() >= 4).map(str::to_string).collect();
+    // Longest first, so a secret that contains another is masked whole.
+    out.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    out
+}
+
+pub struct Record<'a> {
+    pub collection: &'a str,
+    pub root: &'a str,
+    pub path: &'a str,
+    pub name: &'a str,
+    pub summary: &'a RunSummary,
+    pub body: Option<&'a [u8]>,
+    pub secrets: &'a [String],
+}
+
+pub fn record(r: Record<'_>) {
+    let _g = LOCK.lock();
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let time = chrono::Utc::now().timestamp_millis();
+    let request = r.summary.request.as_ref();
+    let mut url = request.map(|q| q.url.clone()).unwrap_or_else(|| r.summary.url.clone());
+    for sec in r.secrets {
+        url = url.replace(sec.as_str(), MASK);
+    }
+    let entry = Entry {
+        id: id.clone(),
+        time,
+        collection: r.collection.to_string(),
+        root: r.root.to_string(),
+        path: r.path.to_string(),
+        name: r.name.to_string(),
+        method: request.map(|q| q.method.clone()).unwrap_or_default(),
+        url,
+        status: r.summary.status,
+        total_ms: r.summary.total_ms,
+        body_size: r.summary.body_size,
+        error: r.summary.error.clone(),
+    };
+    let mut summary = serde_json::to_value(r.summary).unwrap_or(Value::Null);
+    mask(&mut summary, r.secrets);
+    let (body, truncated) = match r.body {
+        Some(b) => {
+            let cut = b.len() > MAX_BODY;
+            let part = if cut { &b[..MAX_BODY] } else { b };
+            // A body that contains a secret is masked as text.
+            let mut text_value = Value::String(String::from_utf8_lossy(part).into_owned());
+            let had_secret = r.secrets.iter().any(|s| text_value.as_str().is_some_and(|t| t.contains(s.as_str())));
+            let bytes = if had_secret {
+                mask(&mut text_value, r.secrets);
+                text_value.as_str().unwrap_or("").as_bytes().to_vec()
+            } else {
+                part.to_vec()
+            };
+            (Some(base64::engine::general_purpose::STANDARD.encode(bytes)), cut)
+        }
+        None => (None, false),
+    };
+    let detail = Detail { entry: entry.clone(), summary, body, body_truncated: truncated };
+    let _ = std::fs::create_dir_all(dir());
+    if let Ok(v) = serde_json::to_value(&detail) {
+        let _ = crate::local_secrets::write_atomic(&dir().join(format!("{id}.json")), &v);
+    }
+    let mut list = read_index();
+    list.insert(0, entry);
+    for old in list.iter().skip(MAX_ENTRIES) {
+        let _ = std::fs::remove_file(dir().join(format!("{}.json", old.id)));
+    }
+    list.truncate(MAX_ENTRIES);
+    write_index(&list);
+}
+
+pub fn list(collection: Option<&str>) -> Vec<Entry> {
+    let _g = LOCK.lock();
+    read_index().into_iter().filter(|e| collection.is_none_or(|c| e.collection == c)).collect()
+}
+
+pub fn get(id: &str) -> Option<Detail> {
+    if !id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    std::fs::read(dir().join(format!("{id}.json"))).ok().and_then(|b| serde_json::from_slice(&b).ok())
+}
+
+pub fn delete(id: &str) {
+    let _g = LOCK.lock();
+    let mut list = read_index();
+    list.retain(|e| e.id != id);
+    if id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        let _ = std::fs::remove_file(dir().join(format!("{id}.json")));
+    }
+    write_index(&list);
+}
+
+pub fn clear(collection: Option<&str>) {
+    let _g = LOCK.lock();
+    let list = read_index();
+    let (gone, keep): (Vec<Entry>, Vec<Entry>) = list.into_iter().partition(|e| collection.is_none_or(|c| e.collection == c));
+    for e in gone {
+        let _ = std::fs::remove_file(dir().join(format!("{}.json", e.id)));
+    }
+    write_index(&keep);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn masks_secrets_everywhere() {
+        let mut secrets = serde_json::Map::new();
+        secrets.insert("token".into(), json!("s3cr3t-token"));
+        secrets.insert("short".into(), json!("ab"));
+        let values = secret_values(&secrets);
+        assert_eq!(values, ["s3cr3t-token"]);
+        let mut v = json!({ "headers": [{ "name": "Authorization", "value": "Bearer s3cr3t-token" }], "url": "https://x/?k=s3cr3t-token&ab=1" });
+        mask(&mut v, &values);
+        assert_eq!(v["headers"][0]["value"], format!("Bearer {MASK}"));
+        assert_eq!(v["url"], format!("https://x/?k={MASK}&ab=1"));
+    }
+}
