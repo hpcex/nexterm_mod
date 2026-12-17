@@ -176,6 +176,8 @@ impl ZState {
 /// Per-connection output path: drops output after disconnect, diverts ZModem
 /// transfers, converts the remote charset to UTF-8, and writes the session log.
 struct ScopedSink {
+    /// A PowerShell tab of an RDP pane (`desktop::console`).
+    linked_rdp: bool,
     inner: Arc<dyn TerminalSink>,
     cancelled: Arc<AtomicBool>,
     log: SharedLog,
@@ -374,6 +376,10 @@ impl TerminalSink for ScopedSink {
 
     fn emit_state(&self, instance_id: &str, status: &str, message: Option<String>) {
         if !self.cancelled.load(Ordering::Acquire) {
+            // A linked tab never comes back by itself: drop an agent's control with it.
+            if self.linked_rdp && matches!(status, "disconnected" | "error") {
+                crate::mcp::forget(instance_id);
+            }
             *lock(&self.status) = status.to_string();
             self.inner.emit_state(instance_id, status, message);
         }
@@ -443,6 +449,7 @@ impl ScopedSink {
 pub type SshSlot = Arc<Mutex<Option<SshLink>>>;
 
 struct ActiveEntry {
+    rdp_link: Option<crate::desktop::RdpTerminalLink>,
     control: RuntimeControl,
     cancelled: Arc<AtomicBool>,
     log: SharedLog,
@@ -464,6 +471,7 @@ struct ActiveEntry {
 /// A pane's connection as the MCP tools see it.
 #[derive(Debug, Clone)]
 pub struct PaneRuntime {
+    pub rdp_link: Option<crate::desktop::RdpTerminalLink>,
     /// Session name ("一楼服务器", "Windows PowerShell").
     pub label: String,
     pub protocol: String,
@@ -499,6 +507,28 @@ impl ConnectionManager {
         sink: Arc<dyn TerminalSink>,
         reuse_from: Option<&str>,
     ) -> Result<()> {
+        self.connect_with_parent(instance_id, config, cols, rows, sink, reuse_from, None)
+    }
+
+    /// `parent`: a PowerShell tab of an RDP pane instead of a new connection.
+    #[allow(clippy::too_many_arguments)]
+    pub fn connect_with_parent(
+        &self,
+        instance_id: String,
+        config: SessionConfig,
+        cols: u16,
+        rows: u16,
+        sink: Arc<dyn TerminalSink>,
+        reuse_from: Option<&str>,
+        parent: Option<crate::desktop::RdpParent>,
+    ) -> Result<()> {
+        match &parent {
+            Some(parent) => parent.link.validate(&config).map_err(anyhow::Error::msg)?,
+            None if config.id.starts_with(crate::desktop::RDP_CONSOLE_PREFIX) => {
+                anyhow::bail!("RDP 已断开，请在远程桌面中重新关联 PowerShell")
+            }
+            None => {}
+        }
         if config.protocol.is_desktop() {
             anyhow::bail!("RDP / VNC 会话是远程桌面窗格，不经过终端连接");
         }
@@ -524,6 +554,7 @@ impl ConnectionManager {
         let cancelled = Arc::new(AtomicBool::new(false));
         let binary = config.binary_data();
         let scoped = Arc::new(ScopedSink {
+            linked_rdp: parent.is_some(),
             inner: sink,
             cancelled: Arc::clone(&cancelled),
             log: Arc::clone(&log),
@@ -565,6 +596,13 @@ impl ConnectionManager {
         };
         let scoped_sink: Arc<dyn TerminalSink> = scoped.clone();
 
+        if let Some(parent) = parent {
+            let rdp_link = Some(parent.link.clone());
+            let control = crate::desktop::console::attach(parent, instance_id.clone(), scoped_sink, cols, rows).map_err(anyhow::Error::msg)?;
+            lock(&self.sessions)
+                .insert(instance_id, ActiveEntry { rdp_link, control, cancelled, log, sink: scoped, ssh: ssh_slot, adb: adb_slot, node_files, session_id, label, protocol, on_node, target });
+            return Ok(());
+        }
         let control = match config.protocol {
             ProtocolType::Ssh => spawn_ssh_session(
                 instance_id.clone(),
@@ -638,6 +676,7 @@ impl ConnectionManager {
                         lock(&self.sessions).insert(
                             instance_id,
                             ActiveEntry {
+                                rdp_link: None,
                                 control: RuntimeControl::Sync(dead_tx),
                                 cancelled,
                                 log,
@@ -662,7 +701,7 @@ impl ConnectionManager {
             spawn_anti_idle(anti_idle, Arc::clone(&scoped), control.clone(), Arc::clone(&cancelled));
         }
         lock(&self.sessions)
-            .insert(instance_id, ActiveEntry { control, cancelled, log, sink: scoped, ssh: ssh_slot, adb: adb_slot, node_files, session_id, label, protocol, on_node, target });
+            .insert(instance_id, ActiveEntry { rdp_link: None, control, cancelled, log, sink: scoped, ssh: ssh_slot, adb: adb_slot, node_files, session_id, label, protocol, on_node, target });
         Ok(())
     }
 
@@ -680,7 +719,7 @@ impl ConnectionManager {
     pub fn broadcast_write(&self, instance_ids: &[String], data: &[u8]) -> Result<()> {
         let map = lock(&self.sessions);
         for id in instance_ids {
-            if let Some(entry) = map.get(id) {
+            if let Some(entry) = map.get(id).filter(|e| e.rdp_link.is_none()) {
                 Self::write_entry(entry, data);
             }
         }
@@ -717,6 +756,7 @@ impl ConnectionManager {
         };
         let status = lock(&entry.sink.status).clone();
         Some(PaneRuntime {
+            rdp_link: entry.rdp_link.clone(),
             label: entry.label.clone(),
             protocol: entry.protocol.clone(),
             on_node: entry.on_node,
@@ -767,6 +807,9 @@ impl ConnectionManager {
     pub fn inject_shell_integration(&self, instance_id: &str) -> Result<oneshot::Receiver<InjectOutcome>> {
         let map = lock(&self.sessions);
         let entry = map.get(instance_id).ok_or_else(|| anyhow::anyhow!("该窗格没有活动的连接"))?;
+        if entry.rdp_link.is_some() {
+            anyhow::bail!("RDP 关联终端使用自己的提示符集成");
+        }
         if entry.sink.transfer_busy() {
             anyhow::bail!("正在传输文件");
         }

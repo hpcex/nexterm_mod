@@ -11,6 +11,7 @@ mod keyhook;
 pub mod mcp_keys;
 pub mod mcp_view;
 pub mod keymap;
+pub(crate) mod console;
 mod rdp;
 mod vnc;
 
@@ -26,7 +27,7 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::manager::TerminalSink;
 use crate::models::{DesktopConfig, ProtocolType, SessionConfig};
@@ -82,6 +83,56 @@ pub(crate) enum Control {
 struct LiveState {
     status: String,
     error: Option<String>,
+    /// Set while connected: a new id for every login, and a sender that is
+    /// dropped (closing the linked terminal) when the login ends.
+    login: Option<(uuid::Uuid, watch::Sender<()>)>,
+}
+
+impl LiveState {
+    fn transition(&mut self, status: &str, message: &Option<String>) {
+        if status != "connected" {
+            self.login = None;
+        } else if self.login.is_none() {
+            self.login = Some((uuid::Uuid::new_v4(), watch::channel(()).0));
+        }
+        self.status = status.into();
+        self.error = if status == "error" { message.clone() } else { None };
+    }
+}
+
+/// Ties a PowerShell tab to one RDP login and one remote host. The tab ends
+/// when either changes; it is never restored or reconnected on its own.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, Deserialize)]
+pub struct RdpTerminalLink {
+    pub pane: String,
+    pub connection: uuid::Uuid,
+    pub console: uuid::Uuid,
+}
+
+impl RdpTerminalLink {
+    /// The session id of the tab (`utils/rdpTerminal.ts`).
+    pub fn session_id(&self) -> String {
+        format!("{RDP_CONSOLE_PREFIX}{}", self.console)
+    }
+
+    /// The tab's session must be the one made for this link: never a local
+    /// or node PowerShell under the same name.
+    pub fn validate(&self, session: &SessionConfig) -> Result<(), String> {
+        if session.protocol != ProtocolType::Powershell || session.node.is_some() || session.id != self.session_id() {
+            return Err("关联终端与当前 RDP 会话不匹配".into());
+        }
+        Ok(())
+    }
+}
+
+pub const RDP_CONSOLE_PREFIX: &str = "rdp-console:";
+
+/// What a linked terminal tab needs from its RDP pane.
+pub struct RdpParent {
+    pub link: RdpTerminalLink,
+    /// Changes or closes when the login ends.
+    pub closed: watch::Receiver<()>,
+    pub(crate) projection: console::Projection,
 }
 
 /// A desktop pane for MCP (`list_panes`, `request_control`).
@@ -102,6 +153,7 @@ pub struct DesktopStatus {
 
 /// What a protocol task works with.
 pub(crate) struct SessionCtx {
+    console: console::Projection,
     pub instance_id: String,
     pub session: SessionConfig,
     pub desktop: DesktopConfig,
@@ -122,8 +174,7 @@ impl SessionCtx {
         if !self.superseded.load(Ordering::SeqCst) {
             {
                 let mut live = lock(&self.live);
-                live.status = status.to_string();
-                live.error = if status == "error" { message.clone() } else { None };
+                live.transition(status, &message);
             }
             self.sink.emit_state(&self.instance_id, status, message);
         }
@@ -139,6 +190,7 @@ impl FrameSink for ChannelSink {
 }
 
 struct Entry {
+    console: console::Projection,
     tx: mpsc::UnboundedSender<Control>,
     frames: Arc<FrameOut>,
     superseded: Arc<AtomicBool>,
@@ -187,6 +239,36 @@ pub(crate) fn clamp_size(width: u32, height: u32) -> (u16, u16) {
 }
 
 impl DesktopManager {
+    /// The console of a connected RDP pane.
+    pub(crate) fn console(&self, pane: &str) -> Option<console::Projection> {
+        lock(&self.sessions)
+            .get(pane)
+            .filter(|e| e.protocol == "rdp" && lock(&e.live).login.is_some())
+            .map(|e| e.console.clone())
+    }
+
+    /// The current login and host of an RDP pane, for a new linked tab.
+    pub fn terminal_parent(&self, pane: &str) -> Result<RdpParent, String> {
+        let sessions = lock(&self.sessions);
+        let entry = sessions.get(pane).filter(|e| e.protocol == "rdp").ok_or("找不到 RDP 窗格")?;
+        let live = lock(&entry.live);
+        let (connection, login) = live.login.as_ref().ok_or("RDP 尚未连接或已断开")?;
+        Ok(RdpParent {
+            link: RdpTerminalLink { pane: pane.into(), connection: *connection, console: entry.console.instance()? },
+            closed: login.subscribe(),
+            projection: entry.console.clone(),
+        })
+    }
+
+    /// Like [`Self::terminal_parent`], but only if both still match `link`.
+    pub(crate) fn linked_parent(&self, link: &RdpTerminalLink) -> Result<RdpParent, String> {
+        let parent = self.terminal_parent(&link.pane)?;
+        if &parent.link != link {
+            return Err("RDP 或 PowerShell 已重新连接，请从远程桌面重新关联".into());
+        }
+        Ok(parent)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn connect(
         &self,
@@ -215,12 +297,14 @@ impl DesktopManager {
         let (tx, rx) = mpsc::unbounded_channel();
         let protocol = session.protocol.clone();
         let superseded = Arc::new(AtomicBool::new(false));
-        let live = Arc::new(Mutex::new(LiveState { status: "connecting".into(), error: None }));
+        let live = Arc::new(Mutex::new(LiveState { status: "connecting".into(), ..Default::default() }));
         let is_rdp = protocol == ProtocolType::Rdp;
         let label = session.label.clone();
         let target = format!("{}:{}", session.host.trim(), session.port);
         let view_only = !is_rdp && desktop.view_only;
+        let console = console::Projection::default();
         let ctx = SessionCtx {
+            console: console.clone(),
             instance_id: instance_id.clone(),
             session,
             desktop,
@@ -240,12 +324,14 @@ impl DesktopManager {
                 _ => Box::pin(vnc::run(&ctx, rx)),
             };
             let result = session.await;
+            ctx.console.stop();
             match result {
                 Ok(()) => ctx.state("disconnected", None),
                 Err(err) => ctx.state("error", Some(format!("{err:#}"))),
             }
         });
         let entry = Entry {
+            console,
             tx,
             frames,
             superseded,
@@ -347,6 +433,8 @@ impl DesktopManager {
             return;
         };
         entry.superseded.store(true, Ordering::SeqCst);
+        lock(&entry.live).login = None;
+        entry.console.stop();
         let _ = entry.tx.send(Control::Close);
         let task = entry.task;
         tauri::async_runtime::spawn(async move {
@@ -448,6 +536,42 @@ pub(crate) type BoxFuture<'a, T> = Pin<Box<dyn std::future::Future<Output = T> +
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_lifetime_follows_the_actual_login() {
+        let mut live = LiveState::default();
+        live.transition("connected", &None);
+        let (generation, tx) = live.login.as_ref().unwrap();
+        let previous = *generation;
+        let watcher = tx.subscribe();
+        live.transition("connected", &None);
+        assert!(watcher.has_changed().is_ok());
+        live.transition("connecting", &None);
+        assert!(watcher.has_changed().is_err());
+        live.transition("connected", &None);
+        assert_ne!(live.login.as_ref().unwrap().0, previous);
+        let watcher = live.login.as_ref().unwrap().1.subscribe();
+        live.transition("error", &None);
+        assert!(watcher.has_changed().is_err());
+    }
+
+    #[test]
+    fn linked_powershell_rejects_local_and_node_substitution() {
+        let link = RdpTerminalLink {
+            pane: "r".into(),
+            connection: uuid::Uuid::new_v4(),
+            console: uuid::Uuid::new_v4(),
+        };
+        let mut session = SessionConfig { protocol: ProtocolType::Powershell, ..Default::default() };
+        assert!(link.validate(&session).is_err());
+        session.id = link.session_id();
+        session.node = Some("9234567890".into());
+        assert!(link.validate(&session).is_err());
+        session.node = None;
+        assert!(link.validate(&session).is_ok());
+        session.protocol = ProtocolType::Cmd;
+        assert!(link.validate(&session).is_err());
+    }
 
     #[test]
     fn input_events_parse_from_the_page() {

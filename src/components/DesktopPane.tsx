@@ -17,6 +17,7 @@ import {
   type ScaleMode,
 } from "../utils/desktopView";
 import { AiControlBanner } from "./AiControlBanner";
+import { RdpDriveControl } from "./RdpDriveControl";
 import type { PaneApi, PaneExtras, ReconnectCredentials } from "./TerminalPane";
 
 interface DesktopPaneProps {
@@ -422,7 +423,11 @@ export const DesktopPane: React.FC<DesktopPaneProps> = ({
 
       <div
         className={`desktop-toolbar-wrap${barPinned ? " pinned" : ""}${barDragging ? " dragging" : ""}`}
-        style={{ "--bar-x": `${barX * 100}%` } as React.CSSProperties}
+        style={{
+          "--bar-x": `${barX * 100}%`,
+          "--bar-frac": barX,
+          "--bar-space": `${Math.max(0, view.h - 56)}px`,
+        } as React.CSSProperties}
         onMouseDown={(e) => {
           // Mouse-operated toolbar controls should not silently disarm the Win-key hook.
           // Tabbing to the buttons still gives them normal keyboard focus.
@@ -431,6 +436,10 @@ export const DesktopPane: React.FC<DesktopPaneProps> = ({
         }}
       >
         <div className="desktop-toolbar">
+          {isRdp && leaf.status === "connected" && (
+            <RdpDriveControl key={paneId + ":" + leaf.reconnectCount} pane={paneId} extras={extras}
+              visible={visible} active={isActive} held={aiHeld} />
+          )}
           {!isVnc || !viewOnly ? (
             <button type="button" className="btn-ghost btn-xs" title={t("desktop.ctrlAltDel")} onClick={() => send([{ type: "ctrlAltDel" }])}>
               <Keyboard size={13} />
