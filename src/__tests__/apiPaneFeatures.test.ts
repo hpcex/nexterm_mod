@@ -210,7 +210,7 @@ describe("api strings", () => {
       "api.resp.tab.assertions",
       "api.resp.stop",
       "api.sse.filter",
-      "api.trust.banner",
+      "api.security.banner",
       "api.forward.note",
       "api.history.note",
       "api.runner.start",

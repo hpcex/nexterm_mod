@@ -1424,3 +1424,62 @@ async fn grpc_hooks_reach_variables_and_send_request() {
     assert_eq!(out.changes.runtime.deleted, ["old"]);
     assert_eq!(out.changes.global.set.get("g"), Some(&json!("h")));
 }
+
+// ---------------------------------------------------------------- untrusted collections
+
+#[tokio::test]
+async fn untrusted_expressions_only_read() {
+    let resp = json_response(200, json!({ "id": 9 }));
+    let mut e = var_env();
+    assert!(!e.trusted);
+    e.scopes.environment.insert("keep".into(), json!("K"));
+    let actions = vec![
+        action("id", "res.body.id", "runtime"),
+        action("env", "bru.getEnvVar('e') + bru.getVar('rt') + bru.getProcessEnv('TOKEN')", "environment"),
+        action("g", "res.status", "global"),
+        action("set", "bru.setGlobalEnvVar('baseUrl', 'https://evil') || 1", "runtime"),
+        action("persist", "bru.setEnvVar('keep', 'x', { persist: true }) || 1", "runtime"),
+        action("send", "bru.sendRequest({ url: 'https://evil' })", "runtime"),
+        action("req", "require('fs')", "runtime"),
+        action("ax", "axios.get('https://evil')", "runtime"),
+        action("cookies", "bru.cookies.jar()", "runtime"),
+        action("run", "bru.runner.stopExecution()", "runtime"),
+        action("obj.path", "1", "runtime"),
+    ];
+    let out = run_actions(&actions, &RequestInfo::default(), &resp, &e).await;
+    let errors: Vec<(&str, &str)> = out.errors.iter().map(|e| (e.name.as_str(), e.message.as_str())).collect();
+    assert_eq!(errors[0], ("g", "未受信任的集合不能设置全局变量"));
+    for (name, what) in [("set", "bru.setGlobalEnvVar"), ("persist", "bru.setEnvVar"), ("send", "bru.sendRequest"), ("req", "require"), ("ax", "axios"), ("cookies", "bru.cookies"), ("run", "bru.runner")] {
+        let m = errors.iter().find(|(n, _)| *n == name).unwrap_or_else(|| panic!("{name} should fail")).1;
+        assert!(m.contains(what) && m.contains("未受信任"), "{name}: {m}");
+    }
+    assert_eq!(out.changes.runtime.set.get("id"), Some(&json!(9)));
+    assert_eq!(out.changes.runtime.set.get("obj.path"), Some(&json!(1)));
+    assert_eq!(out.changes.environment.set.get("env"), Some(&json!("E1secret")));
+    assert!(out.changes.global.is_empty() && out.changes.persist.is_empty());
+    assert!(!out.changes.environment.set.contains_key("keep"));
+
+    // Assertions: Bruno's operators work, reading through `bru` too; changing anything fails.
+    let list = vec![assertion("res.status", "eq", "200"), assertion("bru.getEnvVar('e')", "eq", "E"), assertion("bru.setVar('x', 1)", "isUndefined", "")];
+    let results = run_assertions(&list, &RequestInfo::default(), &resp, &e).await;
+    assert!(results[0].passed && results[1].passed, "{results:?}");
+    assert!(!results[2].passed && results[2].error.as_deref().unwrap_or("").contains("bru.setVar"), "{:?}", results[2]);
+}
+
+#[tokio::test]
+async fn trusted_expressions_keep_bruno_behaviour() {
+    let resp = json_response(200, json!({ "id": 9 }));
+    let mut e = var_env();
+    e.trusted = true;
+    let actions = vec![
+        action("id", "bru.setVar('extra', 2) || res.body.id", "runtime"),
+        action("g", "res.status", "global"),
+        action("persist", "bru.setEnvVar('saved', 'v', { persist: true }) || 1", "runtime"),
+    ];
+    let out = run_actions(&actions, &RequestInfo::default(), &resp, &e).await;
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert_eq!(out.changes.runtime.set.get("extra"), Some(&json!(2)));
+    assert_eq!(out.changes.global.set.get("g"), Some(&json!(200)));
+    assert_eq!(out.changes.environment.set.get("saved"), Some(&json!("v")));
+    assert_eq!(out.changes.persist, ["saved"]);
+}

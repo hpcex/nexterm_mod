@@ -335,6 +335,9 @@ fn script_env(ctx: &ItemContext, scopes: &Scopes, input_setup: &crate::run::Scri
         request_tags: ctx.item.pointer("/info/tags").and_then(Value::as_array).map(|a| a.iter().filter_map(|t| t.as_str().map(str::to_string)).collect()).unwrap_or_default(),
         execution_mode: input_setup.mode,
         cancel: cancel.clone(),
+        // Scripts run only for trusted collections; untrusted ones get a read-only `bru` in
+        // assertion expressions.
+        trusted: input_setup.enabled,
         ..Default::default()
     }
 }

@@ -8,6 +8,7 @@ import { apiBackend } from "../../services/apiBackend";
 import { backend } from "../../services/backend";
 import type { ApiEnvSummary } from "../../types/api";
 import { collectionRelative } from "../../utils/apiBody";
+import { dotEnvOutside } from "../../utils/apiTrust";
 import { typedValue, VALUE_TYPES, withTypedValue } from "../../utils/apiDoc";
 import { isObject, list, setIn, setList, str, type Json } from "../../utils/apiJson";
 import { useContextMenu } from "../ContextMenu";
@@ -313,6 +314,11 @@ const EnvFile: React.FC<{ env: ApiEnvSummary; onDirty: (dirty: boolean) => void 
             </button>
           )}
         </div>
+        {dotEnvOutside(pane.root, str(doc.dotEnvFilePath)) && (
+          <div className="api-hint">
+            <ShieldAlert size={13} className="api-danger" /> {t("api.security.dotEnvOutside")}
+          </div>
+        )}
         {external && (
           <div className="api-hint">
             <KeyRound size={13} /> {t("api.env.externalSecrets")}

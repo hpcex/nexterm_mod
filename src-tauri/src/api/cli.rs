@@ -1,11 +1,13 @@
 //! `nexterm.exe api run <collection> [options]`: the collection runner for CI and scripts,
 //! without the window. Exit code 0 when every request passed, 1 when something failed (a request
 //! that could not be sent, a failed assertion or test, a script error — Bruno's CLI rule), 2 for
-//! usage errors. Scripts run (the user started the run). Requests go out over plain TCP (no
-//! session route): through `--proxy`, else the collection's own proxy (`config.proxy`), else the
-//! system proxy (`HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` with `NO_PROXY`, else the Windows
-//! proxy settings); `--noproxy` goes direct. TLS uses the collection's client certificates, CA
-//! and "ignore certificate errors" setting (`tls_setup`), plus `--cacert` / `--insecure`.
+//! usage errors. The user named the folder on the command line, so the collection counts as
+//! trusted (`trust.rs`): scripts run, `process.env` includes this machine's environment, NTLM may
+//! sign in as the Windows logon, and the collection's TLS settings apply (client certificates,
+//! CA, "ignore certificate errors": `tls_setup_as`), plus `--cacert` / `--insecure`. Requests go
+//! out over plain TCP (no session route): through `--proxy`, else the collection's own proxy
+//! (`config.proxy`), else the system proxy (`HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` with
+//! `NO_PROXY`, else the Windows proxy settings); `--noproxy` goes direct.
 //! Secret variables and OAuth 2 tokens come from this machine's Nexterm data folder.
 //!
 //! The release exe is a GUI program: run it as `nexterm.exe api run ... | Out-Host` (PowerShell)
@@ -415,7 +417,7 @@ pub fn main(args: &[String]) -> i32 {
         let scopes = nexterm_api::vars::Scopes {
             global: super::store::global_values(),
             environment,
-            process_env: nexterm_api::run::process_env(collection.root(), &chain),
+            process_env: nexterm_api::run::process_env(collection.root(), &chain, true),
             oauth2: nexterm_api::auth::oauth2_variables(&tokens),
             ..Default::default()
         };
@@ -423,7 +425,7 @@ pub fn main(args: &[String]) -> i32 {
         let mut template = ClientConfig::new(Arc::new(DirectConnector::default()));
         match super::ApiManager::default().collection(collection.root(), &key) {
             Ok(state) => {
-                if let Err(e) = super::commands::tls_setup(&state, &chain, &scopes, &mut template) {
+                if let Err(e) = super::commands::tls_setup_as(&state, &chain, &scopes, &mut template, true) {
                     out.lock().unwrap().line(&format!("错误 / error: {e:#}"));
                     return 2;
                 }

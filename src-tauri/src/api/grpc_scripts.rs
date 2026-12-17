@@ -102,6 +102,8 @@ impl GrpcScripts {
             collection_dir: Some(item_ctx.collection_dir.clone()),
             request_name: item.pointer("/info/name").and_then(Value::as_str).unwrap_or("").to_string(),
             request_tags: item.pointer("/info/tags").and_then(Value::as_array).map(|a| a.iter().filter_map(|t| t.as_str().map(str::to_string)).collect()).unwrap_or_default(),
+            // Hooks run only for trusted collections (checked above).
+            trusted: true,
             ..Default::default()
         };
         let auth = nexterm_api::prepare::effective_auth(&item_ctx, item.pointer("/grpc/auth"));

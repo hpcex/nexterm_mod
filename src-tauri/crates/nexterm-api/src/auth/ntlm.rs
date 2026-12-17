@@ -4,6 +4,10 @@
 //! configured (an empty domain stays empty). Here the NTLMv2 response is always used (modern
 //! servers refuse NTLMv1), strings follow the encoding the server picked, and `DOMAIN\user` is
 //! split when no domain is given.
+//!
+//! With no user name and no password the messages come from Windows instead (`sspi.rs`): the
+//! logged-on account signs in without a stored password. [`NtlmAuth`] runs the handshake over
+//! HTTP either way; [`NtlmTokens`] makes the messages.
 
 use hmac::{KeyInit, Mac};
 use md4::Digest as _;
@@ -214,16 +218,55 @@ enum State {
     Done,
 }
 
-pub struct NtlmAuth {
+/// Makes the messages of an NTLM handshake: computed here from a user name and password, or by
+/// Windows for the logged-on user.
+pub trait NtlmTokens: Send {
+    /// The negotiate (type 1) message of a new handshake with `target` (the SPN, `HTTP/host`).
+    fn negotiate(&mut self, target: &str) -> anyhow::Result<Vec<u8>>;
+    /// The authenticate (type 3) message answering the server's challenge (type 2) message.
+    fn authenticate(&mut self, challenge: &[u8]) -> anyhow::Result<Vec<u8>>;
+}
+
+/// NTLMv2 from a user name and password.
+struct PasswordTokens {
     username: String,
     password: String,
     domain: String,
     workstation: String,
+    /// Fixed client challenge and time (tests).
+    fixed: Option<([u8; 8], [u8; 8])>,
+}
+
+impl NtlmTokens for PasswordTokens {
+    fn negotiate(&mut self, _target: &str) -> anyhow::Result<Vec<u8>> {
+        Ok(negotiate_message())
+    }
+
+    fn authenticate(&mut self, challenge: &[u8]) -> anyhow::Result<Vec<u8>> {
+        let msg = parse_challenge(challenge).ok_or_else(|| anyhow::anyhow!("服务器的 NTLM 质询无效"))?;
+        let (client_challenge, now) = self.fixed.unwrap_or_else(|| {
+            use rand::RngCore;
+            let mut cc = [0u8; 8];
+            rand::rng().fill_bytes(&mut cc);
+            (cc, filetime_now())
+        });
+        Ok(authenticate_message(&msg, &self.username, &self.password, &self.domain, &self.workstation, client_challenge, now))
+    }
+}
+
+/// The service principal name NTLM is for: `HTTP/host` of the URL.
+pub fn target_of(url: &str) -> String {
+    let host = url::Url::parse(url).ok().and_then(|u| u.host_str().map(|h| h.trim_start_matches('[').trim_end_matches(']').to_string())).unwrap_or_default();
+    format!("HTTP/{host}")
+}
+
+pub struct NtlmAuth {
+    tokens: Box<dyn NtlmTokens>,
     state: State,
     /// The URL the authenticate message was sent to.
     authenticated_url: Option<String>,
-    /// Fixed client challenge and time (tests).
-    pub fixed: Option<([u8; 8], [u8; 8])>,
+    /// A negotiate message made in advance, so that a failure shows up when the auth is applied.
+    first: Option<Vec<u8>>,
 }
 
 impl NtlmAuth {
@@ -232,7 +275,30 @@ impl NtlmAuth {
             (true, Some((d, u))) => (u.to_string(), d.to_string()),
             _ => (username.to_string(), domain.to_string()),
         };
-        Self { username, password: password.to_string(), domain, workstation: workstation(), state: State::Start, authenticated_url: None, fixed: None }
+        Self::with_tokens(Box::new(PasswordTokens { username, password: password.to_string(), domain, workstation: workstation(), fixed: None }))
+    }
+
+    /// The handshake with another source of messages.
+    pub fn with_tokens(tokens: Box<dyn NtlmTokens>) -> Self {
+        Self { tokens, state: State::Start, authenticated_url: None, first: None }
+    }
+
+    /// The Windows logon of this user (SSPI) for a request to `url`. Fails off Windows, and when
+    /// Windows has no credentials to offer.
+    pub fn windows_logon(url: &str) -> anyhow::Result<Self> {
+        #[cfg(windows)]
+        {
+            let mut tokens = super::sspi::SspiNtlm::new()?;
+            let first = tokens.negotiate(&target_of(url))?;
+            let mut auth = Self::with_tokens(Box::new(tokens));
+            auth.first = Some(first);
+            Ok(auth)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = url;
+            anyhow::bail!("只有在 Windows 上才能以当前登录账户进行 NTLM 认证，请填写用户名和密码")
+        }
     }
 }
 
@@ -242,9 +308,13 @@ fn b64decode(s: &str) -> Option<Vec<u8>> {
 }
 
 impl ChallengeAuth for NtlmAuth {
-    fn initial(&mut self, _req: &OutgoingRequest) -> Option<(String, String)> {
+    fn initial(&mut self, req: &OutgoingRequest) -> Option<(String, String)> {
+        let msg = match self.first.take() {
+            Some(m) => m,
+            None => self.tokens.negotiate(&target_of(&req.url)).ok()?,
+        };
         self.state = State::Negotiated;
-        Some(("Authorization".into(), format!("NTLM {}", super::b64(&negotiate_message()))))
+        Some(("Authorization".into(), format!("NTLM {}", super::b64(&msg))))
     }
 
     fn respond(&mut self, req: &OutgoingRequest, challenges: &[String]) -> Option<(String, String)> {
@@ -261,14 +331,7 @@ impl ChallengeAuth for NtlmAuth {
             return None;
         }
         let token = parsed.iter().filter(|c| c.is("ntlm")).find_map(|c| c.token68.clone())?;
-        let msg = parse_challenge(&b64decode(&token)?)?;
-        let (client_challenge, now) = self.fixed.unwrap_or_else(|| {
-            use rand::RngCore;
-            let mut cc = [0u8; 8];
-            rand::rng().fill_bytes(&mut cc);
-            (cc, filetime_now())
-        });
-        let m = authenticate_message(&msg, &self.username, &self.password, &self.domain, &self.workstation, client_challenge, now);
+        let m = self.tokens.authenticate(&b64decode(&token)?).ok()?;
         self.state = State::Done;
         self.authenticated_url = Some(req.url.clone());
         Some(("Authorization".into(), format!("NTLM {}", super::b64(&m))))
@@ -342,11 +405,89 @@ mod tests {
         assert_eq!(&f.nt[..16], &proof);
     }
 
+    /// The user name and domain the authenticate message of `NtlmAuth::new(user, "x", domain)` carries.
+    fn sent_identity(user: &str, domain: &str) -> (Vec<u8>, Vec<u8>) {
+        let mut a = NtlmAuth::new(user, "x", domain);
+        let req = OutgoingRequest { method: "GET".into(), url: "http://h/".into(), headers: vec![], body: Default::default() };
+        a.initial(&req).unwrap();
+        let t2 = challenge_message();
+        let (_, h) = a.respond(&req, &[format!("NTLM {}", super::super::b64(&t2))]).unwrap();
+        let f = parse_authenticate(&b64decode(h.strip_prefix("NTLM ").unwrap()).unwrap()).unwrap();
+        (f.user, f.domain)
+    }
+
     #[test]
     fn domain_from_user_name() {
-        let a = NtlmAuth::new("CORP\\bob", "x", "");
-        assert_eq!((a.username.as_str(), a.domain.as_str()), ("bob", "CORP"));
-        let a = NtlmAuth::new("CORP\\bob", "x", "OTHER");
-        assert_eq!((a.username.as_str(), a.domain.as_str()), ("CORP\\bob", "OTHER"));
+        assert_eq!(sent_identity("CORP\\bob", ""), (utf16le("bob"), utf16le("CORP")));
+        assert_eq!(sent_identity("CORP\\bob", "OTHER"), (utf16le("CORP\\bob"), utf16le("OTHER")));
+    }
+
+    /// A minimal unicode challenge message.
+    fn challenge_message() -> Vec<u8> {
+        let mut t2 = Vec::new();
+        t2.extend_from_slice(SIGNATURE);
+        t2.extend_from_slice(&2u32.to_le_bytes());
+        t2.extend_from_slice(&[0u8; 8]);
+        t2.extend_from_slice(&(NEGOTIATE_UNICODE | NEGOTIATE_NTLM).to_le_bytes());
+        t2.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+        t2.extend_from_slice(&[0; 8]);
+        t2
+    }
+
+    /// Records what the handshake asks of its message source.
+    struct FakeTokens(std::sync::Arc<std::sync::Mutex<Vec<String>>>, bool);
+
+    impl NtlmTokens for FakeTokens {
+        fn negotiate(&mut self, target: &str) -> anyhow::Result<Vec<u8>> {
+            self.0.lock().unwrap().push(format!("negotiate {target}"));
+            Ok(b"type1".to_vec())
+        }
+
+        fn authenticate(&mut self, challenge: &[u8]) -> anyhow::Result<Vec<u8>> {
+            self.0.lock().unwrap().push(format!("authenticate {}", String::from_utf8_lossy(challenge)));
+            if self.1 {
+                anyhow::bail!("refused")
+            }
+            Ok(b"type3".to_vec())
+        }
+    }
+
+    #[test]
+    fn handshake_plumbing() {
+        let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut a = NtlmAuth::with_tokens(Box::new(FakeTokens(calls.clone(), false)));
+        let req = |url: &str| OutgoingRequest { method: "GET".into(), url: url.into(), headers: vec![], body: Default::default() };
+        let b64 = |b: &[u8]| super::super::b64(b);
+        // Not negotiated yet: a challenge is not answered.
+        assert_eq!(a.respond(&req("https://a.corp/x"), &[format!("NTLM {}", b64(b"c1"))]), None);
+        assert_eq!(a.initial(&req("https://a.corp/x")), Some(("Authorization".into(), format!("NTLM {}", b64(b"type1")))));
+        // A bare `NTLM` (no message) is no challenge to answer.
+        assert_eq!(a.respond(&req("https://a.corp/x"), &["NTLM".into()]), None);
+        let h = a.respond(&req("https://a.corp/x"), &["Basic realm=\"x\"".into(), format!("NTLM {}", b64(b"c1"))]);
+        assert_eq!(h, Some(("Authorization".into(), format!("NTLM {}", b64(b"type3")))));
+        // 401 again for the same URL: wrong credentials, give up.
+        assert_eq!(a.respond(&req("https://a.corp/x"), &["NTLM".into()]), None);
+        // After a redirect: a new handshake for the new host.
+        assert_eq!(a.respond(&req("https://b.corp:8443/y"), &["NTLM".into()]), Some(("Authorization".into(), format!("NTLM {}", b64(b"type1")))));
+        // ...but not when the server no longer asks for NTLM.
+        let mut other = NtlmAuth::with_tokens(Box::new(FakeTokens(calls.clone(), false)));
+        other.initial(&req("https://a.corp/x"));
+        other.respond(&req("https://a.corp/x"), &[format!("NTLM {}", b64(b"c2"))]);
+        assert_eq!(other.respond(&req("https://c.corp/"), &["Basic realm=\"x\"".into()]), None);
+        assert_eq!(
+            *calls.lock().unwrap(),
+            ["negotiate HTTP/a.corp", "authenticate c1", "negotiate HTTP/b.corp", "negotiate HTTP/a.corp", "authenticate c2"]
+        );
+        // A message source that fails: the 401 is returned as it is.
+        let mut failing = NtlmAuth::with_tokens(Box::new(FakeTokens(calls.clone(), true)));
+        failing.initial(&req("https://a.corp/x"));
+        assert_eq!(failing.respond(&req("https://a.corp/x"), &[format!("NTLM {}", b64(b"c3"))]), None);
+        assert_eq!(target_of("http://[::1]:80/"), "HTTP/::1");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn windows_logon_needs_windows() {
+        assert!(NtlmAuth::windows_logon("http://h/").is_err());
     }
 }

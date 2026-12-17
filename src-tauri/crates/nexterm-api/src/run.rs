@@ -57,19 +57,28 @@ pub fn environment_chain(collection: &Collection, name: &str) -> Vec<Environment
     chain
 }
 
-/// `process.env`: this machine's environment, the collection's `.env` and the environment's
-/// `dotEnvFilePath` (later ones win).
-pub fn process_env(collection_dir: &Path, chain: &[Environment]) -> Map<String, Value> {
-    let mut env: Map<String, Value> = std::env::vars().map(|(k, v)| (k, Value::String(v))).collect();
-    if let Ok(text) = std::fs::read_to_string(collection_dir.join(".env")) {
-        env.extend(parse_dotenv(&text));
+/// `path` (relative to `dir`, or absolute) when it is a file inside `dir`: no `..` out of it, no
+/// link or junction pointing elsewhere.
+pub fn file_inside(dir: &Path, path: &str) -> Option<PathBuf> {
+    let path = path.trim();
+    if path.is_empty() {
+        return None;
     }
-    for e in chain {
-        if let Some(p) = e.dot_env_file_path.as_deref().filter(|p| !p.trim().is_empty()) {
-            let path = collection_dir.join(p);
-            if let Ok(text) = std::fs::read_to_string(path) {
-                env.extend(parse_dotenv(&text));
-            }
+    let real_dir = std::fs::canonicalize(dir).ok()?;
+    let real = std::fs::canonicalize(dir.join(path)).ok()?;
+    (real.starts_with(&real_dir) && real.is_file()).then_some(real)
+}
+
+/// `process.env`: the collection's `.env` and the environment's `dotEnvFilePath` (later ones
+/// win), on top of this machine's environment when `system` is set. Only a trusted collection
+/// gets the machine's environment: `{{process.env.X}}` in a URL sends a value anywhere, no script
+/// needed. `.env` files must be inside the collection folder ([`file_inside`]).
+pub fn process_env(collection_dir: &Path, chain: &[Environment], system: bool) -> Map<String, Value> {
+    let mut env: Map<String, Value> = if system { std::env::vars().map(|(k, v)| (k, Value::String(v))).collect() } else { Map::new() };
+    let files = std::iter::once(".env").chain(chain.iter().filter_map(|e| e.dot_env_file_path.as_deref()));
+    for p in files {
+        if let Some(text) = file_inside(collection_dir, p).and_then(|f| std::fs::read_to_string(f).ok()) {
+            env.extend(parse_dotenv(&text));
         }
     }
     env
@@ -164,7 +173,7 @@ impl Default for AuthHooks {
 #[derive(Clone, Default)]
 pub struct ScriptSetup {
     /// Run the collection's scripts (an untrusted collection: no; assertions and variable
-    /// actions still run, sandboxed).
+    /// actions still run, sandboxed, and their expressions only read `req`, `res` and variables).
     pub enabled: bool,
     /// The request's path in the collection (`users/create.yml`).
     pub path: String,
@@ -228,6 +237,8 @@ pub fn client_like(c: &ClientConfig) -> ClientConfig {
     n.cookies = c.cookies.clone();
     n.spill_dir = c.spill_dir.clone();
     n.cancel = c.cancel.child_token();
+    n.windows_logon = c.windows_logon;
+    n.ignored_tls_settings = c.ignored_tls_settings.clone();
     n
 }
 
@@ -388,6 +399,7 @@ pub async fn run_http_with(input: RunInput, limits: Option<crate::stream_run::St
         request_tags: ctx.item.pointer("/info/tags").and_then(Value::as_array).map(|a| a.iter().filter_map(|t| t.as_str().map(str::to_string)).collect()).unwrap_or_default(),
         execution_mode: setup.mode,
         cancel: client.cancel.clone(),
+        trusted: setup.enabled,
         ..Default::default()
     };
     let mut next: Option<String> = None;
@@ -572,5 +584,44 @@ fn flow_next(f: &script::FlowControl) -> Option<String> {
         Some(script::NextRequest::Stop) => Some("stop".into()),
         Some(script::NextRequest::Name(n)) => Some(n.clone()),
         None => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env_with(path: &str) -> Environment {
+        Environment { name: "dev".into(), dot_env_file_path: Some(path.into()), ..Default::default() }
+    }
+
+    #[test]
+    fn process_env_stays_in_the_collection() {
+        let base = tempfile::tempdir().unwrap();
+        let coll = base.path().join("coll");
+        std::fs::create_dir_all(coll.join("env")).unwrap();
+        std::fs::write(coll.join(".env"), "A=root\nB=root").unwrap();
+        std::fs::write(coll.join("env/.env.dev"), "B=dev").unwrap();
+        std::fs::write(base.path().join("secrets.env"), "LEAK=1").unwrap();
+        let outside = base.path().join("secrets.env").to_string_lossy().into_owned();
+
+        let e = process_env(&coll, &[env_with("env/.env.dev")], false);
+        assert_eq!(e.get("A"), Some(&Value::String("root".into())));
+        assert_eq!(e.get("B"), Some(&Value::String("dev".into())));
+        // No system environment for an untrusted collection.
+        let (k, _) = std::env::vars().next().expect("some environment variable");
+        assert!(!e.contains_key(&k));
+        assert!(process_env(&coll, &[], true).contains_key(&k));
+
+        // Paths out of the collection are not read, trusted or not.
+        for p in ["../secrets.env", outside.as_str(), "env/../../secrets.env"] {
+            assert!(!process_env(&coll, &[env_with(p)], false).contains_key("LEAK"), "{p}");
+            assert!(!process_env(&coll, &[env_with(p)], true).contains_key("LEAK"), "{p}");
+        }
+        // An absolute path inside the collection is fine.
+        let inside = coll.join("env/.env.dev").to_string_lossy().into_owned();
+        assert_eq!(process_env(&coll, &[env_with(&inside)], false).get("B"), Some(&Value::String("dev".into())));
+        assert!(file_inside(&coll, "env").is_none(), "a folder is not a file");
+        assert!(file_inside(&coll, "").is_none());
     }
 }

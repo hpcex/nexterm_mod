@@ -2320,3 +2320,12 @@ select.api-kv-input {
 .api-gql-doc-field.deprecated .api-gql-field {
   text-decoration: line-through;
 }
+
+/* ---------- collection trust (TrustPanel.tsx) ---------- */
+.api-trust-strip {
+  flex-wrap: wrap;
+}
+.api-trust-features {
+  flex-wrap: wrap;
+  gap: 4px;
+}

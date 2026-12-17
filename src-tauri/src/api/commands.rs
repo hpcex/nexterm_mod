@@ -279,6 +279,8 @@ pub fn api_collection_create(name: String, folder: Option<String>) -> Result<Man
         Some(f) => {
             let root = std::path::PathBuf::from(&f);
             nexterm_api::collection::Collection::create(&root, &name).map_err(err)?;
+            // The user's own collection.
+            super::trust::set(&super::folder_key(&root), true);
             Ok(ManagedCollection { id: String::new(), name, root: f })
         }
         None => {
@@ -337,7 +339,8 @@ fn environment_chain(s: &CollectionState, environment: Option<&str>) -> Vec<Envi
     environment.filter(|e| !e.is_empty()).map(|e| run::environment_chain(&s.collection, e)).unwrap_or_default()
 }
 
-/// Global, environment (with secrets), runtime and process.env variables.
+/// Global, environment (with secrets), runtime and process.env variables (this machine's
+/// environment only for a trusted collection, `trust.rs`).
 pub(crate) fn base_scopes(s: &CollectionState, environment: Option<&str>) -> (Scopes, Vec<Environment>) {
     let chain = environment_chain(s, environment);
     let secrets = environment.map(|e| store::secrets(&s.key, e)).unwrap_or_default();
@@ -351,26 +354,52 @@ pub(crate) fn base_scopes(s: &CollectionState, environment: Option<&str>) -> (Sc
             e
         },
         runtime: s.runtime_vars.lock().unwrap_or_else(|e| e.into_inner()).clone(),
-        process_env: run::process_env(s.collection.root(), &chain),
+        process_env: run::process_env(s.collection.root(), &chain, super::trust::trusted(&s.key)),
         oauth2: nexterm_api::auth::oauth2_variables(&super::oauth::CollectionTokens { key: s.key.clone() }),
         ..Default::default()
     };
     (scopes, chain)
 }
 
-/// Client certificates from the collection and the environment, and Nexterm's TLS settings.
+/// Client certificates from the collection and the environment, Nexterm's TLS settings, and the
+/// Windows logon for NTLM. These come from files anyone with the repository can change, so an
+/// untrusted collection gets none of them (`trust.rs`); the ones it has are named in the
+/// timeline (`ClientConfig::ignored_tls_settings`).
 pub(crate) fn tls_setup(s: &CollectionState, chain: &[Environment], scopes: &Scopes, cfg: &mut ClientConfig) -> anyhow::Result<()> {
+    tls_setup_as(s, chain, scopes, cfg, super::trust::trusted(&s.key))
+}
+
+/// [`tls_setup`] with the trust decided by the caller (the command line runner: the user named
+/// the folder, so it counts as trusted).
+pub(crate) fn tls_setup_as(s: &CollectionState, chain: &[Environment], scopes: &Scopes, cfg: &mut ClientConfig, trusted: bool) -> anyhow::Result<()> {
     let settings = s.collection.settings();
-    cfg.insecure = settings.extra.get("insecureTls").and_then(Value::as_bool).unwrap_or(false);
+    let insecure = settings.extra.get("insecureTls").and_then(Value::as_bool).unwrap_or(false);
+    let ca = settings.extra.get("caCertificate").and_then(Value::as_str).filter(|c| !c.trim().is_empty()).map(str::to_string);
     let root_dir = s.collection.root();
-    if let Some(ca) = settings.extra.get("caCertificate").and_then(Value::as_str).filter(|c| !c.trim().is_empty()) {
-        let bytes = std::fs::read(root_dir.join(ca)).map_err(|e| anyhow::anyhow!("无法读取 CA 证书 {ca}：{e}"))?;
-        cfg.roots = TlsOptions::roots_from(&bytes)?;
-    }
     let root_json = s.collection.read(nexterm_api::collection::ROOT_FILE).map(|f| f.node.to_json()).unwrap_or(Value::Null);
     let mut certs: Vec<Value> = root_json.pointer("/config/clientCertificates").and_then(Value::as_array).cloned().unwrap_or_default();
     for e in chain {
         certs.extend(e.client_certificates.iter().cloned());
+    }
+    if !trusted {
+        let mut ignored = Vec::new();
+        if insecure {
+            ignored.push("insecureTls".to_string());
+        }
+        if ca.is_some() {
+            ignored.push("caCertificate".to_string());
+        }
+        if super::trust::enabled_certificates(Some(&Value::Array(certs))) {
+            ignored.push("clientCertificates".to_string());
+        }
+        cfg.ignored_tls_settings = ignored;
+        return Ok(());
+    }
+    cfg.windows_logon = true;
+    cfg.insecure = insecure;
+    if let Some(ca) = ca {
+        let bytes = std::fs::read(root_dir.join(&ca)).map_err(|e| anyhow::anyhow!("无法读取 CA 证书 {ca}：{e}"))?;
+        cfg.roots = TlsOptions::roots_from(&bytes)?;
     }
     let mut interp = Interpolator::new(scopes);
     for c in certs.iter().filter(|c| c.get("disabled").and_then(Value::as_bool) != Some(true)) {
@@ -902,9 +931,9 @@ pub fn api_import(ctx: State<'_, AppContext>, target: ImportTarget, collection: 
                 return Err("目标目录里已经有集合".into());
             }
             let c = Collection::create(&path, &name).map_err(err)?;
-            let canon = std::fs::canonicalize(&path).unwrap_or(path.clone());
-            let s = canon.to_string_lossy();
-            let key = format!("path:{}", s.strip_prefix(r"\\?\").unwrap_or(&s).to_lowercase());
+            let key = super::folder_key(&path);
+            // What the user imported is trusted, like collections in the data folder.
+            super::trust::set(&key, true);
             (c, None, None, key)
         }
     };
@@ -1000,21 +1029,32 @@ pub(crate) fn script_setup(s: &CollectionState, path: &str, environment: Option<
 #[serde(rename_all = "camelCase")]
 pub struct TrustState {
     pub trusted: bool,
-    /// The collection has script code (so trusting it matters).
+    /// The collection has script code.
     pub has_scripts: bool,
+    /// What trusting it turns on (so trusting it matters when any is there).
+    pub features: super::trust::Features,
+    pub needs_trust: bool,
     pub managed: bool,
 }
 
 #[tauri::command]
 pub fn api_trust_get(ctx: State<'_, AppContext>, root: String) -> Result<TrustState, String> {
     let s = ctx.apis.by_root(&root).map_err(err)?;
-    Ok(TrustState { trusted: super::trust::trusted(&s.key), has_scripts: super::trust::has_scripts(&s.collection), managed: s.key.starts_with("id:") })
+    let features = super::trust::features(&s.collection);
+    Ok(TrustState {
+        trusted: super::trust::trusted(&s.key),
+        has_scripts: features.scripts,
+        needs_trust: features.any(),
+        features,
+        managed: s.key.starts_with("id:"),
+    })
 }
 
 #[tauri::command]
 pub fn api_trust_set(ctx: State<'_, AppContext>, root: String, trusted: bool) -> Result<(), String> {
     let s = ctx.apis.by_root(&root).map_err(err)?;
     super::trust::set(&s.key, trusted);
+    ctx.apis.reset_connectors(s.collection.root());
     Ok(())
 }
 

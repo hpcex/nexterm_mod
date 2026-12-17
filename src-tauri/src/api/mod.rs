@@ -181,6 +181,11 @@ fn canonical(p: &Path) -> PathBuf {
     PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s).to_string())
 }
 
+/// The store key of a collection in a folder of the user's.
+pub fn folder_key(path: &Path) -> String {
+    format!("path:{}", canonical(path).to_string_lossy().to_lowercase())
+}
+
 /// Where a session's collection is, its store key, and whether it is managed.
 pub fn locate(session: &SessionConfig) -> Result<(PathBuf, String, bool)> {
     let cfg = session.api.clone().unwrap_or_default();
@@ -189,9 +194,7 @@ pub fn locate(session: &SessionConfig) -> Result<(PathBuf, String, bool)> {
         if !path.is_dir() {
             bail!("folder_missing: 集合目录不存在：{folder}，请在会话设置里重新选择");
         }
-        let c = canonical(&path);
-        let key = format!("path:{}", c.to_string_lossy().to_lowercase());
-        return Ok((c, key, false));
+        return Ok((canonical(&path), folder_key(&path), false));
     }
     let id = cfg.collection_id.as_deref().map(str::trim).filter(|i| !i.is_empty()).unwrap_or(DRAFTS_ID).to_string();
     if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
@@ -392,6 +395,14 @@ impl ApiManager {
             p.connector = Some(Arc::clone(&c));
         }
         Ok(c)
+    }
+
+    /// Forget the connectors of every pane of a collection: its trust changed, and with it whether
+    /// the collection proxy applies.
+    pub fn reset_connectors(&self, root: &Path) {
+        for p in lock(&self.panes).values_mut().filter(|p| p.root == root) {
+            p.connector = None;
+        }
     }
 
     /// Forget a connector that failed (the next request sets up a new one).

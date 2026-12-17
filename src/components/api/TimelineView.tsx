@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight, Lock, ShieldAlert } from "lucide-react";
 import type { ApiExchange } from "../../types/api";
 import { formatBytes, formatMs, statusClass, timingBars } from "../../utils/apiResponse";
+import { ignoredTlsKeys } from "../../utils/apiTrust";
 
 const HeaderList: React.FC<{ headers: [string, string][] }> = ({ headers }) => (
   <div className="api-tl-headers">
@@ -22,6 +23,7 @@ const Exchange: React.FC<{ ex: ApiExchange; index: number; count: number; open: 
   const [open, setOpen] = useState(initiallyOpen);
   const bars = timingBars(ex.timings);
   const cert = ex.tls?.certificate;
+  const ignored = ignoredTlsKeys(ex.tls?.ignored);
   return (
     <div className="api-tl-ex">
       <div className="api-tl-head" onClick={() => setOpen((o) => !o)}>
@@ -75,6 +77,12 @@ const Exchange: React.FC<{ ex: ApiExchange; index: number; count: number; open: 
                 {ex.tls.alpn && <span className="api-badge">ALPN {ex.tls.alpn}</span>}
                 {ex.tls.insecure && <span className="api-badge api-badge-danger">{t("api.timeline.insecure")}</span>}
               </div>
+              {ignored.length > 0 && (
+                <div className="api-hint">
+                  <ShieldAlert size={12} className="api-danger" />
+                  {t("api.security.ignoredTls", { list: ignored.map((k) => t(`api.security.feature.${k}`, { detail: "" }).trim()).join(t("api.security.listSep")) })}
+                </div>
+              )}
               {cert && (
                 <div className="api-tl-grid">
                   <span>{t("api.timeline.subject")}</span>
