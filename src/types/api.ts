@@ -160,8 +160,12 @@ export interface ApiTestResult {
 export interface ApiLogEntry {
   level: "log" | "debug" | "info" | "warn" | "error";
   text: string;
-  phase: "before-request" | "after-response" | "tests";
+  /** The script phase, or the gRPC hook. */
+  phase: "before-request" | "after-response" | "tests" | ApiGrpcHook;
 }
+
+/** A gRPC hook (Bruno's gRPC scripting); the script `type` is `grpc:<hook>`. */
+export type ApiGrpcHook = "before-call-start" | "before-message-send" | "after-message-receive" | "after-call-end";
 
 /** Whether scripts of a collection may run (`api_trust_get`). */
 export interface ApiTrustState {
@@ -325,6 +329,19 @@ export type ApiGrpcEvent =
   | { type: "message"; json: unknown; size: number }
   | ({ type: "trailers" } & ApiGrpcStatus)
   | { type: "error"; message: string };
+
+/** What one run of a gRPC hook produced (sent after the event it ran for). */
+export interface ApiGrpcScriptEvent {
+  type: "script";
+  hook: ApiGrpcHook;
+  tests: ApiTestResult[];
+  logs: ApiLogEntry[];
+  /** The script failed (a failing Before Call Start also stopped the call). */
+  error?: string | null;
+}
+
+/** Everything that arrives on a call's channel. */
+export type ApiGrpcCallEvent = ApiGrpcEvent | ApiGrpcScriptEvent;
 
 /** What a gRPC / WebSocket send put on the wire: `{{var}}` filled in (base64 for binary frames). */
 export interface ApiSent {

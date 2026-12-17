@@ -1151,3 +1151,274 @@ async fn post_response_variables() {
     assert!(out.errors[1].message.contains("contains invalid characters"));
     assert!(out.error_message().unwrap().starts_with("2 errors in post response variables: \n"));
 }
+
+// ---------------------------------------------------------------- gRPC hooks
+
+fn grpc_ctx() -> GrpcScriptContext {
+    GrpcScriptContext {
+        url: "localhost:50051".into(),
+        method: "/helloworld.Greeter/SayHello".into(),
+        method_type: grpc_method_type(true, true).into(),
+        auth_mode: "bearer".into(),
+        proto_path: Some("protos/hello.proto".into()),
+        metadata: vec![("Authorization".into(), "Bearer t".into()), ("x-trace".into(), "1".into()), ("x-trace".into(), "2".into())],
+        ..Default::default()
+    }
+}
+
+async fn grpc_hook(hook: GrpcHook, code: &str, ctx: &mut GrpcScriptContext, message: Option<&GrpcScriptMessage>) -> ScriptOutcome {
+    let blocks = block(code);
+    run_grpc_hook(hook, &blocks, ctx, message, &env(), &ScriptHooks::default()).await
+}
+
+#[test]
+fn grpc_hook_names_and_blocks() {
+    assert_eq!(GrpcHook::from_kind("grpc:after-call-end"), Some(GrpcHook::AfterCallEnd));
+    assert_eq!(GrpcHook::BeforeMessageSend.name(), "before-message-send");
+    assert_eq!(GrpcHook::from_kind("tests"), None);
+    assert_eq!(serde_json::to_value(GrpcHook::AfterMessageReceive).unwrap(), json!("after-message-receive"));
+    assert_eq!(grpc_method_type(false, true), "server-streaming");
+    let item = json!({ "runtime": { "scripts": [
+        { "type": "before-request", "code": "x" },
+        { "type": "grpc:before-call-start", "code": "old" },
+        { "type": "grpc:before-call-start", "code": "new" },
+        { "type": "grpc:after-call-end", "code": "  " },
+    ] } });
+    assert_eq!(grpc_blocks(&item, "a\\b.yml", GrpcHook::BeforeCallStart), vec![(ScriptOrigin::request("a/b.yml"), "new".to_string())]);
+    assert!(grpc_blocks(&item, "b.yml", GrpcHook::AfterCallEnd).is_empty());
+    assert!(grpc_blocks(&item, "b.yml", GrpcHook::BeforeMessageSend).is_empty());
+}
+
+#[tokio::test]
+async fn grpc_before_call_start_changes_metadata() {
+    let mut ctx = grpc_ctx();
+    let out = grpc_hook(
+        GrpcHook::BeforeCallStart,
+        r#"
+        const r = bru.grpc.request;
+        console.log(r.url, r.method, r.methodType, r.authMode, r.protoPath, r.name);
+        bru.setVar('seen', [r.url, r.method, r.methodType, r.authMode, r.protoPath, r.name, r.messages.count(), r.message === undefined, bru.grpc.response === undefined]);
+        bru.setVar('auth', r.metadata.get('authorization'));
+        bru.setVar('hasTrace2', r.metadata.has('X-TRACE', '2'));
+        bru.setVar('obj', r.metadata.toObject());
+        r.metadata.upsert('X-Trace', 'one');
+        r.metadata.add({ key: 'x-request-id', value: 42 });
+        r.metadata.upsert('trace-bin', new Uint8Array([0, 1, 2, 255]));
+        r.metadata.remove('authorization');
+        r.metadata.add('x-gone', 'a');
+        r.metadata.remove((e) => e.key === 'x-gone');
+        bru.setVar('count', r.metadata.count());
+        r.url = 'changed';
+        "#,
+        &mut ctx,
+        None,
+    )
+    .await;
+    assert!(out.error.is_none(), "{:?}", out.error);
+    assert_eq!(
+        out.changes.runtime.set.get("seen"),
+        Some(&json!(["localhost:50051", "/helloworld.Greeter/SayHello", "bidi", "bearer", "protos/hello.proto", "Create user", 0, true, true]))
+    );
+    assert_eq!(out.changes.runtime.set.get("auth"), Some(&json!("Bearer t")));
+    assert_eq!(out.changes.runtime.set.get("hasTrace2"), Some(&json!(true)));
+    assert_eq!(out.changes.runtime.set.get("obj"), Some(&json!({ "Authorization": "Bearer t", "x-trace": "2" })));
+    assert_eq!(out.changes.runtime.set.get("count"), Some(&json!(3)));
+    assert_eq!(out.logs[0].text, "localhost:50051 /helloworld.Greeter/SayHello bidi bearer protos/hello.proto Create user");
+    let md: Vec<(&str, &str)> = ctx.metadata.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    assert_eq!(md, [("X-Trace", "one"), ("x-request-id", "42"), ("trace-bin", "AAEC/w==")]);
+
+    // clear(), and test() is not available before the call.
+    let mut ctx = grpc_ctx();
+    let out = grpc_hook(GrpcHook::BeforeCallStart, "bru.grpc.request.metadata.clear();\ntest('nope', () => {});", &mut ctx, None).await;
+    assert!(ctx.metadata.is_empty());
+    let err = out.error.expect("test() throws");
+    assert!(err.message.contains("only available in After Message Receive"), "{}", err.message);
+    assert_eq!(err.line, Some(2));
+}
+
+#[tokio::test]
+async fn grpc_before_message_send_is_read_only() {
+    let mut ctx = grpc_ctx();
+    ctx.sent.push(GrpcScriptMessage { data: json!({ "name": "first" }), timestamp: 1000 });
+    let msg = GrpcScriptMessage { data: json!({ "name": "second", "n": "5" }), timestamp: 2000 };
+    let out = grpc_hook(
+        GrpcHook::BeforeMessageSend,
+        r#"
+        const r = bru.grpc.request;
+        bru.setVar('msg', r.message);
+        bru.setVar('sent', [r.messages.count(), r.messages.get().data.name, r.messages.get(5) === undefined, r.messages.map((m) => m.timestamp)]);
+        r.message.data.name = 'changed';
+        bru.setVar('still', r.message.data.name);
+        let err1, err2, err3;
+        try { r.metadata.upsert('a', 'b'); } catch (e) { err1 = e.message; }
+        try { bru.cookies.get('x'); } catch (e) { err2 = e.message; }
+        try { bru.runner.skipRequest(); } catch (e) { err3 = e.message; }
+        bru.setVar('errors', [err1, err2, err3]);
+        bru.setVar('meta', r.metadata.get('x-trace'));
+        "#,
+        &mut ctx,
+        Some(&msg),
+    )
+    .await;
+    assert!(out.error.is_none(), "{:?}", out.error);
+    let set = &out.changes.runtime.set;
+    assert_eq!(set.get("msg"), Some(&json!({ "data": { "name": "second", "n": "5" }, "timestamp": 2000 })));
+    assert_eq!(set.get("sent"), Some(&json!([1, "first", true, [1000]])));
+    assert_eq!(set.get("still"), Some(&json!("second")));
+    assert_eq!(
+        set.get("errors"),
+        Some(&json!([
+            "bru.grpc.request.metadata is read-only: it can only be changed in Before Call Start",
+            "bru.cookies is not available in gRPC scripts",
+            "bru.runner is not available in gRPC scripts"
+        ]))
+    );
+    assert_eq!(set.get("meta"), Some(&json!("2")));
+    // The metadata is not taken back outside Before Call Start.
+    assert_eq!(ctx.metadata.len(), 3);
+}
+
+#[tokio::test]
+async fn grpc_after_message_receive_runs_tests() {
+    let mut ctx = grpc_ctx();
+    ctx.response_metadata = vec![("content-type".into(), "application/grpc".into()), ("x-server".into(), "a".into())];
+    let msg = GrpcScriptMessage { data: json!({ "message": "Hello x" }), timestamp: 3000 };
+    let out = grpc_hook(
+        GrpcHook::AfterMessageReceive,
+        r#"
+        const res = bru.grpc.response;
+        test('message', () => {
+          expect(res.message.data.message).to.equal('Hello x');
+          expect(res.message.timestamp).to.equal(3000);
+          expect(res.metadata.get('X-Server')).to.equal('a');
+          expect(res.messages).to.equal(undefined);
+          expect(res.statusCode).to.equal(undefined);
+          expect(() => res.metadata.upsert('a', 'b')).to.throw('bru.grpc.response.metadata is read-only');
+        });
+        test('fails', () => expect(res.message.data.message).to.equal('nope'));
+        bru.setEnvVar('greeting', res.message.data.message);
+        "#,
+        &mut ctx,
+        Some(&msg),
+    )
+    .await;
+    assert!(out.error.is_none(), "{:?}", out.error);
+    assert_eq!(out.tests.len(), 2);
+    let test = |name: &str| out.tests.iter().find(|t| t.name == name).unwrap_or_else(|| panic!("no test {name}"));
+    assert!(test("message").passed, "{:?}", test("message").error);
+    assert!(!test("fails").passed);
+    assert_eq!(test("fails").error.as_deref(), Some("expected 'Hello x' to equal 'nope'"));
+    assert_eq!(out.changes.environment.set.get("greeting"), Some(&json!("Hello x")));
+}
+
+#[tokio::test]
+async fn grpc_after_call_end_sees_status_and_trailers() {
+    let mut ctx = grpc_ctx();
+    ctx.sent = vec![GrpcScriptMessage { data: json!({ "n": 1 }), timestamp: 1 }, GrpcScriptMessage { data: json!({ "n": 2 }), timestamp: 2 }];
+    ctx.received = vec![GrpcScriptMessage { data: json!({ "sum": 1 }), timestamp: 3 }, GrpcScriptMessage { data: json!({ "sum": 3 }), timestamp: 4 }];
+    ctx.response_metadata = vec![("x-server".into(), "a".into())];
+    ctx.end = Some(GrpcCallEnd {
+        status_code: 5,
+        status_text: "NOT_FOUND".into(),
+        trailers: vec![("grpc-status".into(), "5".into()), ("grpc-message".into(), "no such user".into()), ("x-t".into(), "1".into())],
+        duration_ms: 12.5,
+    });
+    let out = grpc_hook(
+        GrpcHook::AfterCallEnd,
+        r#"
+        const res = bru.grpc.response;
+        const req = bru.grpc.request;
+        test('status', () => {
+          expect(res.statusCode).to.equal(5);
+          expect(res.statusText).to.equal('NOT_FOUND');
+          expect(res.duration).to.equal(12.5);
+          expect(res.trailers.get('grpc-status')).to.equal('5');
+          expect(res.trailers.get('GRPC-MESSAGE')).to.equal('no such user');
+          expect(res.trailers.toObject()).to.eql({ 'grpc-status': '5', 'grpc-message': 'no such user', 'x-t': '1' });
+          expect(res.metadata.get('x-server')).to.equal('a');
+          expect(res.message).to.equal(undefined);
+        });
+        test('messages', () => {
+          expect(res.messages.count()).to.equal(2);
+          expect(res.messages.get(1).data.sum).to.equal(3);
+          expect(res.messages.all().map((m) => m.data.sum)).to.eql([1, 3]);
+          expect(res.messages.find((m) => m.data.sum > 1).timestamp).to.equal(4);
+          expect(res.messages.filter((m) => m.data.sum > 5)).to.eql([]);
+          expect(res.messages.reduce((n, m) => n + m.data.sum, 0)).to.equal(4);
+          const seen = [];
+          res.messages.each((m) => seen.push(m.timestamp));
+          expect(seen).to.eql([3, 4]);
+          expect(req.messages.map((m) => m.data.n)).to.eql([1, 2]);
+          expect(req.metadata.indexOf({ key: 'x-trace', value: '2' })).to.equal(2);
+          expect(req.metadata.all()).to.have.lengthOf(3);
+        });
+        test('status is OK', () => expect(res.statusCode).to.equal(0));
+        "#,
+        &mut ctx,
+        None,
+    )
+    .await;
+    assert!(out.error.is_none(), "{:?}", out.error);
+    // In the order they finished (a test that throws at once comes first, as in Bruno).
+    let mut results: Vec<(&str, bool)> = out.tests.iter().map(|t| (t.name.as_str(), t.passed)).collect();
+    results.sort();
+    assert_eq!(results, [("messages", true), ("status", true), ("status is OK", false)], "{:?}", out.tests);
+}
+
+#[tokio::test]
+async fn grpc_hook_errors_are_reported() {
+    let mut ctx = grpc_ctx();
+    ctx.end = Some(GrpcCallEnd { status_code: 0, status_text: "OK".into(), ..Default::default() });
+    let out = grpc_hook(
+        GrpcHook::AfterCallEnd,
+        "bru.setVar('before', 1);\ntest('ok', () => {});\nconsole.log('x');\nbru.grpc.response.nothing.here;\nbru.setVar('after', 1);",
+        &mut ctx,
+        None,
+    )
+    .await;
+    let err = out.error.expect("the script throws");
+    assert_eq!(err.kind, ScriptErrorKind::Exception);
+    assert!(err.message.starts_with("TypeError"), "{}", err.message);
+    assert_eq!(err.line, Some(4));
+    assert_eq!(err.origin, Some(ScriptOrigin::request("users/create.yml")));
+    // What ran before the error counts.
+    assert_eq!(out.changes.runtime.set.get("before"), Some(&json!(1)));
+    assert!(!out.changes.runtime.set.contains_key("after"));
+    assert_eq!(out.tests.len(), 1);
+    assert_eq!(out.logs.len(), 1);
+
+    // An endless hook stops at the limit.
+    let mut e = env();
+    e.limits.cpu_time = Duration::from_millis(200);
+    let blocks = block("while (true) {}");
+    let out = run_grpc_hook(GrpcHook::AfterMessageReceive, &blocks, &mut grpc_ctx(), None, &e, &ScriptHooks::default()).await;
+    assert_eq!(out.error.expect("timeout").kind, ScriptErrorKind::Timeout);
+
+    // No code: nothing runs.
+    let out = run_grpc_hook(GrpcHook::AfterCallEnd, &[], &mut grpc_ctx(), None, &env(), &ScriptHooks::default()).await;
+    assert_eq!(out, ScriptOutcome::default());
+}
+
+#[tokio::test]
+async fn grpc_hooks_reach_variables_and_send_request() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let hooks = ScriptHooks { send_request: Some(fake_send(seen.clone())), ..Default::default() };
+    let mut e = env();
+    e.scopes.environment.insert("host".into(), json!("h"));
+    e.scopes.runtime.insert("old".into(), json!(1));
+    let blocks = block(
+        r#"
+        const r = await bru.sendRequest({ url: bru.interpolate('http://{{host}}/ok') });
+        await bru.sleep(1);
+        bru.setVar('id', r.data.id);
+        bru.deleteVar('old');
+        bru.setGlobalEnvVar('g', bru.getEnvVar('host'));
+        "#,
+    );
+    let out = run_grpc_hook(GrpcHook::BeforeCallStart, &blocks, &mut grpc_ctx(), None, &e, &hooks).await;
+    assert!(out.error.is_none(), "{:?}", out.error);
+    assert_eq!(seen.lock().unwrap()[0].request.url, "http://h/ok");
+    assert_eq!(out.changes.runtime.set.get("id"), Some(&json!(7)));
+    assert_eq!(out.changes.runtime.deleted, ["old"]);
+    assert_eq!(out.changes.global.set.get("g"), Some(&json!("h")));
+}

@@ -227,8 +227,9 @@ pub fn client_like(c: &ClientConfig) -> ClientConfig {
     n
 }
 
-/// `bru.sendRequest` / `axios` through the request's client settings.
-fn send_hook(base: &ClientConfig) -> script::SendRequestHook {
+/// `bru.sendRequest` / `axios` through the request's client settings (also used for the hooks of
+/// gRPC calls, with the pane's route).
+pub fn send_hook(base: &ClientConfig) -> script::SendRequestHook {
     let template = Arc::new(client_like(base));
     Arc::new(move |req: script::ScriptHttpRequest| {
         let mut c = client_like(&template);

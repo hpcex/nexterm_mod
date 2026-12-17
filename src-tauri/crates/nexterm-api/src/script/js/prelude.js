@@ -1769,6 +1769,173 @@
     varsVersion++;
   }
 
+  // ---------------------------------------------------------------- bru.grpc
+
+  // gRPC hooks (Bruno's gRPC scripting, beta): `bru.grpc.request` / `bru.grpc.response` instead of
+  // `req` / `res`. Message lists are always read-only; the request metadata can only change in
+  // Before Call Start, and what it holds afterwards goes back to the call (`result().grpcMetadata`).
+  const GRPC_BCS = "grpc:before-call-start";
+  const GRPC_TEST_HOOKS = ["grpc:after-message-receive", "grpc:after-call-end"];
+
+  function bytesBase64(d) {
+    if (isBuffer(d)) return d.toString("base64");
+    const bytes = d instanceof ArrayBuffer ? new Uint8Array(d) : new Uint8Array(d.buffer, d.byteOffset, d.byteLength);
+    return btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(""));
+  }
+
+  // Metadata values are text; bytes become base64 (what `-bin` keys hold).
+  function metadataValue(v) {
+    if (v === undefined || v === null) return "";
+    if (isBuffer(v) || v instanceof ArrayBuffer || ArrayBuffer.isView(v)) return bytesBase64(v);
+    if (typeof v === "object") return JSON.stringify(v);
+    return String(v);
+  }
+
+  /** `{ data, timestamp }` messages: `get(i = 0)`, `all()`, `count()` and the array helpers. */
+  class GrpcMessageList {
+    #items;
+    constructor(items) {
+      this.#items = Array.isArray(items) ? items : [];
+    }
+    #bound(fn, context) {
+      return context !== undefined ? fn.bind(context) : fn;
+    }
+    get(index = 0) {
+      return copy(this.#items[index]);
+    }
+    all() {
+      return copy(this.#items);
+    }
+    count() {
+      return this.#items.length;
+    }
+    find(fn, context) {
+      return this.all().find(this.#bound(fn, context));
+    }
+    filter(fn, context) {
+      return this.all().filter(this.#bound(fn, context));
+    }
+    map(fn, context) {
+      return this.all().map(this.#bound(fn, context));
+    }
+    each(fn, context) {
+      this.all().forEach(this.#bound(fn, context));
+    }
+    reduce(fn, ...rest) {
+      return rest.length ? this.all().reduce(fn, rest[0]) : this.all().reduce(fn);
+    }
+    toJSON() {
+      return this.all();
+    }
+    [Symbol.iterator]() {
+      return this.all()[Symbol.iterator]();
+    }
+  }
+
+  /** Metadata entries `{ key, value }`, keys case-insensitive; writable only where allowed. */
+  class GrpcMetadataList extends ReadOnlyPropertyList {
+    #entries;
+    #readOnly;
+    constructor(entries, readOnlyMessage) {
+      super({ caseInsensitiveKeys: true, dataSource: () => entries });
+      this.#entries = entries;
+      this.#readOnly = readOnlyMessage;
+    }
+    #assertWritable() {
+      if (this.#readOnly) throw new Error(this.#readOnly);
+    }
+    #removeKey(key) {
+      for (let i = this.#entries.length - 1; i >= 0; i--) if (this._keyMatches(this.#entries[i].key, key)) this.#entries.splice(i, 1);
+    }
+    upsert(keyOrItem, value) {
+      this.#assertWritable();
+      let key = keyOrItem;
+      if (keyOrItem && typeof keyOrItem === "object") {
+        key = keyOrItem.key;
+        value = keyOrItem.value;
+      }
+      if (typeof key !== "string" || !key.trim()) throw new TypeError("Metadata key must be a non-empty string");
+      const entry = { key, value: metadataValue(value) };
+      const i = this.#entries.findIndex((e) => this._keyMatches(e.key, key));
+      if (i < 0) {
+        this.#entries.push(entry);
+        return true;
+      }
+      for (let j = this.#entries.length - 1; j > i; j--) if (this._keyMatches(this.#entries[j].key, key)) this.#entries.splice(j, 1);
+      this.#entries[i] = entry;
+      return false;
+    }
+    add(itemOrKey, value) {
+      if (typeof itemOrKey === "string") return this.upsert(itemOrKey, value);
+      this.#assertWritable();
+      if (!itemOrKey || typeof itemOrKey !== "object") throw new TypeError("metadata.add expects { key, value }");
+      return this.upsert(itemOrKey.key, itemOrKey.value);
+    }
+    remove(predicate, context) {
+      this.#assertWritable();
+      if (typeof predicate === "function") {
+        const bound = this._bind(predicate, context);
+        for (let i = this.#entries.length - 1; i >= 0; i--) if (bound(copy(this.#entries[i]))) this.#entries.splice(i, 1);
+      } else if (typeof predicate === "string") this.#removeKey(predicate);
+      else if (predicate && typeof predicate === "object" && typeof predicate.key === "string") this.#removeKey(predicate.key);
+    }
+    clear() {
+      this.#assertWritable();
+      this.#entries.length = 0;
+    }
+  }
+
+  function pairsToEntries(pairs) {
+    return (pairs || []).map(([key, value]) => ({ key: String(key), value: String(value) }));
+  }
+
+  function makeGrpc(G) {
+    const R = G.request || {};
+    const request = {};
+    const fixed = (o, name, value) => Object.defineProperty(o, name, { value, enumerable: true, writable: false, configurable: false });
+    const live = (o, name, get) => Object.defineProperty(o, name, { get, enumerable: true, configurable: false });
+    fixed(request, "url", R.url);
+    fixed(request, "method", R.method);
+    fixed(request, "methodType", R.methodType);
+    fixed(request, "authMode", R.authMode || "none");
+    fixed(request, "protoPath", R.protoPath === null ? undefined : R.protoPath);
+    fixed(request, "name", R.name);
+    fixed(request, "messages", new GrpcMessageList(R.messages));
+    fixed(
+      request,
+      "metadata",
+      new GrpcMetadataList(S.grpcMetadata, S.phase === GRPC_BCS ? null : "bru.grpc.request.metadata is read-only: it can only be changed in Before Call Start"),
+    );
+    if (hasOwn(R, "message")) live(request, "message", () => copy(R.message));
+    const grpc = { request: Object.freeze(request) };
+    const P = G.response;
+    if (P) {
+      const response = {};
+      const readOnly = (name) => `bru.grpc.response.${name} is read-only`;
+      if (hasOwn(P, "message")) live(response, "message", () => copy(P.message));
+      if (hasOwn(P, "messages")) fixed(response, "messages", new GrpcMessageList(P.messages));
+      if (hasOwn(P, "metadata")) fixed(response, "metadata", new GrpcMetadataList(pairsToEntries(P.metadata), readOnly("metadata")));
+      if (hasOwn(P, "trailers")) fixed(response, "trailers", new GrpcMetadataList(pairsToEntries(P.trailers), readOnly("trailers")));
+      for (const name of ["statusCode", "statusText", "duration"]) if (hasOwn(P, name)) fixed(response, name, P[name] === null ? undefined : P[name]);
+      grpc.response = Object.freeze(response);
+    }
+    return Object.freeze(grpc);
+  }
+
+  // What Bruno leaves out of gRPC scripts.
+  function restrictForGrpc(bru) {
+    for (const name of ["cookies", "runner"]) {
+      Object.defineProperty(bru, name, {
+        enumerable: false,
+        configurable: true,
+        get() {
+          throw new Error(`bru.${name} is not available in gRPC scripts`);
+        },
+      });
+    }
+    bru.grpc = makeGrpc(S.grpc);
+  }
+
   // ---------------------------------------------------------------- test()
 
   async function test(description, callback) {
@@ -1867,6 +2034,8 @@
       main: { state: "pending" },
       req: null,
       res: null,
+      grpc: cfg.grpc || null,
+      grpcMetadata: cfg.grpc ? pairsToEntries(cfg.grpc.request && cfg.grpc.request.metadata) : null,
     };
     varsVersion++;
     installGlobals();
@@ -1878,7 +2047,16 @@
       S.res = makeResponse(cfg.response);
       defineValue("res", S.res.res);
     }
-    defineValue("bru", makeBru());
+    const bru = makeBru();
+    if (S.grpc) {
+      restrictForGrpc(bru);
+      if (!GRPC_TEST_HOOKS.includes(S.phase)) {
+        defineValue("test", () => {
+          throw new Error("test() is only available in After Message Receive and After Call End");
+        });
+      }
+    }
+    defineValue("bru", bru);
   }
 
   function track(promise) {
@@ -1908,6 +2086,7 @@
       tests: S.tests,
       request: S.req && S.phase === "before-request" ? exportRequest(S.req.R) : undefined,
       responseBody: S.res && S.resBodyChanged ? { value: S.res.state.data } : undefined,
+      grpcMetadata: S.grpc && S.phase === GRPC_BCS ? S.grpcMetadata.map((e) => [String(e.key), String(e.value)]) : undefined,
     };
     try {
       return JSON.stringify(out);

@@ -15,7 +15,7 @@ import type {
   ApiRunnerResult,
   ApiTrustState,
   ApiHistoryEntry,
-  ApiGrpcEvent,
+  ApiGrpcCallEvent,
   ApiSendEvent,
   ApiWsConnectInfo,
   ApiWsEvent,
@@ -98,9 +98,10 @@ export const apiBackend = {
   /** Example input message and JSON schema of a method's input type (after `grpcDescribe`). */
   grpcTemplate: (instanceId: string, path: string, method: string) =>
     call<{ inputType: string; outputType: string; example: unknown; schema: unknown }>("api_grpc_template", { instanceId, path, method }),
-  grpcStart: (instanceId: string, args: ApiSendArgs, onEvent: (e: ApiGrpcEvent) => void) =>
-    call<{ id: string }>("api_grpc_start", { instanceId, args, events: new Channel<ApiGrpcEvent>(onEvent) }),
-  /** Sends one message (JSON text, `{{vars}}` filled in); unary / server-streaming calls take exactly one. */
+  /** Starts a call; `onEvent` gets its events and the results of the request's gRPC hooks (`script`). */
+  grpcStart: (instanceId: string, args: ApiSendArgs, onEvent: (e: ApiGrpcCallEvent) => void) =>
+    call<{ id: string }>("api_grpc_start", { instanceId, args, events: new Channel<ApiGrpcCallEvent>(onEvent) }),
+  /** Sends one message (JSON text, `{{vars}}` filled in; Before Message Send runs first); unary / server-streaming calls take exactly one. */
   grpcSend: (id: string, message: string) => call<ApiSent>("api_grpc_send", { id, message }),
   grpcEnd: (id: string) => call<void>("api_grpc_end", { id }),
   grpcCancel: (id: string) => call<void>("api_grpc_cancel", { id }),

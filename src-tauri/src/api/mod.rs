@@ -9,6 +9,7 @@
 
 pub mod cli;
 pub mod commands;
+pub mod grpc_scripts;
 pub mod history;
 pub mod oauth;
 pub mod route;

@@ -231,6 +231,10 @@
 .api-ws-reason {
   font-weight: 400;
 }
+.api-grpc-script-notice {
+  flex: none;
+  margin: 6px 8px 0;
+}
 .api-grpc-status-msg {
   flex: 1;
   min-width: 0;
