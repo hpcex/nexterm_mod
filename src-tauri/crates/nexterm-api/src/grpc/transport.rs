@@ -290,6 +290,7 @@ async fn run(
 
 async fn connect(connector: &dyn Connector, target: &GrpcTarget, tls: &TlsOptions) -> Result<(SendRequest<RequestBody>, ConnectInfo)> {
     let dialed = connector.dial(&target.host, target.port).await?;
+    let route = dialed.route.unwrap_or_else(|| connector.describe());
     let mut timing = ConnectTiming { dns_ms: dialed.dns.map(ms), connect_ms: ms(dialed.connect), tls_ms: None };
     let (stream, tls_info) = if target.tls {
         let mut opts = tls.clone();
@@ -315,7 +316,7 @@ async fn connect(connector: &dyn Connector, target: &GrpcTarget, tls: &TlsOption
     tokio::spawn(async move {
         let _ = connection.await;
     });
-    Ok((sender, ConnectInfo { route: connector.describe(), remote_addr: dialed.remote_addr, timing, tls: tls_info }))
+    Ok((sender, ConnectInfo { route, remote_addr: dialed.remote_addr, timing, tls: tls_info }))
 }
 
 fn build_request(

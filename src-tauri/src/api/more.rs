@@ -123,11 +123,15 @@ pub fn api_copy_request(
 
 /// Saves a request that is not in the collection yet (a new, unsaved request, or "save as"):
 /// creates `parent/<name>.yml` (Bruno's file naming, unique) with the editor's content in one
-/// step. Returns the new path.
+/// step. `from`: the saved request a "save as" started from, whose own settings in
+/// `nexterm.json` (proxy, certificate check) the new request gets too. Returns the new path.
 #[tauri::command]
-pub fn api_create_with(ctx: State<'_, AppContext>, root: String, parent: String, name: String, json: Value) -> Result<String, String> {
+pub fn api_create_with(ctx: State<'_, AppContext>, root: String, parent: String, name: String, json: Value, from: Option<String>) -> Result<String, String> {
     let s = ctx.apis.by_root(&root).map_err(err)?;
     let rel = s.collection.create_request_with(&parent, &name, &json).map_err(err)?;
+    if let Some(from) = from.as_deref().filter(|f| !f.trim().is_empty()) {
+        s.collection.copy_request_settings(from, &rel).map_err(err)?;
+    }
     ctx.apis.touch(&s);
     Ok(rel)
 }

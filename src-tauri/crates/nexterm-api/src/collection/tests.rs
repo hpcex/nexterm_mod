@@ -156,6 +156,47 @@ fn request_tls_overrides_follow_renames_moves_and_deletes() {
 }
 
 #[test]
+fn request_proxies_follow_renames_moves_copies_and_deletes() {
+    use crate::proxy::{request_proxy, RequestProxy, REQUEST_PROXIES};
+    let (_d, c) = temp_collection();
+    let f = c.create_folder("", "users").unwrap();
+    let a = c.create_request(&f, "a", ItemKind::Http).unwrap();
+    let b = c.create_request("", "b", ItemKind::Grpc).unwrap();
+    let custom = json!({ "mode": "custom", "config": { "protocol": "socks5", "hostname": "p", "port": 1080 } });
+    let mut s = c.settings();
+    s.extra.insert(REQUEST_PROXIES.into(), json!({ a.clone(): custom.clone(), b.clone(): { "mode": "direct" } }));
+    s.extra.insert(INSECURE_REQUESTS.into(), json!({ a.clone(): true }));
+    c.save_settings(&s).unwrap();
+    let proxy_of = |p: &str| request_proxy(c.root(), p);
+    assert_eq!(proxy_of(&a), RequestProxy::Custom(custom["config"].clone()));
+    assert_eq!(proxy_of(&b), RequestProxy::Direct);
+
+    // A renamed folder takes its requests' settings along (both maps).
+    let f2 = c.rename(&f, "people").unwrap();
+    let a2 = format!("{f2}/a.yml");
+    assert_eq!(proxy_of(&a2), RequestProxy::Custom(custom["config"].clone()));
+    assert_eq!(proxy_of(&a), RequestProxy::Inherit);
+    assert_eq!(c.request_insecure(&a2), Some(true));
+    // Renamed and moved requests too.
+    let b2 = c.rename(&b, "bee").unwrap();
+    assert_eq!(proxy_of(&b2), RequestProxy::Direct);
+    let b3 = c.move_item(&b2, &f2, 0).unwrap();
+    assert_eq!(proxy_of(&b3), RequestProxy::Direct);
+    assert_eq!(proxy_of(&b2), RequestProxy::Inherit);
+    // A copy behaves like the original.
+    let copy = c.duplicate(&a2).unwrap();
+    assert_eq!(proxy_of(&copy), RequestProxy::Custom(custom["config"].clone()));
+    assert_eq!(c.request_insecure(&copy), Some(true));
+    // Deleting a request drops its entries; the last one removes the map.
+    c.delete(&copy).unwrap();
+    assert_eq!(proxy_of(&copy), RequestProxy::Inherit);
+    assert_eq!(c.settings().extra[REQUEST_PROXIES].as_object().unwrap().len(), 2);
+    c.delete(&f2).unwrap();
+    let after = c.settings();
+    assert!(after.extra.get(REQUEST_PROXIES).is_none() && after.extra.get(INSECURE_REQUESTS).is_none(), "{after:?}");
+}
+
+#[test]
 fn bru_collections_are_refused_with_a_hint() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("bruno.json"), "{}").unwrap();

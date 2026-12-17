@@ -16,6 +16,7 @@ pub mod links;
 pub mod live;
 pub mod more;
 pub mod oauth;
+pub mod proxy;
 pub mod route;
 pub mod store;
 pub mod streams;
@@ -495,21 +496,37 @@ impl ApiManager {
         if let Route::Pane { pane_id } = route {
             return Ok(Arc::new(route::PaneConnector::new(pane_id)?));
         }
-        let explicit_direct = *route == Route::Direct;
-        // A session that goes direct uses the collection file's proxy, when the collection is
-        // trusted (a cloned repository must not send requests through a proxy of its choosing).
-        let collection_proxy = if !explicit_direct && !route::uses_route(session) {
-            lock(&self.collections)
-                .get(root)
-                .filter(|s| trust::trusted(&s.key))
-                .and_then(|s| s.collection.read(nexterm_api::collection::ROOT_FILE).ok())
-                .and_then(|f| route::collection_proxy(&f.node.to_json()))
-        } else {
-            None
-        };
-        Ok(match collection_proxy {
-            Some((proxy, bypass)) => Arc::new(route::CollectionProxyConnector { proxy, bypass }),
+        Ok(match self.collection_proxy(route, session, root) {
+            Some(proxy) => route::collection_proxy_connector(proxy),
             None => route::connector_for(instance_id, session, sink).await?,
+        })
+    }
+
+    /// A session that goes direct uses the collection file's proxy, when the collection is
+    /// trusted (a cloned repository must not send requests through a proxy of its choosing).
+    /// `session`: with the pane's route applied.
+    fn collection_proxy(&self, route: &Route, session: &SessionConfig, root: &Path) -> Option<nexterm_api::proxy::ProxySpec> {
+        if matches!(route, Route::Direct | Route::Pane { .. }) || route::uses_route(session) {
+            return None;
+        }
+        lock(&self.collections)
+            .get(root)
+            .filter(|s| trust::trusted(&s.key))
+            .and_then(|s| s.collection.read(nexterm_api::collection::ROOT_FILE).ok())
+            .and_then(|f| nexterm_api::proxy::collection_proxy(&f.node.to_json()))
+    }
+
+    /// What a request whose proxy setting is "inherit" goes through, before connecting: the
+    /// collection's proxy when it applies, else the pane's route.
+    pub fn inherited_route(&self, instance_id: &str) -> Option<RouteDesc> {
+        let (route, session, root) = {
+            let panes = lock(&self.panes);
+            let p = panes.get(instance_id)?;
+            (p.route.clone(), route::routed_session(&p.session, &p.route), p.root.clone())
+        };
+        Some(match self.collection_proxy(&route, &session, &root) {
+            Some(p) => RouteDesc::CollectionProxy { host: p.host, port: p.port, kind: Some(p.protocol.as_str().into()), bypassed: false },
+            None => lock(&self.panes).get(instance_id).map(|p| route::describe_route(&p.session, &p.route)).unwrap_or(RouteDesc::Direct),
         })
     }
 

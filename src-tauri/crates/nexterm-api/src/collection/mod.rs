@@ -37,6 +37,9 @@ pub const NEXTERM_FILE: &str = "nexterm.json";
 /// `nexterm.json`: `{ "<request path>": true | false }`, a request's own "ignore certificate
 /// errors" over the collection's `insecureTls`.
 pub const INSECURE_REQUESTS: &str = "insecureTlsRequests";
+/// `nexterm.json` maps keyed by request path ([`INSECURE_REQUESTS`],
+/// [`crate::proxy::REQUEST_PROXIES`]): they follow renames, moves, deletes and copies.
+pub const REQUEST_SETTING_MAPS: [&str; 2] = [INSECURE_REQUESTS, crate::proxy::REQUEST_PROXIES];
 const SUPPORTED_MAJOR: &str = "1.";
 
 /// [`Collection::request_insecure`] for a collection directory.
@@ -254,31 +257,54 @@ impl Collection {
         request_insecure(&self.root, rel)
     }
 
-    /// Request paths in `nexterm.json` follow a rename or move (`to`), or go with a delete.
+    /// Request paths in `nexterm.json` ([`REQUEST_SETTING_MAPS`]) follow a rename or move
+    /// (`to`), or go with a delete.
     fn remap_request_settings(&self, from: &str, to: Option<&str>) -> Result<()> {
         let mut settings = self.settings();
-        let Some(Value::Object(map)) = settings.extra.get_mut(INSECURE_REQUESTS) else { return Ok(()) };
         let from = from.trim_matches('/');
         let mut changed = false;
-        let keys: Vec<String> = map.keys().cloned().collect();
-        for k in keys {
-            let moved = if k == from {
-                Some(to.map(str::to_string))
-            } else {
-                k.strip_prefix(&format!("{from}/")).map(|rest| to.map(|t| join_rel(t, rest)))
-            };
-            if let Some(target) = moved {
-                changed = true;
-                let v = map.remove(&k);
-                if let (Some(t), Some(v)) = (target, v) {
-                    map.insert(t, v);
+        for name in REQUEST_SETTING_MAPS {
+            let Some(Value::Object(map)) = settings.extra.get_mut(name) else { continue };
+            let keys: Vec<String> = map.keys().cloned().collect();
+            for k in keys {
+                let moved = if k == from {
+                    Some(to.map(str::to_string))
+                } else {
+                    k.strip_prefix(&format!("{from}/")).map(|rest| to.map(|t| join_rel(t, rest)))
+                };
+                if let Some(target) = moved {
+                    changed = true;
+                    let v = map.remove(&k);
+                    if let (Some(t), Some(v)) = (target, v) {
+                        map.insert(t, v);
+                    }
+                }
+            }
+            if map.is_empty() {
+                settings.extra.remove(name);
+            }
+        }
+        if changed {
+            self.save_settings(&settings)?;
+        }
+        Ok(())
+    }
+
+    /// A copy of a request (duplicate, "save as") gets the original's own settings in
+    /// `nexterm.json` too.
+    pub fn copy_request_settings(&self, from: &str, to: &str) -> Result<()> {
+        let mut settings = self.settings();
+        let from = from.trim_matches('/');
+        let mut changed = false;
+        for name in REQUEST_SETTING_MAPS {
+            if let Some(Value::Object(map)) = settings.extra.get_mut(name) {
+                if let Some(v) = map.get(from).cloned() {
+                    map.insert(to.to_string(), v);
+                    changed = true;
                 }
             }
         }
         if changed {
-            if map.is_empty() {
-                settings.extra.remove(INSECURE_REQUESTS);
-            }
             self.save_settings(&settings)?;
         }
         Ok(())
@@ -746,6 +772,7 @@ impl Collection {
             info.insert("seq", Node::Int(self.next_seq(&parent, false)?));
         }
         self.write_node(&new_rel, &node)?;
+        self.copy_request_settings(rel, &new_rel)?;
         Ok(new_rel)
     }
 

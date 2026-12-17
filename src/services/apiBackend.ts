@@ -4,6 +4,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { SessionConfig } from "../types/domain";
 import type {
+  ApiCommandProxy,
   ApiCookie,
   ApiFileContent,
   ApiFolderKind,
@@ -27,6 +28,7 @@ import type {
   ApiRequestView,
   ApiSecretRef,
   ApiRoute,
+  ApiRouteDesc,
   ApiRouteStatus,
   ApiScopeVars,
   ApiSendArgs,
@@ -79,7 +81,9 @@ export const apiBackend = {
   remove: (root: string, path: string) => call<void>("api_delete", { root, path }),
   duplicate: (root: string, path: string) => call<string>("api_duplicate", { root, path }),
   /** Saves a request that is not in the collection yet (new / save as): `parent/<name>.yml` with `json`; returns its path. */
-  createWith: (root: string, parent: string, name: string, json: ApiJson) => call<string>("api_create_with", { root, parent, name, json }),
+  /** `from`: the saved request a "save as" started from (its own proxy / certificate settings go along). */
+  createWith: (root: string, parent: string, name: string, json: ApiJson, from?: string) =>
+    call<string>("api_create_with", { root, parent, name, json, from: from ?? null }),
   envCreate: (root: string, name: string) => call<string>("api_env_create", { root, name }),
   envRename: (root: string, path: string, name: string) => call<string>("api_env_rename", { root, path, name }),
   envDelete: (root: string, path: string) => call<void>("api_env_delete", { root, path }),
@@ -107,7 +111,7 @@ export const apiBackend = {
   /** Part of a response body. */
   responseBody: (responseId: string, offset: number, length: number) => call<ArrayBuffer>("api_response_body", { responseId, offset, length }),
   saveResponse: (responseId: string, path: string) => call<void>("api_response_save", { responseId, path }),
-  prepare: (args: ApiSendArgs) => call<{ request: ApiRequestView; unresolved: string[] }>("api_prepare", { args: { requestId: "", ...args } }),
+  prepare: (args: ApiSendArgs) => call<{ request: ApiRequestView; unresolved: string[]; proxy?: ApiCommandProxy }>("api_prepare", { args: { requestId: "", ...args } }),
   variables: (args: ApiSendArgs) => call<ApiScopeVars[]>("api_variables", { args: { requestId: "", ...args } }),
   /** OAuth 2 "Get access token" / "Refresh" / "Clear" for an auth form (`path`: the file it is in). */
   oauth2: (instanceId: string, args: { root: string; path: string; item?: ApiJson; environment?: string; auth: ApiJson; action: "fetch" | "refresh" | "clear" }) =>
@@ -149,8 +153,11 @@ export const apiBackend = {
   wsPing: (id: string) => call<void>("api_ws_ping", { id }),
   wsClose: (id: string, code?: number, reason?: string) => call<void>("api_ws_close", { id, code: code ?? null, reason: reason ?? null }),
   // ---- temporary forwards: open a remote service in the browser through the pane's route
-  forwardStart: (instanceId: string, url: string) =>
-    call<{ id: string; target: string; localPort: number; localUrl?: string }>("api_forward_start", { instanceId, url }),
+  /** `request`: the request it is opened for (its own proxy setting is taken too). */
+  forwardStart: (instanceId: string, url: string, request?: Omit<ApiSendArgs, "requestId">) =>
+    call<{ id: string; target: string; localPort: number; localUrl?: string }>("api_forward_start", { instanceId, url, request: request ? { requestId: "", ...request } : null }),
+  /** What a request whose proxy setting is "inherit" goes through in this pane (the collection's proxy, else the pane's route). */
+  proxyInherit: (instanceId: string) => call<ApiRouteDesc>("api_proxy_inherit", { instanceId }),
   forwardList: (instanceId: string) => call<{ id: string; target: string; localPort: number }[]>("api_forward_list", { instanceId }),
   forwardStop: (id: string) => call<void>("api_forward_stop", { id }),
   // ---- collection trust (scripts of collections in folders of the user's)

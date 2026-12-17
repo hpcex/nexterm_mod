@@ -40,13 +40,24 @@ export function routeDescText(
     case "proxy":
       return t("api.route.proxy", { kind: d.type.toUpperCase(), host: `${d.host}:${d.port}` });
     case "collectionProxy":
+      if (d.bypassed) return t("apiProxy.route.collectionBypassed", { over: t("api.route.direct") });
       return t("apiLinks.route.collectionProxy", { host: `${d.host}:${d.port}` });
+    case "requestProxy": {
+      const over = routeDescText(t, d.over ?? { kind: "direct" }, sessions, panes);
+      if (d.bypassed) return t("apiProxy.route.requestBypassed", { over });
+      const args = { kind: d.type.toUpperCase(), host: `${d.host}:${d.port}`, over };
+      return d.over ? t("apiProxy.route.requestOver", args) : t("apiProxy.route.request", args);
+    }
+    case "noProxy":
+      return t("apiProxy.route.noProxy", { over: routeDescText(t, d.over ?? { kind: "direct" }, sessions, panes) });
+    case "proxyIgnored":
+      return t("apiProxy.route.ignored", { over: routeDescText(t, d.over ?? { kind: "direct" }, sessions, panes) });
     default:
       return t("api.route.direct");
   }
 }
 
-const DESC_KINDS = new Set(["direct", "via", "pane", "jump", "node", "proxy", "collectionProxy"]);
+const DESC_KINDS = new Set(["direct", "via", "pane", "jump", "node", "proxy", "collectionProxy", "requestProxy", "noProxy", "proxyIgnored"]);
 
 /** The structured description in a timeline's route (JSON), else null (plain text of an older entry). */
 export function parseRouteDesc(raw: string | null | undefined): ApiRouteDesc | null {

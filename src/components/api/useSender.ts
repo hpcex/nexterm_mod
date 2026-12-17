@@ -16,6 +16,7 @@ import { applySendEvent, liveReconnect, liveSnapshot, liveStart, type LiveRespon
 import { bodyKind, decodeText, formatBytes, headerValue } from "../../utils/apiResponse";
 import { reconnectDelay, shouldReconnect, SSE_MAX_FAILURES, withLastEventId } from "../../utils/apiSse";
 import { requestDisplayName } from "../../utils/apiUx";
+import { routeText } from "../../utils/apiRoute";
 import { useApiPane } from "./context";
 import type { SseControls } from "./ResponseView";
 
@@ -80,6 +81,7 @@ export function useSender(tabId: string): Sender {
       stopped: t("api.paneConsole.words.stopped"),
       reused: t("api.paneConsole.words.reused"),
       phase: (k) => (k === "total" ? t("api.paneConsole.words.total") : t(`api.timeline.phase.${k}`)),
+      route: (raw) => routeText(t, raw),
     }),
     [t]
   );

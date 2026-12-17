@@ -7,7 +7,9 @@
 //! CA, "ignore certificate errors": `tls_setup_as`), plus `--cacert` / `--insecure`. Requests go
 //! out over plain TCP (no session route): through `--proxy`, else the collection's own proxy
 //! (`config.proxy`), else the system proxy (`HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` with
-//! `NO_PROXY`, else the Windows proxy settings); `--noproxy` goes direct.
+//! `NO_PROXY`, else the Windows proxy settings); a request with a proxy setting of its own
+//! (`nexterm.json` `requestProxies`) takes that instead. `--noproxy` goes direct, requests' own
+//! proxies included.
 //! Secret variables and OAuth 2 tokens come from this machine's Nexterm data folder.
 //!
 //! The release exe is a GUI program: run it as `nexterm.exe api run ... | Out-Host` (PowerShell)
@@ -22,11 +24,10 @@ use futures_util::future::BoxFuture;
 use nexterm_api::collection::Collection;
 use nexterm_api::http::ClientConfig;
 use nexterm_api::net::{Connector, Dialed, DirectConnector, TlsOptions};
+use nexterm_api::proxy::{parse_bypass, ProxySource, ProxySpec, RequestProxyPolicy};
 use nexterm_api::runner::{failure_lines, read_data_file, run_collection, RunnerOptions};
 use nexterm_api::run::AuthHooks;
 use serde_json::Value;
-
-use crate::models::ProxyConfig;
 
 const USAGE: &str = "用法 / Usage: nexterm.exe api run <集合目录 collection dir> [选项 options]
   -e, --env <名称>            环境 / environment
@@ -42,8 +43,8 @@ const USAGE: &str = "用法 / Usage: nexterm.exe api run <集合目录 collectio
   --reporter-junit <文件>     同 --reporter junit=<文件>（-html、-json 同理）/ same as --reporter junit=<file>
   --insecure                  不验证 TLS 证书 / do not verify TLS certificates
   --cacert <文件>             额外信任的 CA 证书（PEM）/ extra trusted CA certificates (PEM)
-  --proxy <地址>              经这个代理（http:// socks5:// socks4://）/ use this proxy
-  --noproxy                   不用任何代理 / no proxy at all
+  --proxy <地址>              经这个代理（http:// https:// socks5:// socks4://）/ use this proxy
+  --noproxy                   不用任何代理（包括请求自己的代理）/ no proxy at all (requests' own too)
   --timeout <毫秒>            单个请求超时 / per-request timeout (ms)
   --stream-max-messages <n>   WebSocket / gRPC / 订阅 / SSE 收到 n 条后结束 / end streams after n messages
                               （默认 default: gRPC 到调用结束 until the call ends, WebSocket 与发送条数相同 as many as sent, SSE / 订阅 1）
@@ -180,89 +181,42 @@ fn parse(args: &[String]) -> Result<Args, String> {
 
 // ---- proxies
 
-/// `http://user:pass@host:port`, `socks5://host:port`, `host:port` (HTTP).
-fn parse_proxy(text: &str) -> Option<ProxyConfig> {
-    let t = text.trim();
-    let with_scheme = if t.contains("://") { t.to_string() } else { format!("http://{t}") };
-    let u = url::Url::parse(&with_scheme).ok()?;
-    let kind = match u.scheme() {
-        // A TLS connection to the proxy itself is not supported: HTTP CONNECT.
-        "http" | "https" => "http",
-        "socks5" | "socks5h" => "socks5",
-        "socks4" | "socks4a" => "socks4",
-        _ => return None,
-    };
-    let host = u.host_str()?.trim_start_matches('[').trim_end_matches(']').to_string();
-    let port = u.port_or_known_default().or(match kind {
-        "socks5" | "socks4" => Some(1080),
-        _ => Some(80),
-    })?;
-    let dec = |s: &str| percent_decode(s);
-    Some(ProxyConfig {
-        kind: kind.into(),
-        host,
-        port,
-        username: Some(dec(u.username())).filter(|s| !s.is_empty()),
-        password: u.password().map(dec).filter(|s| !s.is_empty()),
-        command: None,
-    })
+/// `http://user:pass@host:port`, `https://...` (TLS to the proxy), `socks5://host:port`,
+/// `socks4://...`, `host:port` (HTTP).
+fn parse_proxy(text: &str) -> Option<ProxySpec> {
+    ProxySpec::from_url(text)
 }
 
-fn percent_decode(s: &str) -> String {
-    url::form_urlencoded::parse(format!("x={}", s.replace('+', "%2B")).as_bytes()).next().map(|(_, v)| v.into_owned()).unwrap_or_default()
-}
-
-/// Whether `host` matches a bypass entry: `*`, `host`, `.suffix` / `*.suffix`, `prefix*`
-/// (`127.*`, Windows), `<local>` (names without a dot, Windows).
-fn bypassed(host: &str, list: &[String]) -> bool {
-    let host = host.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
-    list.iter().any(|p| {
-        let p = p.trim().to_ascii_lowercase();
-        let p = p.split(':').next().unwrap_or("").to_string();
-        if p.is_empty() {
-            return false;
-        }
-        if p == "<local>" {
-            return !host.contains('.') && !host.contains(':');
-        }
-        if p == "*" || p == host {
-            return true;
-        }
-        if let Some(suffix) = p.strip_prefix("*.").or_else(|| p.strip_prefix('.')) {
-            return host == suffix || host.ends_with(&format!(".{suffix}"));
-        }
-        if let Some(suffix) = p.strip_prefix('*') {
-            return host.ends_with(suffix);
-        }
-        if let Some(prefix) = p.strip_suffix('*') {
-            return host.starts_with(prefix);
-        }
-        false
-    })
-}
-
-/// Through a proxy, except for the hosts in `bypass` (and always direct to this machine).
+/// Through a proxy (`nexterm_api::proxy`), except for the hosts in its bypass list, and always
+/// direct to this machine. A request with a proxy setting of its own goes around it.
 struct ProxyConnector {
-    proxy: ProxyConfig,
-    bypass: Vec<String>,
+    via: nexterm_api::proxy::ProxyConnector,
     source: &'static str,
+}
+
+impl ProxyConnector {
+    fn new(proxy: ProxySpec, source: &'static str) -> Self {
+        Self { via: nexterm_api::proxy::ProxyConnector::new(Arc::new(DirectConnector::default()), proxy, ProxySource::Collection), source }
+    }
 }
 
 impl Connector for ProxyConnector {
     fn dial<'a>(&'a self, host: &'a str, port: u16) -> BoxFuture<'a, anyhow::Result<Dialed>> {
         Box::pin(async move {
             let local = matches!(host.trim_start_matches('[').trim_end_matches(']'), "localhost" | "127.0.0.1" | "::1");
-            if local || bypassed(host, &self.bypass) {
+            if local {
                 return DirectConnector::default().dial(host, port).await;
             }
-            let started = std::time::Instant::now();
-            let tcp = crate::net::connect_tcp(host, port, Some(&self.proxy), Duration::from_secs(30)).await?;
-            Ok(Dialed { stream: Box::new(tcp), dns: None, connect: started.elapsed(), remote_addr: None })
+            self.via.dial(host, port).await
         })
     }
 
     fn describe(&self) -> String {
-        format!("经{} {}:{}", self.source, self.proxy.host, self.proxy.port)
+        format!("经{} {}:{}", self.source, self.via.proxy.host, self.via.proxy.port)
+    }
+
+    fn route(&self) -> Option<Arc<dyn Connector>> {
+        Some(Arc::new(DirectConnector::default()))
     }
 }
 
@@ -272,20 +226,21 @@ fn env_var(names: &[&str]) -> Option<String> {
 
 /// The system proxy: the environment (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`),
 /// else the Windows proxy settings (`ProxyEnable` / `ProxyServer` / `ProxyOverride`).
-fn system_proxy() -> Option<(ProxyConfig, Vec<String>)> {
-    let split = |v: &str| v.split([',', ';']).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect::<Vec<_>>();
-    if let Some(p) = env_var(&["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]).and_then(|v| parse_proxy(&v)) {
-        return Some((p, env_var(&["NO_PROXY", "no_proxy"]).map(|v| split(&v)).unwrap_or_default()));
+fn system_proxy() -> Option<ProxySpec> {
+    if let Some(mut p) = env_var(&["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]).and_then(|v| parse_proxy(&v)) {
+        p.bypass = env_var(&["NO_PROXY", "no_proxy"]).map(|v| parse_bypass(&v)).unwrap_or_default();
+        return Some(p);
     }
     let (server, bypass) = windows_proxy()?;
     // "host:port", or per scheme: "http=h:p;https=h:p;socks=h:p".
     let pick = |scheme: &str| server.split(';').find_map(|part| part.trim().strip_prefix(&format!("{scheme}="))).map(str::to_string);
-    let proxy = if server.contains('=') {
+    let mut proxy = if server.contains('=') {
         pick("https").or_else(|| pick("http")).and_then(|p| parse_proxy(&p)).or_else(|| pick("socks").and_then(|p| parse_proxy(&format!("socks4://{p}"))))
     } else {
         parse_proxy(&server)
     }?;
-    Some((proxy, split(&bypass)))
+    proxy.bypass = parse_bypass(&bypass);
+    Some(proxy)
 }
 
 #[cfg(windows)]
@@ -323,13 +278,15 @@ fn windows_proxy() -> Option<(String, String)> {
 }
 
 /// The route of the run: `--noproxy` / `--proxy`, the collection's proxy, the system proxy.
+/// Requests with a proxy setting of their own (`nexterm.json` `requestProxies`) take that
+/// instead, except with `--noproxy`.
 fn connector(proxy_arg: &Option<Option<String>>, root: &Value) -> Arc<dyn Connector> {
     match proxy_arg {
         Some(None) => return Arc::new(DirectConnector::default()),
         Some(Some(url)) => {
-            if let Some(p) = parse_proxy(url) {
-                let bypass = env_var(&["NO_PROXY", "no_proxy"]).map(|v| v.split(',').map(|s| s.trim().to_string()).collect()).unwrap_or_default();
-                return Arc::new(ProxyConnector { proxy: p, bypass, source: "代理" });
+            if let Some(mut p) = parse_proxy(url) {
+                p.bypass = env_var(&["NO_PROXY", "no_proxy"]).map(|v| parse_bypass(&v)).unwrap_or_default();
+                return Arc::new(ProxyConnector::new(p, "代理"));
             }
         }
         None => {}
@@ -337,11 +294,11 @@ fn connector(proxy_arg: &Option<Option<String>>, root: &Value) -> Arc<dyn Connec
     if root.pointer("/config/proxy/disabled").and_then(Value::as_bool) == Some(true) {
         return Arc::new(DirectConnector::default());
     }
-    if let Some((proxy, bypass)) = super::route::collection_proxy(root) {
-        return Arc::new(ProxyConnector { proxy, bypass, source: "集合代理" });
+    if let Some(proxy) = nexterm_api::proxy::collection_proxy(root) {
+        return Arc::new(ProxyConnector::new(proxy, "集合代理"));
     }
     match system_proxy() {
-        Some((proxy, bypass)) => Arc::new(ProxyConnector { proxy, bypass, source: "系统代理" }),
+        Some(proxy) => Arc::new(ProxyConnector::new(proxy, "系统代理")),
         None => Arc::new(DirectConnector::default()),
     }
 }
@@ -449,6 +406,10 @@ pub fn main(args: &[String]) -> i32 {
         }
         let root_json = collection.read(nexterm_api::collection::ROOT_FILE).map(|f| f.node.to_json()).unwrap_or(Value::Null);
         template.connector = connector(&a.proxy, &root_json);
+        if a.proxy == Some(None) {
+            // `--noproxy`: not the requests' own proxies either.
+            template.request_proxy = RequestProxyPolicy::Off;
+        }
         let route = template.connector.describe();
         if route != "直连" {
             out.lock().unwrap().line(&format!("路由 / route: {route}"));
@@ -541,6 +502,7 @@ pub fn main(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nexterm_api::proxy::bypassed;
 
     #[test]
     fn parses_options() {
@@ -574,15 +536,18 @@ mod tests {
     #[test]
     fn proxies() {
         let p = parse_proxy("socks5://u:p%40ss@127.0.0.1:1080").unwrap();
-        assert_eq!((p.kind.as_str(), p.host.as_str(), p.port, p.username.as_deref(), p.password.as_deref()), ("socks5", "127.0.0.1", 1080, Some("u"), Some("p@ss")));
+        assert_eq!((p.protocol.as_str(), p.host.as_str(), p.port, p.username.as_deref(), p.password.as_deref()), ("socks5", "127.0.0.1", 1080, Some("u"), Some("p@ss")));
         let p = parse_proxy("proxy.lan:3128").unwrap();
-        assert_eq!((p.kind.as_str(), p.port, p.username), ("http", 3128, None));
+        assert_eq!((p.protocol.as_str(), p.port, p.username), ("http", 3128, None));
         assert_eq!(parse_proxy("http://proxy.lan").unwrap().port, 80);
         assert!(parse_proxy("ftp://x").is_none());
-        let list: Vec<String> = ["localhost", "*.corp", ".lan", "127.*", "<local>", "10.0.0.1:8080"].iter().map(|s| s.to_string()).collect();
+        let list = parse_bypass("localhost, *.corp; .lan, 127.*, <local>, 10.0.0.1:8080");
         assert!(bypassed("api.corp", &list) && bypassed("corp", &list) && bypassed("x.lan", &list));
         assert!(bypassed("127.0.0.2", &list) && bypassed("intranet", &list) && bypassed("10.0.0.1", &list));
         assert!(!bypassed("example.com", &list));
+        // Requests with a proxy of their own go around the run's proxy.
+        let run = connector(&Some(Some("socks5://127.0.0.1:9".into())), &Value::Null);
+        assert_eq!(run.route().map(|r| r.describe()).as_deref(), Some("直连"));
         // The collection's proxy (`inherit: false`), a disabled one, none.
         let root = serde_json::json!({ "config": { "proxy": { "inherit": false, "config": { "protocol": "http", "hostname": "p.local", "port": 8080 } } } });
         assert!(connector(&None, &root).describe().contains("p.local:8080"));

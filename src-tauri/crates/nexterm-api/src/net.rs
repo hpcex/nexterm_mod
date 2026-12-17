@@ -28,14 +28,24 @@ pub struct Dialed {
     pub connect: Duration,
     /// The address actually connected to, when known (`93.184.216.34:443`).
     pub remote_addr: Option<String>,
+    /// How this connection went when that differs from the connector's `describe()` (a host a
+    /// proxy is bypassed for); the timeline shows it.
+    pub route: Option<String>,
 }
 
 pub trait Connector: Send + Sync {
     /// Opens a stream to `host:port` as seen from the last hop of the route.
     fn dial<'a>(&'a self, host: &'a str, port: u16) -> BoxFuture<'a, Result<Dialed>>;
 
-    /// The route for the timeline: "直连", "经 prod-bastion" ...
+    /// The route for the timeline: "直连", "经 prod-bastion" ... (the app's connectors describe
+    /// themselves as JSON, `api/route.rs` `RouteDesc`).
     fn describe(&self) -> String;
+
+    /// The route under a proxy the collection or a request added (`proxy.rs`): what a request
+    /// with its own proxy setting goes through instead. `None`: this connector is the route.
+    fn route(&self) -> Option<Arc<dyn Connector>> {
+        None
+    }
 }
 
 /// Straight from this machine.
@@ -69,7 +79,7 @@ impl Connector for DirectConnector {
                 match tokio::time::timeout(self.timeout, tokio::net::TcpStream::connect(addr)).await {
                     Ok(Ok(tcp)) => {
                         let _ = tcp.set_nodelay(true);
-                        return Ok(Dialed { stream: Box::new(tcp), dns: Some(dns), connect: started.elapsed(), remote_addr: Some(addr.to_string()) });
+                        return Ok(Dialed { stream: Box::new(tcp), dns: Some(dns), connect: started.elapsed(), remote_addr: Some(addr.to_string()), route: None });
                     }
                     Ok(Err(e)) => last_err = Some(anyhow::Error::new(e)),
                     Err(_) => last_err = Some(anyhow!("连接超时")),

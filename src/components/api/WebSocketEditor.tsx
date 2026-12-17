@@ -27,6 +27,7 @@ import { MsSetting, PairList, TagsSetting, useInheritedAuth, useProtectedConfirm
 import { useRequestActions, useRequestDocument, useRequestSplit } from "./useRequestEditor";
 import { useRequestVars } from "./useRequestVars";
 import { VarInput } from "./VarInput";
+import { RequestProxySettings } from "./RequestProxySettings";
 import { routeText } from "../../utils/apiRoute";
 import "../../styles/api-streams.css";
 
@@ -152,7 +153,7 @@ export const WebSocketEditor: React.FC<RequestEditorProps> = (props) => {
       connUrl.current = r.info.url;
       setConn((c) => (closedAlready ? { ...c, info: r.info } : { phase: "open", info: r.info, openedAt: Date.now() }));
       push(logEntry({ kind: "open", text: r.info.url }), true);
-      pane.console?.push([wsOpenEntry(requestName(), r.info, t("api.paneConsole.ws.connectTime"))]);
+      pane.console?.push([wsOpenEntry(requestName(), r.info, t("api.paneConsole.ws.connectTime"), (raw) => routeText(t, raw))]);
     } catch (e) {
       if (g !== gen.current) return;
       setConn({ phase: "failed", error: String(e) });
@@ -345,6 +346,7 @@ export const WebSocketEditor: React.FC<RequestEditorProps> = (props) => {
                     onChange={(ms) => update((x) => setIn(x, ["settings", "keepAliveInterval"], ms))}
                   />
                   <TagsSetting tags={tags} readOnly={ro} onChange={(next) => update((x) => setList(x, ["info", "tags"], next))} />
+                  <RequestProxySettings path={path} readOnly={ro} unsaved={actions.unsaved} />
                 </div>
               )}
               {sub === "docs" && <DocsEditor value={str(doc.docs)} onChange={(text) => update((x) => setIn(x, ["docs"], text.trim() ? text : undefined))} readOnly={ro} />}

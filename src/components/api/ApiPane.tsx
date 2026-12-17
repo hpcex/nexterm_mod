@@ -74,6 +74,7 @@ import { terminalPlan, terminalSession } from "../../utils/apiTerminal";
 import { viaName } from "../../utils/viaSession";
 import { formatNodeId } from "../../utils/nodes";
 import { copyCommandText, requestUrl, terminalCommandText } from "./commandAdapter";
+import { RequestProxyMark } from "./RequestProxySettings";
 import { HistoryTab } from "./HistoryTab";
 import { RunnerTab } from "./RunnerTab";
 import { ImportDialog } from "./ImportDialog";
@@ -648,7 +649,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
           extras.onToast(t("api.forward.notHttp"));
           return;
         }
-        const f = await apiBackend.forwardStart(paneId, url);
+        const f = await apiBackend.forwardStart(paneId, url, { root, path, item, environment: environment || undefined });
         const local = f.localUrl ?? forwardLocalUrl(url, f.localPort);
         forwardUrls.current.set(f.id, local);
         await backend.openExternal(local);
@@ -706,7 +707,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
       try {
         const p = await copyCommandText(kind, { root, path, item, environment: environment || undefined });
         await backend.writeClipboard(p.text);
-        extras.onToast(p.unresolved.length ? t("api.code.copiedUnresolved", { names: p.unresolved.join(", ") }) : t("api.code.copied"));
+        extras.onToast([p.unresolved.length ? t("api.code.copiedUnresolved", { names: p.unresolved.join(", ") }) : t("api.code.copied"), p.proxyNote ? t(`apiProxy.command.${p.proxyNote}`) : ""].filter(Boolean).join("\n"));
       } catch (e) {
         extras.onToast(String(e));
       }
@@ -760,6 +761,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
         p.unresolved.length ? t("apiLinks.terminal.unresolved", { names: p.unresolved.join(", ") }) : t("apiLinks.terminal.started"),
         plan.where === "local" && plan.note ? t(plan.note === "jump" ? "apiLinks.terminal.noteJump" : "apiLinks.terminal.noteProxy") : "",
         p.droppedProto ? t("apiLinks.terminal.protoRemote") : "",
+        p.proxyNote ? t(`apiProxy.command.${p.proxyNote}`) : "",
       ];
       extras.onToast(notes.filter(Boolean).join("\n"));
     } catch (e) {
@@ -925,7 +927,12 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
         const method = draftDoc ? (draftDoc.http as Json | undefined)?.method : snapshot ? findNode(snapshot.tree, tab.path)?.method : undefined;
         const m = typeof method === "string" && method ? method : undefined;
         const label = tab.itemKind === "http" ? (m ?? "GET").toUpperCase() : tab.itemKind === "graphql" ? "GQL" : tab.itemKind === "grpc" ? "gRPC" : tab.itemKind === "websocket" ? "WS" : "?";
-        return <span className={`api-tab-method api-m-${tab.itemKind === "http" ? methodClass(m) : tab.itemKind}`}>{label}</span>;
+        return (
+          <>
+            <span className={`api-tab-method api-m-${tab.itemKind === "http" ? methodClass(m) : tab.itemKind}`}>{label}</span>
+            {!tab.draft && <RequestProxyMark settings={settings} path={tab.path} />}
+          </>
+        );
       }
       case "environments":
         return <Layers size={12} />;

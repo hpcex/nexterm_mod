@@ -425,7 +425,12 @@ fn send_one(
     ctx.apis.finish(pane, &request_id);
     let out = out?;
     state.save_cookies();
-    Ok(output_text(&out, &secret_list, max_body))
+    let mut text = output_text(&out, &secret_list, max_body);
+    let own_proxy = matches!(nexterm_api::proxy::request_proxy(state.collection.root(), rel), nexterm_api::proxy::RequestProxy::Custom(_));
+    if own_proxy && crate::api::proxy::policy(state) != nexterm_api::proxy::RequestProxyPolicy::Apply {
+        text.insert_str(0, "⚠ 集合未受信任，未使用此请求自己的代理（nexterm.json requestProxies）\n");
+    }
+    Ok(text)
 }
 
 /// `api_run`: the collection runner with the pane's route, like the pane's runner tab.

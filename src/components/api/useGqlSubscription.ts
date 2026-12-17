@@ -13,6 +13,7 @@ import type { Json } from "../../utils/apiJson";
 import { connectionInit, GQL_WS_LEGACY, GQL_WS_PROTOCOL, parseTransport, protocolOf, startMessage, stopMessages, subscribeMessage, subscriptionItem, type GqlWsProtocol } from "../../utils/apiGraphqlWire";
 import { logEntry, utf8Length, type LogState } from "../../utils/apiMessages";
 import { requestDisplayName } from "../../utils/apiUx";
+import { routeText } from "../../utils/apiRoute";
 import { wsEventEntry } from "../../utils/apiWs";
 import { useMessageLog } from "./MessageLog";
 import { useApiPane } from "./context";
@@ -158,7 +159,7 @@ export function useGqlSubscription(): GqlSubscription {
         }
         conn.current = r.id;
         url = r.info.url;
-        pane.console?.push([wsOpenEntry(request, r.info, t("api.paneConsole.ws.connectTime"))]);
+        pane.console?.push([wsOpenEntry(request, r.info, t("api.paneConsole.ws.connectTime"), (raw) => routeText(t, raw))]);
         push(logEntry({ kind: "open", text: r.info.url }), true);
         protocol.current = protocolOf(r.info.subprotocol);
         const sp = r.info.subprotocol?.trim().toLowerCase();

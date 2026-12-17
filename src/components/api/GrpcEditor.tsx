@@ -57,6 +57,7 @@ import { ScriptsEditor } from "./ScriptsEditor";
 import { useRequestActions, useRequestDocument, useRequestSplit } from "./useRequestEditor";
 import { useRequestVars } from "./useRequestVars";
 import { VarInput } from "./VarInput";
+import { RequestProxySettings } from "./RequestProxySettings";
 import { routeText } from "../../utils/apiRoute";
 import "../../styles/api-streams.css";
 
@@ -632,6 +633,7 @@ export const GrpcEditor: React.FC<RequestEditorProps> = (props) => {
                     </div>
                   </div>
                   <TagsSetting tags={tags} readOnly={ro} onChange={(next) => update((x) => setList(x, ["info", "tags"], next))} />
+                  <RequestProxySettings path={path} readOnly={ro} unsaved={actions.unsaved} />
                 </div>
               )}
               {sub === "docs" && <DocsEditor value={str(doc.docs)} onChange={(text) => update((x) => setIn(x, ["docs"], text.trim() ? text : undefined))} readOnly={ro} />}

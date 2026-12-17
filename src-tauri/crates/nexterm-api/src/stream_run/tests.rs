@@ -202,6 +202,25 @@ fn saved_messages() {
 // ---------------------------------------------------------------- end to end
 
 #[tokio::test]
+async fn websocket_through_the_request_proxy() {
+    let addr = ws_server().await;
+    let (proxy_port, seen) = crate::proxy::tests::connect_proxy(addr.port()).await;
+    let (_d, c) = collection();
+    let mut s = c.settings();
+    s.extra.insert(crate::proxy::REQUEST_PROXIES.into(), json!({ "ws.yml": { "mode": "custom", "config": { "protocol": "http", "hostname": "127.0.0.1", "port": proxy_port } } }));
+    c.save_settings(&s).unwrap();
+    let item = json!({ "info": { "name": "ws", "type": "websocket" }, "websocket": { "url": format!("ws://ws.internal:{}/s", addr.port()), "headers": [{ "name": "x-who", "value": "bob" }] } });
+    c.write("ws.yml", &item, None).unwrap();
+    let mut through = input(&c, "ws.yml");
+    through.client.request_proxy = crate::proxy::RequestProxyPolicy::Apply;
+    let out = run::run_item(through, ItemOptions { limits: limits(Some(1), 3000), ..Default::default() }).await;
+    assert!(out.summary.error.is_none(), "{:?}", out.summary.error);
+    assert_eq!(out.stream.as_ref().unwrap().received.len(), 1);
+    // The proxy resolved the name, not this machine.
+    assert_eq!(seen.lock().unwrap().clone(), [format!("ws.internal:{}", addr.port())]);
+}
+
+#[tokio::test]
 async fn websocket_sends_saved_messages_and_receives() {
     let addr = ws_server().await;
     let (_d, c) = collection();

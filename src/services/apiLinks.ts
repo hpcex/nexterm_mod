@@ -3,7 +3,7 @@
 // the route's status, and API forwards in an SSH pane's port forward panel.
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { ApiRouteStatus } from "../types/api";
+import type { ApiCommandProxy, ApiRouteStatus } from "../types/api";
 
 const tauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -20,6 +20,8 @@ export interface ApiPreparedCommand {
   protoFiles: string[];
   importPaths: string[];
   unresolved: string[];
+  /** The request's own proxy setting. */
+  proxy?: ApiCommandProxy;
 }
 
 /** A temporary forward of an API pane whose route goes through an SSH pane. */

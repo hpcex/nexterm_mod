@@ -10,6 +10,7 @@ pub mod http;
 pub mod model;
 pub mod net;
 pub mod prepare;
+pub mod proxy;
 pub mod run;
 pub mod runner;
 pub mod script;

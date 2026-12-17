@@ -39,10 +39,35 @@ export interface ApiNextermSettings {
   caCertificate?: string;
   /** A request's own "ignore certificate errors" over `insecureTls`, by request path. */
   insecureTlsRequests?: Record<string, boolean>;
+  /** A request's own proxy, by request path (no entry: inherit). Used only when the collection is trusted. */
+  requestProxies?: Record<string, ApiRequestProxy>;
   /** Keep connections open between requests (default: a new connection per request). */
   reuseConnections?: boolean;
   [key: string]: unknown;
 }
+
+/**
+ * A request's own proxy setting (`nexterm.json` `requestProxies`, Rust `nexterm_api::proxy`):
+ * no proxy (not the collection's either; the pane's route is still taken), or its own, in Bruno's
+ * proxy connection format (`{{variables}}` allowed in every field).
+ */
+export type ApiRequestProxy = { mode: "direct" } | { mode: "custom"; config: ApiProxyConnection };
+
+/** Bruno's proxy connection config (`config.proxy.config` of the collection file). */
+export interface ApiProxyConnection {
+  /** http, https, socks4, socks5. */
+  protocol?: string;
+  hostname?: string;
+  port?: number | string;
+  auth?: { disabled?: boolean; username?: string; password?: string };
+  /** Hosts reached without the proxy, comma separated (`localhost, *.corp`). */
+  bypassProxy?: string;
+}
+
+/** A request's proxy as a command takes it (Rust `api::proxy::CommandProxy`): its own (trusted collections) or none. */
+export type ApiCommandProxy =
+  | { mode: "direct" }
+  | { mode: "custom"; url: string; protocol: string; host: string; port: number; username?: string; password?: string; bypass: string[] };
 
 /** A secret variable whose value is a field of a saved credential (`api_secret_refs.json`). */
 export interface ApiSecretRef {
@@ -210,6 +235,8 @@ export interface ApiTrustFeatures {
   scripts: boolean;
   /** The collection proxy, `host:port`. */
   proxy?: string;
+  /** Requests' own proxies, `host:port` as written. */
+  requestProxies?: string[];
   insecureTls: boolean;
   caCertificate: boolean;
   clientCertificates: boolean;
@@ -354,7 +381,14 @@ export type ApiRouteDesc =
   | { kind: "jump"; host: string; port: number }
   | { kind: "node"; id: string }
   | { kind: "proxy"; type: string; host: string; port: number }
-  | { kind: "collectionProxy"; host: string; port: number };
+  /** `bypassed`: a host of its bypass list, reached without it. */
+  | { kind: "collectionProxy"; host: string; port: number; type?: string; bypassed?: boolean }
+  /** A request's own proxy, reached over `over` (the pane's route; none: direct). */
+  | { kind: "requestProxy"; type: string; host: string; port: number; bypassed?: boolean; over?: ApiRouteDesc }
+  /** The request turned proxies off. */
+  | { kind: "noProxy"; over?: ApiRouteDesc }
+  /** The request's own proxy was not used: the collection is not trusted. */
+  | { kind: "proxyIgnored"; over?: ApiRouteDesc };
 
 /** A pane's route and how far it got (`api_route_set`, `api-route-state` events). */
 export interface ApiRouteStatus {

@@ -376,6 +376,9 @@ pub(crate) fn tls_setup(s: &CollectionState, chain: &[Environment], scopes: &Sco
 /// [`tls_setup`] with the trust decided by the caller (the command line runner: the user named
 /// the folder, so it counts as trusted).
 pub(crate) fn tls_setup_as(s: &CollectionState, chain: &[Environment], scopes: &Scopes, cfg: &mut ClientConfig, trusted: bool) -> anyhow::Result<()> {
+    // Requests' own proxies (`nexterm.json` `requestProxies`) change where requests go, like the
+    // collection's proxy: only for a trusted collection.
+    cfg.request_proxy = if trusted { nexterm_api::proxy::RequestProxyPolicy::Apply } else { nexterm_api::proxy::RequestProxyPolicy::Untrusted };
     let settings = s.collection.settings();
     let insecure = settings.extra.get("insecureTls").and_then(Value::as_bool).unwrap_or(false);
     let ca = settings.extra.get("caCertificate").and_then(Value::as_str).filter(|c| !c.trim().is_empty()).map(str::to_string);
@@ -550,6 +553,9 @@ pub fn api_response_save(ctx: State<'_, AppContext>, response_id: String, path: 
 pub struct PreparedResult {
     pub request: RequestView,
     pub unresolved: Vec<String>,
+    /// The request's own proxy setting, for "copy as cURL" (`--proxy` / `--noproxy`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<super::proxy::CommandProxy>,
 }
 
 /// The request as it would be sent (for "copy as cURL" and code snippets).
@@ -558,8 +564,10 @@ pub fn api_prepare(ctx: State<'_, AppContext>, args: SendArgs) -> Result<Prepare
     let s = ctx.apis.by_root(&args.root).map_err(err)?;
     let item_ctx = run::item_context(&s.collection, &args.path, args.item.clone()).map_err(err)?;
     let (scopes, _) = base_scopes(&s, args.environment.as_deref());
-    let (request, unresolved) = run::prepare_only(&item_ctx, &scopes).map_err(err)?;
-    Ok(PreparedResult { request, unresolved })
+    let (request, mut unresolved) = run::prepare_only(&item_ctx, &scopes).map_err(err)?;
+    let (proxy, missing) = super::proxy::command_proxy(&s, &args.path, &nexterm_api::prepare::scopes(&item_ctx, &scopes));
+    unresolved.extend(missing.into_iter().filter(|m| !unresolved.contains(m)).collect::<Vec<_>>());
+    Ok(PreparedResult { request, unresolved, proxy })
 }
 
 #[derive(Serialize)]
@@ -659,7 +667,9 @@ pub async fn api_oauth2(app: AppHandle, ctx: State<'_, AppContext>, instance_id:
         return Ok(Value::Null);
     }
     let sink: Arc<dyn TerminalSink> = Arc::new(TauriSink { app });
-    let connector = ctx.apis.connector(&instance_id, sink).await.map_err(err)?;
+    // A request's token goes out the way the request does (its own proxy setting).
+    let is_request = args.path.ends_with(".yml") && !args.path.ends_with(nexterm_api::collection::FOLDER_FILE) && args.path != nexterm_api::collection::ROOT_FILE;
+    let connector = super::proxy::request_connector(&ctx.apis, &instance_id, sink, &s, if is_request { &args.path } else { "" }, &scopes).await.map_err(err)?;
     let mut client = ClientConfig::new(connector);
     client.cookies = Some(Arc::clone(&s.cookies));
     let cx = nexterm_api::auth::AuthContext {
@@ -713,7 +723,9 @@ pub async fn api_graphql_schema(app: AppHandle, ctx: State<'_, AppContext>, inst
     let mut client = ClientConfig::new(connector);
     client.cookies = Some(Arc::clone(&s.cookies));
     tls_setup(&s, &chain, &scopes, &mut client).map_err(err)?;
-    let out = run::run_http(RunInput { ctx: item_ctx, scopes, client, auth: hooks, script: Default::default() }).await;
+    // No scripts; the request's own settings (proxy, certificate check) do apply.
+    let setup = run::ScriptSetup { path: args.path.clone(), ..Default::default() };
+    let out = run::run_http(RunInput { ctx: item_ctx, scopes, client, auth: hooks, script: setup }).await;
     if let Some(e) = out.summary.error {
         return Err(e);
     }

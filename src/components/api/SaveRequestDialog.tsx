@@ -143,7 +143,7 @@ export const SaveRequestDialog: React.FC<SaveRequestDialogProps> = ({ mode, path
       const trimmed = name.trim();
       if (target.kind === "here") {
         const json = doc ?? (await apiBackend.read(pane.root, path)).json;
-        const created = await apiBackend.createWith(pane.root, parent, trimmed, json);
+        const created = await apiBackend.createWith(pane.root, parent, trimmed, json, unsaved ? undefined : path);
         await pane.refresh();
         apiBackend.notifyChanged(pane.root);
         onDone({ where: "here", path: created });
