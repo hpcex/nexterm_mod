@@ -2,8 +2,9 @@
 // string, or a list of `{title, selected?, message}`), the methods of a description, call kinds,
 // status codes and call events as log entries.
 
-import type { ApiGrpcDescription, ApiGrpcEvent, ApiGrpcMethod, ApiGrpcMethodKind, ApiGrpcStatus } from "../types/api";
-import { isObject, str } from "./apiJson";
+import type { ApiGrpcDescription, ApiGrpcEvent, ApiGrpcHook, ApiGrpcMethod, ApiGrpcMethodKind, ApiGrpcScriptEvent, ApiGrpcStatus, ApiLogEntry, ApiTestResult } from "../types/api";
+import { GRPC_SCRIPT_TYPES } from "./apiDoc";
+import { isObject, list, str } from "./apiJson";
 import { logEntry, selectedIndex, type LogEntry, type MessageVariant } from "./apiMessages";
 
 export const GRPC_KINDS: readonly ApiGrpcMethodKind[] = ["unary", "client-streaming", "server-streaming", "bidi-streaming"];
@@ -156,4 +157,52 @@ export function grpcEventEntry(ev: ApiGrpcEvent): LogEntry {
 /** The status of a trailers event (the name filled in when the backend left it out). */
 export function trailerStatus(ev: ApiGrpcStatus): { code: number; name: string; message: string; details?: unknown } {
   return { code: ev.code, name: ev.name || grpcStatusName(ev.code), message: ev.message ?? "", details: ev.details };
+}
+
+// ---- hooks (Bruno's gRPC scripting) -----------------------------------------------------------
+
+/** The hooks in the order they run. */
+export const GRPC_HOOKS: readonly ApiGrpcHook[] = GRPC_SCRIPT_TYPES.map((t) => t.slice("grpc:".length) as ApiGrpcHook);
+
+/** The hook of a script `type` (`grpc:before-call-start` -> `before-call-start`). */
+export function grpcHookOf(type: string): ApiGrpcHook | undefined {
+  return (GRPC_SCRIPT_TYPES as readonly string[]).includes(type) ? (type.slice("grpc:".length) as ApiGrpcHook) : undefined;
+}
+
+/** Hooks of a request with code (`runtime.scripts`). */
+export function grpcScriptCount(scripts: unknown): number {
+  return list(scripts).filter((s) => grpcHookOf(str(s.type)) && str(s.code).trim()).length;
+}
+
+/** What the hooks of a call reported. */
+export interface GrpcScriptResults {
+  tests: (ApiTestResult & { hook: ApiGrpcHook })[];
+  errors: { hook: ApiGrpcHook; message: string }[];
+  logs: ApiLogEntry[];
+  /** Tests and console lines left out beyond the limit. */
+  dropped: number;
+}
+
+export const EMPTY_SCRIPT_RESULTS: GrpcScriptResults = { tests: [], errors: [], logs: [], dropped: 0 };
+
+/** Tests and console lines kept per call (a long stream with hooks on every message). */
+export const MAX_SCRIPT_ENTRIES = 5000;
+
+/** The results with one more hook run added. */
+export function addScriptEvent(r: GrpcScriptResults, ev: ApiGrpcScriptEvent, max = MAX_SCRIPT_ENTRIES): GrpcScriptResults {
+  const tests = (ev.tests ?? []).map((t) => ({ name: t.name, passed: t.passed, error: t.error ?? undefined, hook: ev.hook }));
+  const logs = (ev.logs ?? []).map((l) => ({ ...l, phase: l.phase || ev.hook }));
+  const roomTests = Math.max(0, max - r.tests.length);
+  const roomLogs = Math.max(0, max - r.logs.length);
+  return {
+    tests: tests.length ? r.tests.concat(tests.slice(0, roomTests)) : r.tests,
+    logs: logs.length ? r.logs.concat(logs.slice(0, roomLogs)) : r.logs,
+    errors: ev.error ? [...r.errors, { hook: ev.hook, message: ev.error }] : r.errors,
+    dropped: r.dropped + Math.max(0, tests.length - roomTests) + Math.max(0, logs.length - roomLogs),
+  };
+}
+
+/** Tests run, failed ones, and script errors. */
+export function scriptCounts(r: GrpcScriptResults): { total: number; failed: number; errors: number } {
+  return { total: r.tests.length, failed: r.tests.filter((t) => !t.passed).length, errors: r.errors.length };
 }

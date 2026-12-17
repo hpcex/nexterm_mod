@@ -28,12 +28,17 @@ import {
 } from "../utils/apiMessages";
 import { wsCloseName, wsEventEntry, wsPayload, wsVariantsFromFile, wsVariantsToFile } from "../utils/apiWs";
 import {
+  addScriptEvent,
   clientStreams,
   connectRows,
+  EMPTY_SCRIPT_RESULTS,
   exampleText,
   filterMethods,
   findGrpcMethod,
   grpcEventEntry,
+  GRPC_HOOKS,
+  grpcHookOf,
+  grpcScriptCount,
   grpcStatusClass,
   grpcStatusName,
   grpcVariantsFromFile,
@@ -41,8 +46,10 @@ import {
   isBlankMessage,
   methodCount,
   methodKey,
+  scriptCounts,
   shortMethod,
 } from "../utils/apiGrpc";
+import { withScript } from "../utils/apiDoc";
 import type { ApiGrpcDescription } from "../types/api";
 import { apiStreamResources } from "../i18n.apiStreams";
 import { apiResources } from "../i18n.api";
@@ -304,6 +311,55 @@ describe("grpc requests", () => {
     expect(connectRows({ route: "r", timing: { dnsMs: 1, connectMs: 2 } })).toEqual({ route: "r", remote: undefined, dnsMs: 1, connectMs: 2, tlsMs: undefined, tls: undefined });
     expect(grpcEventEntry({ type: "headers", metadata: [["a", "b"]] }).kind).toBe("headers");
     expect(grpcEventEntry({ type: "error", message: "x" }).text).toBe("x");
+  });
+});
+
+describe("grpc hooks", () => {
+  it("names the hooks of a request", () => {
+    expect(GRPC_HOOKS).toEqual(["before-call-start", "before-message-send", "after-message-receive", "after-call-end"]);
+    expect(grpcHookOf("grpc:after-call-end")).toBe("after-call-end");
+    expect(grpcHookOf("tests")).toBeUndefined();
+    const scripts = [
+      { type: "before-request", code: "x" },
+      { type: "grpc:before-call-start", code: "bru.grpc.request.metadata.upsert('a', 'b')" },
+      { type: "grpc:after-call-end", code: "  " },
+    ];
+    expect(grpcScriptCount(scripts)).toBe(1);
+    expect(grpcScriptCount(undefined)).toBe(0);
+  });
+
+  it("edits hooks in Bruno's order without touching other scripts", () => {
+    let s = withScript([{ type: "hooks", code: "h" }, { type: "tests", code: "t" }], "grpc:after-call-end", "ace");
+    s = withScript(s, "grpc:before-call-start", "bcs");
+    s = withScript(s, "before-request", "pre");
+    expect(s.map((x) => x.type)).toEqual(["before-request", "grpc:before-call-start", "grpc:after-call-end", "hooks", "tests"]);
+    s = withScript(s, "grpc:before-call-start", "bcs2");
+    expect(s[1]).toEqual({ type: "grpc:before-call-start", code: "bcs2" });
+    expect(withScript(s, "grpc:after-call-end", "").map((x) => x.type)).toEqual(["before-request", "grpc:before-call-start", "hooks", "tests"]);
+  });
+
+  it("collects the results of hook runs", () => {
+    let r = addScriptEvent(EMPTY_SCRIPT_RESULTS, {
+      type: "script",
+      hook: "after-message-receive",
+      tests: [{ name: "a", passed: true }, { name: "b", passed: false, error: "expected 1 to equal 2" }],
+      logs: [{ level: "log", text: "hi", phase: "after-message-receive" }],
+      error: null,
+    });
+    r = addScriptEvent(r, { type: "script", hook: "after-call-end", tests: [], logs: [], error: "TypeError: x" });
+    expect(r.tests.map((t) => [t.name, t.passed, t.hook])).toEqual([
+      ["a", true, "after-message-receive"],
+      ["b", false, "after-message-receive"],
+    ]);
+    expect(r.errors).toEqual([{ hook: "after-call-end", message: "TypeError: x" }]);
+    expect(r.logs).toHaveLength(1);
+    expect(scriptCounts(r)).toEqual({ total: 2, failed: 1, errors: 1 });
+    expect(EMPTY_SCRIPT_RESULTS.tests).toHaveLength(0);
+    // Over the limit: counted, not kept.
+    const many = { type: "script" as const, hook: "after-message-receive" as const, tests: [1, 2, 3].map((n) => ({ name: `t${n}`, passed: true })), logs: [] };
+    const capped = addScriptEvent(addScriptEvent(EMPTY_SCRIPT_RESULTS, many, 4), many, 4);
+    expect(capped.tests).toHaveLength(4);
+    expect(capped.dropped).toBe(2);
   });
 });
 

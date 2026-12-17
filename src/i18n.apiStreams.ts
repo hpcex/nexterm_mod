@@ -140,6 +140,22 @@ const ZH = {
       details: "错误详情",
       trailers: "Trailers",
     },
+    script: {
+      "before-call-start": "调用开始前",
+      "before-message-send": "发送消息前",
+      "after-message-receive": "收到消息后",
+      "after-call-end": "调用结束后",
+      hint: {
+        "before-call-start": "调用前运行一次，可修改元数据：bru.grpc.request.metadata.upsert(...)",
+        "before-message-send": "每条消息发送前运行（只读）：bru.grpc.request.message.data",
+        "after-message-receive": "每收到一条消息后运行，可写测试：bru.grpc.response.message.data",
+        "after-call-end": "调用结束、失败或取消后运行一次，可写测试：bru.grpc.response.statusCode",
+      },
+      placeholder: "// 兼容 Bruno 的 gRPC 脚本（Beta）：bru.grpc.request / bru.grpc.response",
+      untrusted: "此集合未被信任：gRPC 脚本不会运行。",
+      error: "{{hook}}脚本出错：{{message}}",
+      dropped: "还有 {{count}} 条测试结果或控制台输出超出上限，未保留",
+    },
   },
 };
 
@@ -277,6 +293,22 @@ const EN: typeof ZH = {
       message: "Message",
       details: "Error details",
       trailers: "Trailers",
+    },
+    script: {
+      "before-call-start": "Before Call Start",
+      "before-message-send": "Before Message Send",
+      "after-message-receive": "After Message Receive",
+      "after-call-end": "After Call End",
+      hint: {
+        "before-call-start": "Runs once before the call; may change metadata: bru.grpc.request.metadata.upsert(...)",
+        "before-message-send": "Runs before each message is sent (read-only): bru.grpc.request.message.data",
+        "after-message-receive": "Runs after each message received; tests allowed: bru.grpc.response.message.data",
+        "after-call-end": "Runs once when the call ends, fails or is cancelled; tests allowed: bru.grpc.response.statusCode",
+      },
+      placeholder: "// Bruno's gRPC scripting (beta): bru.grpc.request / bru.grpc.response",
+      untrusted: "This collection is not trusted: gRPC scripts won't run.",
+      error: "{{hook}} script failed: {{message}}",
+      dropped: "{{count}} more test results or console lines over the limit were not kept",
     },
   },
 };

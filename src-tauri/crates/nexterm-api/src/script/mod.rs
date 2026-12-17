@@ -19,6 +19,10 @@
 //! is run. [`ordered_blocks`] gives the code blocks of a phase in Bruno's order, and
 //! [`merged_actions`] the post-response variables of collection, folders and request.
 //!
+//! gRPC requests have hooks of their own instead ([`run_grpc_hook`], `grpc.rs`): before the call
+//! starts, before each message is sent, after each message arrives and after the call ended, with
+//! `bru.grpc.request` / `bru.grpc.response`.
+//!
 //! The API itself is JavaScript (`js/prelude.js`, adapted from Bruno's MIT sources); Rust gives it
 //! native functions for console output, timers, host calls, `{{variable}}` interpolation (the
 //! crate's [`crate::vars::Interpolator`]), cookies, randomness, local modules and JWT signatures.
@@ -32,6 +36,7 @@
 mod convert;
 mod cookies;
 mod engine;
+mod grpc;
 mod jwt;
 mod order;
 
@@ -54,6 +59,7 @@ use crate::prepare::{Draft, Prepared};
 use crate::vars::Scopes;
 
 pub use cookies::{JarCookies, ScriptCookie, ScriptCookies};
+pub use grpc::{grpc_blocks, grpc_method_type, run_grpc_hook, GrpcCallEnd, GrpcHook, GrpcScriptContext, GrpcScriptMessage};
 pub use order::{merged_actions, order_levels, ordered_blocks, ScriptFlow, ScriptPhase};
 
 /// Which level of the collection a block of script code belongs to.
@@ -589,9 +595,9 @@ pub async fn run_before_request(blocks: &[(ScriptOrigin, String)], draft: &mut D
     let mut job = job(engine::Phase::Script, init, env, hooks);
     job.script = engine::combine(blocks, env.collection_dir.as_deref());
     let out = engine::run(job).await;
-    let (mut outcome, request) = convert::outcome(out, env, started);
-    if let Some(req) = request {
-        convert::apply_request(draft, &req, &mut outcome);
+    let (mut outcome, state) = convert::outcome(out, env, started);
+    if let Some(req) = state.as_ref().and_then(|s| s.get("request")).filter(|r| !r.is_null()) {
+        convert::apply_request(draft, req, &mut outcome);
     }
     outcome
 }

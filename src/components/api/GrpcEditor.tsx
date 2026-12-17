@@ -1,7 +1,8 @@
 // The gRPC request editor (OpenCollection `info.type: grpc`): URL bar with the method picker
 // (server reflection or .proto files), the request message as JSON with saved messages and an
-// example generated from the input type, Metadata, Auth, Vars, Settings (deadline, .proto file)
-// and Docs; on the other side the call's messages, headers and trailers. Unary and
+// example generated from the input type, Metadata, Auth, Vars, Script (Bruno's four gRPC hooks),
+// Settings (deadline, .proto file) and Docs; on the other side the call's messages, the hooks'
+// tests and console output, headers and trailers. Unary and
 // server-streaming methods send one message (Invoke); client-streaming and bidi calls are
 // started, fed message by message, half-closed with End, or cancelled. Ctrl+Enter invokes /
 // starts (sends while a stream is open), Ctrl+S saves. The call belongs to the tab.
@@ -9,24 +10,32 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { CompletionSource } from "@codemirror/autocomplete";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, FolderOpen, ListOrdered, Loader2, Lock, Play, RotateCw, Save, Send, ShieldAlert, Square, StopCircle, Wand2, X } from "lucide-react";
+import type { TFunction } from "i18next";
 import { apiBackend } from "../../services/apiBackend";
 import { backend } from "../../services/backend";
-import type { ApiGrpcDescription, ApiGrpcEvent, ApiGrpcMethod, ApiGrpcMethodKind, ApiTlsInfo } from "../../types/api";
+import type { ApiGrpcCallEvent, ApiGrpcDescription, ApiGrpcMethod, ApiGrpcMethodKind, ApiTlsInfo } from "../../types/api";
 import { authKind } from "../../utils/apiAuth";
 import { collectionRelative } from "../../utils/apiBody";
+import { GRPC_SCRIPT_TYPES } from "../../utils/apiDoc";
 import {
+  addScriptEvent,
   asGrpcKind,
   clientStreams,
   connectRows,
+  EMPTY_SCRIPT_RESULTS,
   exampleText,
   findGrpcMethod,
   grpcEventEntry,
+  GRPC_HOOKS,
+  grpcScriptCount,
   grpcStatusClass,
   grpcVariantsFromFile,
   grpcVariantsToFile,
   isBlankMessage,
+  scriptCounts,
   shortMethod,
   trailerStatus,
+  type GrpcScriptResults,
 } from "../../utils/apiGrpc";
 import { getIn, isObject, list, setIn, setList, str, type Json } from "../../utils/apiJson";
 import type { KvRow } from "../../utils/apiKv";
@@ -42,13 +51,18 @@ import { KvTable } from "./KvTable";
 import { MessageComposer } from "./MessageComposer";
 import { MessageLog, useMessageLog } from "./MessageLog";
 import { MsSetting, PairList, TagsSetting, useInheritedAuth, useProtectedConfirm } from "./MessageShared";
+import { ScriptConsole, ScriptTests } from "./ResponseView";
+import { ScriptsEditor } from "./ScriptsEditor";
 import { useApiDocument } from "./useApiDocument";
 import { useRequestVars } from "./useRequestVars";
 import { VarInput } from "./VarInput";
 import "../../styles/api-streams.css";
 
-type SubTab = "message" | "metadata" | "auth" | "vars" | "settings" | "docs";
-type RespTab = "messages" | "info";
+type SubTab = "message" | "metadata" | "auth" | "vars" | "script" | "settings" | "docs";
+type RespTab = "messages" | "tests" | "console" | "info";
+
+/** The label of a gRPC hook (`before-call-start`, or the script type `grpc:before-call-start`). */
+const hookLabel = (t: TFunction, hook: string) => t(`api.grpc.script.${hook.replace(/^grpc:/, "")}`);
 
 const GRPC_TYPES = ["json"] as const;
 const GRPC_METADATA = ["authorization", "user-agent", "grpc-timeout", "x-request-id", "x-api-key"];
@@ -89,6 +103,7 @@ export const GrpcEditor: React.FC<RequestEditorProps> = ({ path, visible, onDirt
   const [sourceChoice, setSourceChoice] = useState<GrpcSource | null>(null);
   const [exampleBusy, setExampleBusy] = useState(false);
   const { log, push, clear } = useMessageLog();
+  const [scripts, setScripts] = useState<GrpcScriptResults>(EMPTY_SCRIPT_RESULTS);
   const confirmProtected = useProtectedConfirm();
   const box = useRef<HTMLDivElement>(null);
   const horizontal = pane.layout === "horizontal";
@@ -250,8 +265,12 @@ export const GrpcEditor: React.FC<RequestEditorProps> = ({ path, visible, onDirt
   // ---- the call
 
   const onEvent = useCallback(
-    (g: number, ev: ApiGrpcEvent) => {
+    (g: number, ev: ApiGrpcCallEvent) => {
       if (g !== gen.current) return;
+      if (ev.type === "script") {
+        setScripts((r) => addScriptEvent(r, ev));
+        return;
+      }
       const entry = grpcEventEntry(ev);
       switch (ev.type) {
         case "connected":
@@ -308,6 +327,7 @@ export const GrpcEditor: React.FC<RequestEditorProps> = ({ path, visible, onDirt
     const text = selectedMessage(variants)?.data ?? "";
     const g = ++gen.current;
     clear();
+    setScripts(EMPTY_SCRIPT_RESULTS);
     setRespTab("messages");
     setCall({ phase: "starting", kind, method, startedAt: Date.now() });
     // Without the services loaded the saved method type is only a guess, and a wrong one makes an
@@ -434,10 +454,14 @@ export const GrpcEditor: React.FC<RequestEditorProps> = ({ path, visible, onDirt
     ["metadata", t("api.grpc.tab.metadata"), metadata.filter((h) => !h.disabled).length],
     ["auth", t("api.req.auth"), authNow !== "none" && authNow !== "inherit"],
     ["vars", t("api.req.vars"), list(runtime.variables).length],
+    ["script", t("api.req.script"), grpcScriptCount(runtime.scripts)],
     ["settings", t("api.req.settings"), Boolean(protoFile.trim()) || (typeof settings.timeout === "number" && settings.timeout > 0)],
     ["docs", t("api.req.docs"), Boolean(str(doc.docs).trim())],
   ];
   const lastAt = log.entries.length ? log.entries[log.entries.length - 1].at : undefined;
+  const counts = scriptCounts(scripts);
+  const hasTests = counts.total > 0 || counts.errors > 0;
+  const shownTab: RespTab = (respTab === "tests" && !hasTests) || (respTab === "console" && !scripts.logs.length) ? "messages" : respTab;
   const elapsed = call.startedAt !== undefined ? (call.endedAt ?? lastAt ?? call.startedAt) - call.startedAt : undefined;
 
   return (
@@ -551,6 +575,19 @@ export const GrpcEditor: React.FC<RequestEditorProps> = ({ path, visible, onDirt
                   <VariablesTable rows={list<KvRow>(runtime.variables)} onChange={(rows) => update((x) => setList(x, ["runtime", "variables"], rows))} readOnly={ro} />
                 </div>
               )}
+              {sub === "script" && (
+                <ScriptsEditor
+                  scripts={runtime.scripts}
+                  onChange={(next) => update((x) => setList(x, ["runtime", "scripts"], next))}
+                  readOnly={ro}
+                  types={GRPC_SCRIPT_TYPES}
+                  showOthers={false}
+                  label={(type) => hookLabel(t, type)}
+                  hint={(type) => t(`api.grpc.script.hint.${type.replace(/^grpc:/, "")}`)}
+                  placeholder={t("api.grpc.script.placeholder")}
+                  notice={!pane.trusted && <div className="api-hint api-grpc-script-notice">{t("api.grpc.script.untrusted")}</div>}
+                />
+              )}
               {sub === "settings" && (
                 <div className="api-scroll api-settings">
                   <MsSetting
@@ -605,17 +642,55 @@ export const GrpcEditor: React.FC<RequestEditorProps> = ({ path, visible, onDirt
                     {call.status.message}
                   </span>
                 )}
+                {hasTests && (
+                  <span className={`api-badge api-badge-click ${counts.failed || counts.errors ? "api-badge-danger" : "api-badge-ok"}`} onClick={() => setRespTab("tests")}>
+                    {counts.errors && !counts.total
+                      ? t("api.resp.scriptFailed")
+                      : counts.failed
+                        ? t("api.resp.testsFailed", { count: counts.failed, total: counts.total })
+                        : t("api.resp.testsPassed", { count: counts.total })}
+                  </span>
+                )}
               </div>
               <div className="api-subtabs">
-                <button type="button" className={`api-subtab ${respTab === "messages" ? "active" : ""}`} onClick={() => setRespTab("messages")}>
+                <button type="button" className={`api-subtab ${shownTab === "messages" ? "active" : ""}`} onClick={() => setRespTab("messages")}>
                   {t("api.grpc.tab.messages")}
                   {log.sent + log.received > 0 && <span className="api-count">{log.sent + log.received}</span>}
                 </button>
-                <button type="button" className={`api-subtab ${respTab === "info" ? "active" : ""}`} onClick={() => setRespTab("info")}>
+                {hasTests && (
+                  <button type="button" className={`api-subtab ${shownTab === "tests" ? "active" : ""}`} onClick={() => setRespTab("tests")}>
+                    {t("api.resp.tab.tests")}
+                    {counts.total > 0 && <span className="api-count">{counts.total}</span>}
+                  </button>
+                )}
+                {scripts.logs.length > 0 && (
+                  <button type="button" className={`api-subtab ${shownTab === "console" ? "active" : ""}`} onClick={() => setRespTab("console")}>
+                    {t("api.resp.tab.console")}
+                    <span className="api-count">{scripts.logs.length}</span>
+                  </button>
+                )}
+                <button type="button" className={`api-subtab ${shownTab === "info" ? "active" : ""}`} onClick={() => setRespTab("info")}>
                   {t("api.grpc.tab.info")}
                 </button>
               </div>
-              {respTab === "messages" ? (
+              {shownTab === "tests" || shownTab === "console" ? (
+                <div className="api-resp-body">
+                  {scripts.dropped > 0 && (
+                    <div className="api-warn-strip">
+                      <AlertTriangle size={13} />
+                      <span>{t("api.grpc.script.dropped", { count: scripts.dropped })}</span>
+                    </div>
+                  )}
+                  {shownTab === "tests" ? (
+                    <ScriptTests
+                      tests={scripts.tests.map((x) => ({ ...x, tag: hookLabel(t, x.hook) }))}
+                      errors={scripts.errors.map((e) => t("api.grpc.script.error", { hook: hookLabel(t, e.hook), message: e.message }))}
+                    />
+                  ) : (
+                    <ScriptConsole logs={scripts.logs} phases={GRPC_HOOKS} phaseLabel={(p) => hookLabel(t, p)} />
+                  )}
+                </div>
+              ) : shownTab === "messages" ? (
                 <MessageLog
                   log={log}
                   onClear={clear}

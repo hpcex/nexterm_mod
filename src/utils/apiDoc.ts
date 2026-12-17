@@ -8,16 +8,26 @@ import type { ApiRequestView, ApiRunSummary } from "../types/api";
 
 export const SCRIPT_PHASES = ["before-request", "after-response", "tests"] as const;
 
-/** `scripts` with the code of `type` replaced (empty code removes the entry), in Bruno's order. */
+/** The hooks of a gRPC request (Bruno's gRPC scripting), in the order they run. */
+export const GRPC_SCRIPT_TYPES = ["grpc:before-call-start", "grpc:before-message-send", "grpc:after-message-receive", "grpc:after-call-end"] as const;
+
+/** Script types in the order Bruno writes them. */
+const SCRIPT_ORDER: readonly string[] = ["before-request", "after-response", ...GRPC_SCRIPT_TYPES, "tests"];
+
+/**
+ * `scripts` with the code of `type` replaced (empty code removes the entry). A new entry goes in
+ * Bruno's order; the other entries stay as they are.
+ */
 export function withScript(scripts: Json[], type: string, code: string): Json[] {
   const i = scripts.findIndex((s) => s.type === type);
   if (!code.trim()) return i < 0 ? scripts : scripts.filter((_, j) => j !== i);
   if (i >= 0) return scripts.map((s, j) => (j === i ? { ...s, code } : s));
-  const order = (t: unknown) => {
-    const n = SCRIPT_PHASES.indexOf(t as (typeof SCRIPT_PHASES)[number]);
-    return n < 0 ? SCRIPT_PHASES.length : n;
+  const rank = (t: unknown) => {
+    const n = SCRIPT_ORDER.indexOf(str(t));
+    return n < 0 ? SCRIPT_ORDER.length : n;
   };
-  return [...scripts, { type, code }].sort((a, b) => order(a.type) - order(b.type));
+  const at = scripts.findIndex((s) => rank(s.type) > rank(type));
+  return at < 0 ? [...scripts, { type, code }] : [...scripts.slice(0, at), { type, code }, ...scripts.slice(at)];
 }
 
 /** A post-response variable row: `value` is the expression, `index` the action it came from. */

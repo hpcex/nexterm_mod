@@ -347,12 +347,14 @@ fn dropped_note(out: &mut Vec<ConsoleEntry>, dropped: usize) {
     }
 }
 
-/// The outcome of a script run, and the request a pre-request script left (prelude `exportRequest`).
+/// The outcome of a script run, and the prelude's whole `result()` (the request a pre-request
+/// script left is its `request`, prelude `exportRequest`; a gRPC Before Call Start hook's metadata
+/// its `grpcMetadata`).
 pub(crate) fn outcome(out: JobOutput, env: &ScriptEnv, started: Instant) -> (ScriptOutcome, Option<Value>) {
     let mut o = ScriptOutcome { logs: out.logs, unresolved: out.unresolved, error: out.error, ..Default::default() };
     dropped_note(&mut o.logs, out.dropped_logs);
-    let mut request = None;
-    if let Some(state) = out.state {
+    let state = out.state;
+    if let Some(state) = &state {
         o.tests = state
             .get("tests")
             .and_then(Value::as_array)
@@ -368,7 +370,7 @@ pub(crate) fn outcome(out: JobOutput, env: &ScriptEnv, started: Instant) -> (Scr
                     .collect()
             })
             .unwrap_or_default();
-        o.changes = var_changes(&env.scopes, &state);
+        o.changes = var_changes(&env.scopes, state);
         o.flow = FlowControl {
             next_request: state.get("next").and_then(|n| match n.get("value") {
                 None => None,
@@ -382,10 +384,9 @@ pub(crate) fn outcome(out: JobOutput, env: &ScriptEnv, started: Instant) -> (Scr
         o.oauth2_reset = state.get("oauth2Reset").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
         o.visualize = state.get("visualize").cloned();
         o.response_body = state.get("responseBody").map(|b| b.get("value").cloned().unwrap_or(Value::Null));
-        request = state.get("request").cloned();
     }
     o.duration_ms = started.elapsed().as_secs_f64() * 1000.0;
-    (o, request)
+    (o, state)
 }
 
 fn warn(outcome: &mut ScriptOutcome, text: String) {

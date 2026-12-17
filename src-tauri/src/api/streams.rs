@@ -1,6 +1,7 @@
 //! gRPC calls and WebSocket connections of API panes. Both stay open while the user sends
 //! messages: each gets an id, its events go to the pane through a `Channel`, and messages sent
-//! later are interpolated with the variables the call started with.
+//! later are interpolated with the variables the call started with (as the hooks of a gRPC call
+//! change them, `grpc_scripts.rs`).
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -17,12 +18,13 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, State};
 
 use super::commands::{auth_hooks, base_scopes, tls_setup};
+use super::grpc_scripts::{self, GrpcScripts};
 use super::CollectionState;
 use crate::manager::{TauriSink, TerminalSink};
 use crate::AppContext;
 
 enum Handle {
-    Grpc { sender: CallSender, vars: Value },
+    Grpc { sender: CallSender, vars: Value, scripts: Option<Arc<GrpcScripts>> },
     Ws { sender: WsSender, vars: Value },
 }
 
@@ -51,7 +53,12 @@ pub fn close_pane(instance_id: &str) {
     for id in ids {
         if let Some(e) = map.remove(&id) {
             match e.handle {
-                Handle::Grpc { sender, .. } => sender.cancel(),
+                Handle::Grpc { sender, scripts, .. } => {
+                    sender.cancel();
+                    if let Some(s) = scripts {
+                        s.close();
+                    }
+                }
                 Handle::Ws { sender, .. } => sender.close(1001, "pane closed"),
             }
         }
@@ -253,28 +260,56 @@ pub struct StreamStarted {
 }
 
 /// Starts a call; events (`connected`, `headers`, `message`, `trailers`, `error`) arrive on
-/// `events`. Messages are sent with `api_grpc_send`.
+/// `events`, and the results of the request's hooks as `script` events (each after the event its
+/// hook ran for). Messages are sent with `api_grpc_send`.
 #[tauri::command]
 pub async fn api_grpc_start(app: AppHandle, ctx: State<'_, AppContext>, instance_id: String, args: StreamArgs, events: Channel<Value>) -> Result<StreamStarted, String> {
-    let (call, vars) = cancellable(&ctx, &instance_id, &args, grpc_open(&app, ctx.clone(), &instance_id, &args)).await?;
+    let (call, vars, scripts) = cancellable(&ctx, &instance_id, &args, grpc_open(&app, ctx.clone(), &instance_id, &args, &events)).await?;
     let (sender, mut stream) = call.split();
     let id = uuid::Uuid::new_v4().simple().to_string();
-    streams().insert(id.clone(), Entry { instance_id: instance_id.clone(), handle: Handle::Grpc { sender, vars } });
+    streams().insert(id.clone(), Entry { instance_id: instance_id.clone(), handle: Handle::Grpc { sender, vars, scripts: scripts.clone() } });
     let done_id = id.clone();
     tauri::async_runtime::spawn(async move {
+        // How the call ended, for After Call End: status code and trailers.
+        let mut end: Option<(i32, Vec<(String, String)>)> = None;
+        let mut abandoned = false;
         while let Some(ev) = stream.next().await {
             let last = matches!(ev, grpc::CallEvent::Trailers(_) | grpc::CallEvent::Error { .. });
-            if events.send(serde_json::to_value(&ev).unwrap_or(Value::Null)).is_err() || last {
+            if events.send(serde_json::to_value(&ev).unwrap_or(Value::Null)).is_err() {
+                abandoned = true;
                 break;
             }
+            if let Some(s) = &scripts {
+                match &ev {
+                    grpc::CallEvent::Headers { metadata } => s.headers(metadata.clone()).await,
+                    grpc::CallEvent::Message { json, .. } => s.after_message_receive(json.clone()).await,
+                    grpc::CallEvent::Trailers(st) => end = Some(grpc_scripts::status_end(st)),
+                    grpc::CallEvent::Error { message } => end = Some((grpc_scripts::error_code(message), Vec::new())),
+                    grpc::CallEvent::Connected(_) => {}
+                }
+            }
+            if last {
+                break;
+            }
+        }
+        if let (Some(s), false) = (&scripts, abandoned) {
+            let (code, trailers) = end.unwrap_or_else(|| (grpc::status::UNKNOWN, Vec::new()));
+            s.after_call_end(code, trailers).await;
         }
         streams().remove(&done_id);
     });
     Ok(StreamStarted { id })
 }
 
-/// Resolves the request and opens the call: the call and the variables later messages use.
-async fn grpc_open(app: &AppHandle, ctx: State<'_, AppContext>, instance_id: &str, args: &StreamArgs) -> Result<(grpc::GrpcCall, Value), String> {
+/// Resolves the request, runs its Before Call Start hook and opens the call: the call, the
+/// variables later messages use and the call's hooks.
+async fn grpc_open(
+    app: &AppHandle,
+    ctx: State<'_, AppContext>,
+    instance_id: &str,
+    args: &StreamArgs,
+    events: &Channel<Value>,
+) -> Result<(grpc::GrpcCall, Value, Option<Arc<GrpcScripts>>), String> {
     let r = resolve(app, &ctx, instance_id, args, "grpc").await?;
     let url = r.block.get("url").and_then(Value::as_str).unwrap_or("").to_string();
     let method = r.block.get("method").and_then(Value::as_str).unwrap_or("").to_string();
@@ -294,13 +329,24 @@ async fn grpc_open(app: &AppHandle, ctx: State<'_, AppContext>, instance_id: &st
     let connector = ctx.apis.connector(instance_id, sink).await.map_err(|e| format!("无法建立网络路由：{e:#}"))?;
     let timeout = r.settings.get("timeout").and_then(Value::as_u64).filter(|t| *t > 0).map(Duration::from_millis);
     let opts = CallOptions { tls: tls_options(&ctx, &r, &target.host, args.environment.as_deref())?, deadline: timeout, ..Default::default() };
-    let call = grpc::start_call(connector, &target, &pool, &method, r.headers.clone(), opts).await.map_err(|e| format!("{e:#}"))?;
-    Ok((call, r.vars))
+    let mut metadata = r.headers.clone();
+    let descriptor = grpc::find_method(&pool, &method).map_err(|e| format!("{e:#}"))?;
+    let scripts = GrpcScripts::prepare(&r.state, args, Arc::clone(&connector), &target, &descriptor, &metadata, events)?;
+    if let Some(s) = &scripts {
+        s.before_call_start(&mut metadata).await?;
+    }
+    let call = grpc::start_call(connector, &target, &pool, &method, metadata, opts).await.map_err(|e| format!("{e:#}"))?;
+    if let Some(s) = &scripts {
+        s.call_started();
+    }
+    Ok((call, r.vars, scripts))
 }
 
-fn grpc_sender(id: &str) -> Result<(CallSender, Value), String> {
+type GrpcHandle = (CallSender, Value, Option<Arc<GrpcScripts>>);
+
+fn grpc_sender(id: &str) -> Result<GrpcHandle, String> {
     match streams().get(id).map(|e| &e.handle) {
-        Some(Handle::Grpc { sender, vars }) => Ok((sender.clone(), vars.clone())),
+        Some(Handle::Grpc { sender, vars, scripts }) => Ok((sender.clone(), vars.clone(), scripts.clone())),
         _ => Err("调用已结束".into()),
     }
 }
@@ -313,25 +359,39 @@ pub struct Sent {
     pub size: usize,
 }
 
+/// Sends a message; with hooks, Before Message Send runs first (on the message as it will go out)
+/// and the message is recorded for `bru.grpc.request.messages` once it went out.
 #[tauri::command]
 pub async fn api_grpc_send(id: String, message: String) -> Result<Sent, String> {
-    let (sender, vars) = grpc_sender(&id)?;
-    let text = Interpolator::from_value(vars).interpolate_json(&message);
-    let size = sender.send(&text).await.map_err(|e| format!("{e:#}"))?;
+    let (sender, vars, scripts) = grpc_sender(&id)?;
+    let Some(scripts) = scripts else {
+        let text = Interpolator::from_value(vars).interpolate_json(&message);
+        let size = sender.send(&text).await.map_err(|e| format!("{e:#}"))?;
+        return Ok(Sent { text, size });
+    };
+    let text = Interpolator::from_value(scripts.vars()).interpolate_json(&message);
+    let parsed = grpc::message_from_json(sender.method().input(), &text).map_err(|e| format!("{e:#}"))?;
+    let data = serde_json::from_str(if text.trim().is_empty() { "{}" } else { &text }).unwrap_or_else(|_| Value::String(text.clone()));
+    let seen = scripts.before_message_send(data).await;
+    let size = sender.send_message(&parsed).await.map_err(|e| format!("{e:#}"))?;
+    scripts.sent(seen).await;
     Ok(Sent { text, size })
 }
 
 #[tauri::command]
 pub fn api_grpc_end(id: String) -> Result<(), String> {
-    let (sender, _) = grpc_sender(&id)?;
+    let (sender, ..) = grpc_sender(&id)?;
     sender.close_send();
     Ok(())
 }
 
 #[tauri::command]
 pub fn api_grpc_cancel(id: String) {
-    if let Ok((sender, _)) = grpc_sender(&id) {
+    if let Ok((sender, _, scripts)) = grpc_sender(&id) {
         sender.cancel();
+        if let Some(s) = scripts {
+            s.cancel_call();
+        }
     }
 }
 

@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next";
 import { AlertTriangle, BookmarkPlus, CheckCircle2, Copy, Download, Loader2, Square, XCircle } from "lucide-react";
 import { apiBackend } from "../../services/apiBackend";
 import { backend } from "../../services/backend";
-import type { ApiSendResult } from "../../types/api";
+import type { ApiLogEntry, ApiSendResult, ApiTestResult } from "../../types/api";
 import { filterLogs, LOG_PHASES, testCounts, type LiveResponse } from "../../utils/apiLive";
 import { bodyKind, charsetOf, decodeText, formatBytes, formatMs, headerValue, hexRows, jsonFilter, responseCookies, sniffImage, statusClass, type BodyKind } from "../../utils/apiResponse";
 import { JsonTree } from "../JsonTree";
@@ -50,7 +50,6 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
   const [bytes, setBytes] = useState<Uint8Array<ArrayBuffer> | null>(null);
   const [loadError, setLoadError] = useState("");
   const [filter, setFilter] = useState("");
-  const [logPhase, setLogPhase] = useState("");
   const summary = result?.summary;
   const contentType = headerValue(summary?.headers, "content-type");
   const events = live?.sse ? live : null;
@@ -106,7 +105,6 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
   const asserts = summary?.assertions ?? [];
   const scriptErrors = summary?.scriptErrors ?? [];
   const logs = useMemo(() => summary?.logs ?? [], [summary]);
-  const shownLogs = useMemo(() => filterLogs(logs, logPhase), [logs, logPhase]);
   const counts = testCounts(summary);
 
   // A new response opens its events (a stream) or stays on the same tab when it has one.
@@ -434,20 +432,7 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
                 <div className="api-empty-hint">{t("api.resp.noCookies")}</div>
               ))}
             {tab === "timeline" && <TimelineView timeline={summary.timeline} />}
-            {tab === "tests" && (
-              <div className="api-tests">
-                {scriptErrors.map((e, i) => (
-                  <div key={`e${i}`} className="api-error-card api-script-error">
-                    <XCircle size={14} />
-                    <pre>{e}</pre>
-                  </div>
-                ))}
-                {tests.length > 0 && <TestSummary total={tests.length} failed={tests.filter((x) => !x.passed).length} />}
-                {tests.map((r, i) => (
-                  <TestRow key={`t${i}`} name={r.name} passed={r.passed} error={r.error} />
-                ))}
-              </div>
-            )}
+            {tab === "tests" && <ScriptTests tests={tests} errors={scriptErrors} />}
             {tab === "assertions" && (
               <div className="api-tests">
                 <TestSummary total={asserts.length} failed={asserts.filter((x) => !x.passed).length} />
@@ -456,34 +441,60 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
                 ))}
               </div>
             )}
-            {tab === "console" && (
-              <div className="api-console">
-                <div className="api-seg api-console-phases">
-                  <button type="button" className={`btn-ghost btn-xs ${logPhase === "" ? "active" : ""}`} onClick={() => setLogPhase("")}>
-                    {t("api.console.all")} <span className="api-count">{logs.length}</span>
-                  </button>
-                  {LOG_PHASES.filter((p) => logs.some((l) => l.phase === p)).map((p) => (
-                    <button key={p} type="button" className={`btn-ghost btn-xs ${logPhase === p ? "active" : ""}`} onClick={() => setLogPhase(p)}>
-                      {t(`api.script.${p}`)} <span className="api-count">{logs.filter((l) => l.phase === p).length}</span>
-                    </button>
-                  ))}
-                  <span className="api-spacer" />
-                  <button type="button" className="btn-ghost btn-xs" title={t("api.console.copy")} onClick={() => void backend.writeClipboard(shownLogs.map((l) => `[${l.level}] ${l.text}`).join("\n"))}>
-                    <Copy size={12} />
-                  </button>
-                </div>
-                {shownLogs.map((l, i) => (
-                  <div key={i} className={`api-log api-log-${l.level}`}>
-                    <span className={`api-log-level api-log-level-${l.level}`}>{l.level}</span>
-                    {!logPhase && <span className="api-log-phase">{t(`api.script.${l.phase}`, { defaultValue: l.phase })}</span>}
-                    <pre>{l.text}</pre>
-                  </div>
-                ))}
-              </div>
-            )}
+            {tab === "console" && <ScriptConsole logs={logs} phases={LOG_PHASES} phaseLabel={(p) => t(`api.script.${p}`, { defaultValue: p })} />}
           </div>
         </>
       )}
+    </div>
+  );
+};
+
+/** Script test results: the script errors, a pass / fail summary, then one row a test (`tag`: where it ran). */
+export const ScriptTests: React.FC<{ tests: (ApiTestResult & { tag?: string })[]; errors: string[] }> = ({ tests, errors }) => (
+  <div className="api-tests">
+    {errors.map((e, i) => (
+      <div key={`e${i}`} className="api-error-card api-script-error">
+        <XCircle size={14} />
+        <pre>{e}</pre>
+      </div>
+    ))}
+    {tests.length > 0 && <TestSummary total={tests.length} failed={tests.filter((x) => !x.passed).length} />}
+    {tests.map((r, i) => (
+      <TestRow key={`t${i}`} name={r.name} passed={r.passed} error={r.error} tag={r.tag} />
+    ))}
+  </div>
+);
+
+/** `console.*` output of scripts, filtered by phase (`phases`: the order of the filter buttons). */
+export const ScriptConsole: React.FC<{ logs: ApiLogEntry[]; phases: readonly string[]; phaseLabel: (phase: string) => string }> = ({ logs, phases, phaseLabel }) => {
+  const { t } = useTranslation();
+  const [phase, setPhase] = useState("");
+  const shown = useMemo(() => filterLogs(logs, phase), [logs, phase]);
+  return (
+    <div className="api-console">
+      <div className="api-seg api-console-phases">
+        <button type="button" className={`btn-ghost btn-xs ${phase === "" ? "active" : ""}`} onClick={() => setPhase("")}>
+          {t("api.console.all")} <span className="api-count">{logs.length}</span>
+        </button>
+        {phases
+          .filter((p) => logs.some((l) => l.phase === p))
+          .map((p) => (
+            <button key={p} type="button" className={`btn-ghost btn-xs ${phase === p ? "active" : ""}`} onClick={() => setPhase(p)}>
+              {phaseLabel(p)} <span className="api-count">{logs.filter((l) => l.phase === p).length}</span>
+            </button>
+          ))}
+        <span className="api-spacer" />
+        <button type="button" className="btn-ghost btn-xs" title={t("api.console.copy")} onClick={() => void backend.writeClipboard(shown.map((l) => `[${l.level}] ${l.text}`).join("\n"))}>
+          <Copy size={12} />
+        </button>
+      </div>
+      {shown.map((l, i) => (
+        <div key={i} className={`api-log api-log-${l.level}`}>
+          <span className={`api-log-level api-log-level-${l.level}`}>{l.level}</span>
+          {!phase && <span className="api-log-phase">{phaseLabel(l.phase)}</span>}
+          <pre>{l.text}</pre>
+        </div>
+      ))}
     </div>
   );
 };
@@ -497,9 +508,10 @@ const TestSummary: React.FC<{ total: number; failed: number }> = ({ total, faile
   );
 };
 
-const TestRow: React.FC<{ name: string; passed: boolean; error?: string; mono?: boolean }> = ({ name, passed, error, mono }) => (
+const TestRow: React.FC<{ name: string; passed: boolean; error?: string; mono?: boolean; tag?: string }> = ({ name, passed, error, mono, tag }) => (
   <div className={`api-test ${passed ? "pass" : "fail"}`}>
     {passed ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
+    {tag && <span className="api-log-phase">{tag}</span>}
     <span className={mono ? "mono" : ""}>{name}</span>
     {error && <span className="api-test-error">{error}</span>}
   </div>
