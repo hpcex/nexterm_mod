@@ -9,6 +9,10 @@ import type {
   ApiFolderKind,
   ApiGrpcDescription,
   ApiHistoryDetail,
+  ApiRunnerArgs,
+  ApiRunnerItem,
+  ApiRunnerResult,
+  ApiTrustState,
   ApiHistoryEntry,
   ApiGrpcEvent,
   ApiSendEvent,
@@ -106,6 +110,19 @@ export const apiBackend = {
   wsSend: (id: string, kind: "text" | "json" | "xml" | "binary", data: string) => call<void>("api_ws_send", { id, kind, data }),
   wsPing: (id: string) => call<void>("api_ws_ping", { id }),
   wsClose: (id: string, code?: number, reason?: string) => call<void>("api_ws_close", { id, code: code ?? null, reason: reason ?? null }),
+  // ---- collection trust (scripts of collections in folders of the user's)
+  trust: (root: string) => call<ApiTrustState>("api_trust_get", { root }),
+  setTrust: (root: string, trusted: boolean) => call<void>("api_trust_set", { root, trusted }),
+  // ---- collection runner
+  /** Runs a folder or the collection; `onItem` gets each request's result as it ends. Cancel with `cancel(paneId, runId)`. */
+  runnerStart: (instanceId: string, args: ApiRunnerArgs, onItem: (item: ApiRunnerItem) => void) =>
+    call<ApiRunnerResult>("api_runner_start", {
+      instanceId,
+      args,
+      events: new Channel<{ type: "item"; item: ApiRunnerItem }>((e) => onItem(e.item)),
+    }),
+  /** Writes the pane's last run: `junit`, `html` or `json`. */
+  runnerReport: (instanceId: string, format: "junit" | "html" | "json", path: string) => call<void>("api_runner_report", { instanceId, format, path }),
   // ---- history (this machine only)
   historyList: (collection?: string) => call<ApiHistoryEntry[]>("api_history_list", { collection: collection ?? null }),
   historyGet: (id: string) => call<ApiHistoryDetail | null>("api_history_get", { id }),

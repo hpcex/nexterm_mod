@@ -137,6 +137,80 @@ export interface ApiRunSummary {
   unresolved: string[];
   error?: string;
   url: string;
+  /** The body was stopped while it was arriving (a stream the user stopped). */
+  aborted: boolean;
+  /** Script tests (`test("name", fn)`). */
+  tests: ApiTestResult[];
+  /** The request's assertions. */
+  assertions: ApiTestResult[];
+  /** `console.*` output of the scripts. */
+  logs: ApiLogEntry[];
+  /** Script errors after the response (a failing pre-request script is `error`). */
+  scriptErrors?: string[];
+  /** Runner directive from a script: a request to go to, "skip" or "stop". */
+  next?: string;
+}
+
+export interface ApiTestResult {
+  name: string;
+  passed: boolean;
+  error?: string;
+}
+
+export interface ApiLogEntry {
+  level: "log" | "debug" | "info" | "warn" | "error";
+  text: string;
+  phase: "before-request" | "after-response" | "tests";
+}
+
+/** Whether scripts of a collection may run (`api_trust_get`). */
+export interface ApiTrustState {
+  trusted: boolean;
+  /** The collection has script code. */
+  hasScripts: boolean;
+  /** In Nexterm's data folder (always trusted). */
+  managed: boolean;
+}
+
+export interface ApiRunnerArgs {
+  root: string;
+  /** Folder path, "" for the whole collection. */
+  folder: string;
+  environment?: string;
+  iterations?: number;
+  /** CSV or JSON data file: one iteration per row. */
+  dataFile?: string;
+  delayMs?: number;
+  /** Stop at the first failure. */
+  bail?: boolean;
+  includeTags?: string[];
+  excludeTags?: string[];
+  runId: string;
+}
+
+export interface ApiRunnerItem {
+  iteration: number;
+  path: string;
+  name: string;
+  method: string;
+  url: string;
+  status?: number;
+  ms: number;
+  error?: string;
+  tests: ApiTestResult[];
+  passed: boolean;
+}
+
+export interface ApiRunnerResult {
+  collection: string;
+  folder: string;
+  environment?: string;
+  startedAt: string;
+  totalMs: number;
+  passed: number;
+  failed: number;
+  items: ApiRunnerItem[];
+  stopped: boolean;
 }
 
 export interface ApiSendResult {
