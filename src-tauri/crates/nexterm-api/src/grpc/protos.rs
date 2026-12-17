@@ -68,7 +68,7 @@ pub fn compile_sources(sources: &[(&str, &str)]) -> Result<DescriptorPool> {
 }
 
 /// `file:line:col: message`, with miette's label and help when there are any.
-fn describe_error(e: &protox::Error) -> String {
+pub(crate) fn describe_error(e: &protox::Error) -> String {
     use miette::Diagnostic;
     let mut msg = e.to_string();
     let mut location = None;

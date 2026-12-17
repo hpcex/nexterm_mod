@@ -106,6 +106,9 @@ pub struct ClientConfig {
     pub omit_headers: Vec<String>,
     /// Called when the final response's status and headers arrive, before its body (streams).
     pub on_response_start: Option<Arc<dyn Fn(u16, &[(String, String)]) + Send + Sync>>,
+    /// Keep connections open for later requests (off by default: each request opens its own,
+    /// so the timeline shows real connect and TLS times).
+    pub pool: Option<Arc<ConnPool>>,
 }
 
 impl ClientConfig {
@@ -128,8 +131,84 @@ impl ClientConfig {
             default_headers: true,
             omit_headers: Vec::new(),
             on_response_start: None,
+            pool: None,
         }
     }
+}
+
+/// Idle connections kept between requests when reuse is on: by origin and by what the
+/// connection was set up with (certificate checks, HTTP version, client certificate), so a
+/// request never gets a connection it would not have opened itself.
+#[derive(Default)]
+pub struct ConnPool {
+    idle: Mutex<HashMap<String, Vec<(Conn, Instant)>>>,
+}
+
+impl ConnPool {
+    const PER_KEY: usize = 6;
+    const TOTAL: usize = 64;
+    const IDLE: Duration = Duration::from_secs(90);
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Number of idle connections.
+    pub fn idle_count(&self) -> usize {
+        self.idle.lock().unwrap().values().map(Vec::len).sum()
+    }
+
+    pub fn clear(&self) {
+        self.idle.lock().unwrap().clear();
+    }
+
+    /// An idle connection for `key` that is still open and ready.
+    async fn take(&self, key: &str) -> Option<Conn> {
+        loop {
+            let candidate = {
+                let mut idle = self.idle.lock().unwrap();
+                let list = idle.get_mut(key)?;
+                let c = list.pop();
+                if list.is_empty() {
+                    idle.remove(key);
+                }
+                c
+            };
+            let (mut conn, since) = candidate?;
+            if conn.is_closed() || since.elapsed() > Self::IDLE {
+                continue;
+            }
+            if matches!(tokio::time::timeout(Duration::from_millis(500), conn.ready()).await, Ok(Ok(()))) {
+                return Some(conn);
+            }
+        }
+    }
+
+    fn put(&self, key: String, conn: Conn) {
+        if conn.is_closed() {
+            return;
+        }
+        let mut idle = self.idle.lock().unwrap();
+        idle.retain(|_, list| {
+            list.retain(|(c, since)| !c.is_closed() && since.elapsed() <= Self::IDLE);
+            !list.is_empty()
+        });
+        if idle.values().map(Vec::len).sum::<usize>() >= Self::TOTAL {
+            return;
+        }
+        let list = idle.entry(key).or_default();
+        if list.len() < Self::PER_KEY {
+            list.push((conn, Instant::now()));
+        }
+    }
+}
+
+/// What a pooled connection is keyed by.
+fn pool_key(cfg: &ClientConfig, url: &Url) -> String {
+    let host = url.host_str().unwrap_or("");
+    let port = url.port_or_known_default().unwrap_or(0);
+    let identity = identity_domain(cfg, host, port).unwrap_or_default();
+    format!("{}|{}|{}|{}|{}", origin_key(url), cfg.insecure, cfg.http_version, identity, cfg.roots.len())
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -264,6 +343,14 @@ fn origin_key(url: &Url) -> String {
 }
 
 fn identity_for(cfg: &ClientConfig, host: &str, port: u16) -> Option<ClientIdentity> {
+    find_identity(cfg, host, port).map(|d| d.identity.clone())
+}
+
+fn identity_domain(cfg: &ClientConfig, host: &str, port: u16) -> Option<String> {
+    find_identity(cfg, host, port).map(|d| d.domain.clone())
+}
+
+fn find_identity<'a>(cfg: &'a ClientConfig, host: &str, port: u16) -> Option<&'a DomainIdentity> {
     let host = host.to_ascii_lowercase();
     cfg.identities
         .iter()
@@ -281,7 +368,6 @@ fn identity_for(cfg: &ClientConfig, host: &str, port: u16) -> Option<ClientIdent
                 || pat_host == host
                 || pat_host.strip_prefix("*.").is_some_and(|suffix| host.ends_with(&format!(".{suffix}")) || host == suffix)
         })
-        .map(|d| d.identity.clone())
 }
 
 async fn open_conn(cfg: &ClientConfig, url: &Url) -> Result<Conn> {
@@ -529,19 +615,25 @@ async fn send_once(cfg: &ClientConfig, conn: &mut Conn, req: &OutgoingRequest, u
     Ok(Attempt { status, status_text, version, headers: resp_headers, response, exchange, started, headers_at })
 }
 
-/// Reads (and drops) a response body, for hops that are not the final response.
-async fn drain(resp: hyper::Response<hyper::body::Incoming>) -> u64 {
+/// Reads (and drops) a response body, for hops that are not the final response. Whether it was
+/// read to the end (else the connection cannot carry another request).
+async fn drain(resp: hyper::Response<hyper::body::Incoming>) -> bool {
     let mut body = resp.into_body();
     let mut n = 0u64;
-    while let Some(Ok(frame)) = body.frame().await {
-        if let Some(d) = frame.data_ref() {
-            n += d.len() as u64;
-            if n > 1024 * 1024 {
-                break;
+    loop {
+        match body.frame().await {
+            None => return true,
+            Some(Err(_)) => return false,
+            Some(Ok(frame)) => {
+                if let Some(d) = frame.data_ref() {
+                    n += d.len() as u64;
+                    if n > 1024 * 1024 {
+                        return false;
+                    }
+                }
             }
         }
     }
-    n
 }
 
 /// Where a response body goes: memory, or a file once it is larger than the limit.
@@ -623,20 +715,43 @@ async fn execute_inner(cfg: &ClientConfig, mut req: OutgoingRequest, challenge: 
         }
     }
     let mut auth_rounds = 0;
+    // Connections taken from the pool and not yet used for this request: one that fails (the
+    // server closed it while idle) is replaced with a new connection once.
+    let mut pooled_fresh: Vec<String> = Vec::new();
     loop {
-        let key = origin_key(&url);
+        let key = pool_key(cfg, &url);
         let reuse = conns.get(&key).is_some_and(|c| !c.is_closed());
         if !reuse {
-            let c = tokio::select! {
-                c = open_conn(cfg, &url) => c?,
-                _ = cfg.cancel.cancelled() => bail!("cancelled: 已取消"),
+            let pooled = match &cfg.pool {
+                Some(p) => p.take(&pool_key(cfg, &url)).await,
+                None => None,
+            };
+            let c = match pooled {
+                Some(c) => {
+                    pooled_fresh.push(key.clone());
+                    c
+                }
+                None => tokio::select! {
+                    c = open_conn(cfg, &url) => c?,
+                    _ = cfg.cancel.cancelled() => bail!("cancelled: 已取消"),
+                },
             };
             conns.insert(key.clone(), c);
         }
         let conn = conns.get_mut(&key).unwrap();
-        let attempt = tokio::select! {
-            a = send_once(cfg, conn, &req, &url, &extra) => a?,
+        let sent = tokio::select! {
+            a = send_once(cfg, conn, &req, &url, &extra) => a,
             _ = cfg.cancel.cancelled() => bail!("cancelled: 已取消"),
+        };
+        let was_pooled = pooled_fresh.contains(&key);
+        pooled_fresh.retain(|k| k != &key);
+        let attempt = match sent {
+            Ok(a) => a,
+            Err(_) if was_pooled => {
+                conns.remove(&key);
+                continue;
+            }
+            Err(e) => return Err(e),
         };
         if let Some(jar) = &cfg.cookies {
             let set = header_values(&attempt.headers, "set-cookie");
@@ -655,7 +770,9 @@ async fn execute_inner(cfg: &ClientConfig, mut req: OutgoingRequest, challenge: 
                     ex.timings.total_ms = ms(attempt.started.elapsed());
                     ex.followed_by = Some("auth".into());
                     exchanges.push(ex);
-                    drain(attempt.response).await;
+                    if !drain(attempt.response).await {
+                        conns.remove(&key);
+                    }
                     if !same_conn {
                         // A fresh connection is fine; keep the open one if it is still usable.
                     }
@@ -677,7 +794,9 @@ async fn execute_inner(cfg: &ClientConfig, mut req: OutgoingRequest, challenge: 
             ex.timings.total_ms = ms(attempt.started.elapsed());
             ex.followed_by = Some("redirect".into());
             exchanges.push(ex);
-            drain(attempt.response).await;
+            if !drain(attempt.response).await {
+                conns.remove(&key);
+            }
             let status = attempt.status;
             let to_get = status == 303 && req.method != "HEAD" || (matches!(status, 301 | 302) && req.method == "POST");
             if to_get {
@@ -732,6 +851,11 @@ async fn execute_inner(cfg: &ClientConfig, mut req: OutgoingRequest, challenge: 
         exchange.timings.download_ms = ms(done.saturating_duration_since(headers_at));
         exchange.timings.total_ms = ms(done.saturating_duration_since(attempt_started));
         exchanges.push(exchange);
+        if let (Some(pool), false) = (&cfg.pool, aborted) {
+            for (k, c) in conns.drain() {
+                pool.put(k, c);
+            }
+        }
         return Ok(HttpResponse {
             url: url.to_string(),
             status,

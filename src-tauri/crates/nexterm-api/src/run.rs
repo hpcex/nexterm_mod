@@ -224,6 +224,7 @@ pub fn client_like(c: &ClientConfig) -> ClientConfig {
     n.cookies = c.cookies.clone();
     n.spill_dir = c.spill_dir.clone();
     n.cancel = c.cancel.child_token();
+    n.pool = c.pool.clone();
     n
 }
 
@@ -331,6 +332,10 @@ pub async fn run_http(input: RunInput) -> RunOutput {
     client.forward_authorization = st.forward_authorization_header;
     client.http_version = st.http_version.clone();
     client.omit_headers.extend(st.omit_headers.iter().cloned());
+    // The request's own "ignore certificate errors" (`nexterm.json`) over the collection's.
+    if let Some(insecure) = crate::collection::request_insecure(&ctx.collection_dir, &setup.path) {
+        client.insecure = insecure;
+    }
     if let Some(v) = auth::required_http_version(&prepared.auth) {
         client.http_version = v.into();
     }

@@ -206,3 +206,60 @@ async fn omit_and_errors() {
     assert!(execute(&cfg(), get("http://127.0.0.1:1/".into()), None).await.is_err());
     assert!(execute(&cfg(), get("ftp://x/".into()), None).await.is_err());
 }
+
+/// Counts the connections it opens.
+struct Counting {
+    inner: DirectConnector,
+    dials: std::sync::atomic::AtomicUsize,
+}
+
+impl crate::net::Connector for Counting {
+    fn dial<'a>(&'a self, host: &'a str, port: u16) -> futures_util::future::BoxFuture<'a, anyhow::Result<crate::net::Dialed>> {
+        self.dials.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.inner.dial(host, port)
+    }
+
+    fn describe(&self) -> String {
+        "直连".into()
+    }
+}
+
+#[tokio::test]
+async fn connections_are_reused_only_with_a_pool() {
+    use std::sync::atomic::Ordering;
+    let addr = server().await;
+    let counting = Arc::new(Counting { inner: DirectConnector::default(), dials: Default::default() });
+    let plain = ClientConfig::new(counting.clone());
+    for _ in 0..2 {
+        let r = execute(&plain, get(format!("http://{addr}/echo")), None).await.unwrap();
+        assert!(!r.exchanges[0].reused_connection);
+    }
+    assert_eq!(counting.dials.load(Ordering::SeqCst), 2);
+
+    let pool = Arc::new(ConnPool::new());
+    let mut pooled = ClientConfig::new(counting.clone());
+    pooled.pool = Some(Arc::clone(&pool));
+    let first = execute(&pooled, get(format!("http://{addr}/echo")), None).await.unwrap();
+    assert!(!first.exchanges[0].reused_connection);
+    assert_eq!(pool.idle_count(), 1);
+    // A redirect chain and a second request ride on the same connection.
+    let second = execute(&pooled, get(format!("http://{addr}/redirect?to=/echo")), None).await.unwrap();
+    assert_eq!(second.status, 200);
+    assert!(second.exchanges.iter().all(|e| e.reused_connection));
+    assert!(second.exchanges[0].timings.connect_ms.is_none());
+    assert_eq!(counting.dials.load(Ordering::SeqCst), 3);
+    // Other TLS settings never share a connection.
+    let mut insecure = ClientConfig::new(counting.clone());
+    insecure.pool = Some(Arc::clone(&pool));
+    insecure.insecure = true;
+    let r = execute(&insecure, get(format!("http://{addr}/echo")), None).await.unwrap();
+    assert!(!r.exchanges[0].reused_connection);
+    assert_eq!(counting.dials.load(Ordering::SeqCst), 4);
+    assert_eq!(pool.idle_count(), 2);
+    // A connection the server closed is replaced.
+    pool.clear();
+    assert_eq!(pool.idle_count(), 0);
+    let r = execute(&pooled, get(format!("http://{addr}/echo")), None).await.unwrap();
+    assert_eq!(r.status, 200);
+    assert_eq!(counting.dials.load(Ordering::SeqCst), 5);
+}
