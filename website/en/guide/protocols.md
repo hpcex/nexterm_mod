@@ -42,6 +42,16 @@ Open a desktop in a tab or a split pane. RDP supports NLA and first-use certific
 
 <DocImage src="/media/mcp-rdp.jpg" alt="An RDP desktop and terminal side by side" width="1553" height="775" />
 
+### PowerShell over RDP {#rdp-powershell}
+
+Select **Start terminal channel** on the RDP toolbar to use the remote Windows PowerShell in its own terminal tab. It runs over a dynamic virtual channel of the existing RDP connection: nothing to install on the remote PC, no ports to open, and the remote window does not need focus. Shell integration, command history and scrollback work as in other terminals.
+
+To start it, Nexterm mounts a temporary read-only drive over RDP and runs its script hidden from the remote Run dialog. The desktop pauses and ignores input for a few seconds, and the drive is removed once the terminal connects. The remote side prefers the bundled Microsoft ConPTY and falls back to the system one. Hover the PowerShell button to see which is in use.
+
+The tab belongs to the current RDP login. It ends when the login or host changes, is never restored or reconnected on its own, and stays out of input broadcast. Closing the tab leaves PowerShell running so you can reopen it. **Close terminal channel** ends it.
+
+The remote PC needs Windows 10 1809 or Windows Server 2019 or later, with RDP drive redirection allowed. If the terminal has not connected after about 20 seconds, the toolbar shows **Start manually**. The help next to the button shows the command to enter in the remote Run dialog. The bundled script is unsigned, so it cannot run where scripts must be signed (for example under AppLocker or WDAC).
+
 ## Shell integration {#shell}
 
 Shell integration tracks the current directory and command completion. The file browser uses this to follow `cd`, and Nexterm can notify you when commands finish.
