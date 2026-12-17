@@ -37,6 +37,7 @@ use tokio::time::Instant;
 
 use crate::models::{DesktopConfig, SessionConfig};
 
+use super::console::Launch;
 use super::frame::{Rect, Region};
 use super::{certs, keymap, Control, InputEvent, SessionCtx, SyncStream};
 
@@ -359,48 +360,6 @@ struct PendingResize {
 
 const RESIZE_DEBOUNCE: Duration = Duration::from_millis(400);
 
-/// Before Win+R: let the desktop settle after the drive was accepted.
-const LAUNCH_DELAY: Duration = Duration::from_millis(1500);
-/// Between Win+R, typing the path and Enter.
-const LAUNCH_STEP_GAP: Duration = Duration::from_millis(1200);
-
-/// Opens the launcher from the remote Run dialog: Win+R, the quoted path, Enter.
-/// The same file the user can double-click on drive N.
-#[derive(Debug, Default, PartialEq, Eq)]
-enum Launch {
-    #[default]
-    Idle,
-    OpenRun(Instant),
-    Type(Instant),
-    Enter(Instant),
-}
-
-impl Launch {
-    fn due(&self) -> Option<Instant> {
-        match *self {
-            Self::Idle => None,
-            Self::OpenRun(at) | Self::Type(at) | Self::Enter(at) => Some(at),
-        }
-    }
-
-    /// The input of the current step; moves on to the next one.
-    fn advance(&mut self) -> Vec<InputEvent> {
-        let next = Instant::now() + LAUNCH_STEP_GAP;
-        let key = |code: &str, down| InputEvent::Key { code: code.into(), key: String::new(), down };
-        let (events, state) = match self {
-            Self::Idle => (Vec::new(), Self::Idle),
-            Self::OpenRun(_) => (
-                vec![key("MetaLeft", true), key("KeyR", true), key("KeyR", false), key("MetaLeft", false)],
-                Self::Type(next),
-            ),
-            Self::Type(_) => (vec![InputEvent::Text { text: super::console::launcher_path() }], Self::Enter(next)),
-            Self::Enter(_) => (vec![key("Enter", true), key("Enter", false)], Self::Idle),
-        };
-        *self = state;
-        events
-    }
-}
-
 /// Never completes for `None`.
 async fn sleep_until(at: Option<Instant>) {
     match at {
@@ -417,6 +376,20 @@ fn paint_deadline(framed: bool, first: bool, start: Instant, now: Instant) -> In
     } else {
         start + Duration::from_millis(16)
     }
+}
+
+/// Pane or launch input, as fast-path PDUs.
+fn send_input(
+    stage: &mut ActiveStage,
+    image: &mut DecodedImage,
+    db: &mut Database,
+    events: Vec<InputEvent>,
+) -> Result<Vec<ActiveStageOutput>> {
+    let fast = to_fast_path(db, events);
+    if fast.is_empty() {
+        return Ok(Vec::new());
+    }
+    stage.process_fastpath_input(image, &fast).map_err(friendly)
 }
 
 async fn active(
@@ -457,18 +430,21 @@ async fn active(
     let follow_pane = ctx.desktop.resize != "fixed";
     // Startup drive and console (`console.rs`).
     let mut announced = false;
-    let mut launch = Launch::Idle;
+    let mut launch = Launch::default();
 
     loop {
         let resize_at = pending.as_ref().map(|p| p.at);
         let launch_at = launch.due();
+        // The launch holds back the picture and the user's input; the damage
+        // collected meanwhile is painted as soon as it ends.
+        let hidden = launch.hides_desktop();
         let outputs: Vec<ActiveStageOutput> = tokio::select! {
             frame = boxed(reader.read_pdu()) => {
                 let (action, payload) = frame.context("RDP 连接已断开")?;
                 // Without the transport timestamp IronRDP reports zero measured bandwidth.
                 stage.process(&mut image, action, &payload, reader.last_read_at()).map_err(friendly)?
             }
-            _ = &mut paint_timer, if !damage.is_empty() => {
+            _ = &mut paint_timer, if !damage.is_empty() && !hidden => {
                 ctx.frames.present(damage.take(), image.data(), usize::from(image.width()) * 4);
                 first_paint = false;
                 continue;
@@ -484,14 +460,9 @@ async fn active(
                     }
                     return Ok(Flow::Closed);
                 }
-                Some(Control::Input(events)) => {
-                    let fast = to_fast_path(&mut input, events);
-                    if fast.is_empty() {
-                        Vec::new()
-                    } else {
-                        stage.process_fastpath_input(&mut image, &fast).map_err(friendly)?
-                    }
-                }
+                // Never let a user key or click land in the Run dialog.
+                Some(Control::Input(_)) if hidden => Vec::new(),
+                Some(Control::Input(events)) => send_input(&mut stage, &mut image, &mut input, events)?,
                 // The server pushes every change; the framebuffer is always current.
                 Some(Control::Refresh { .. }) => Vec::new(),
                 Some(Control::Resize { width, height, scale }) => {
@@ -504,20 +475,17 @@ async fn active(
             Some(message) = clip_rx.recv() => clipboard_message(&mut stage, message),
             _ = ctx.console.changed() => {
                 if ctx.console.take_launch() {
-                    launch = Launch::OpenRun(Instant::now() + LAUNCH_DELAY);
+                    launch.start(Instant::now());
+                } else if !ctx.console.awaiting_host() {
+                    // Stopped, or a host connected (perhaps started by hand).
+                    launch.cancel();
                 }
                 ctx.console.update_drive(&mut stage, &mut announced)
             }
             Some(message) = console_out.recv() => ctx.console.flush(&mut stage, message),
             _ = sleep_until(launch_at) => {
-                // A host that already connected (perhaps started by hand) would get the keys.
-                let events = if ctx.console.awaiting_host() { launch.advance() } else { Vec::new() };
-                if events.is_empty() {
-                    launch = Launch::Idle;
-                    Vec::new()
-                } else {
-                    stage.process_fastpath_input(&mut image, &to_fast_path(&mut input, events)).map_err(friendly)?
-                }
+                let keys = launch.step(Instant::now(), ctx.console.awaiting_host());
+                send_input(&mut stage, &mut image, &mut input, keys)?
             }
             _ = sleep_until(resize_at) => {
                 let p = pending.take().expect("pending resize");
@@ -871,24 +839,6 @@ mod tests {
     fn audio_connector(mode: &str) -> ironrdp_connector::ClientConnector {
         let desktop = DesktopConfig { audio: mode.to_owned(), ..DesktopConfig::default() };
         build_connector(&SessionConfig::default(), &desktop, DesktopSize { width: 1024, height: 768 }, 100, false, None, &Default::default())
-    }
-
-    #[test]
-    fn launch_presses_win_r_types_the_launcher_and_enter() {
-        let mut db = Database::new();
-        let mut launch = Launch::OpenRun(Instant::now());
-        let win_r = to_fast_path(&mut db, launch.advance());
-        assert_eq!(win_r.len(), 4, "Win down, R down / up, Win up");
-        assert!(matches!(launch, Launch::Type(_)));
-        let typed = launch.advance();
-        let path = super::super::console::launcher_path();
-        assert_eq!(path, r#""\\tsclient\N\Open PowerShell.cmd""#);
-        assert!(matches!(&typed[..], [InputEvent::Text { text }] if *text == path));
-        assert!(matches!(launch, Launch::Enter(_)));
-        assert_eq!(to_fast_path(&mut db, launch.advance()).len(), 2, "Enter down / up");
-        assert_eq!(launch, Launch::Idle);
-        assert_eq!(launch.due(), None);
-        assert!(launch.advance().is_empty());
     }
 
     #[test]

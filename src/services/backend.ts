@@ -760,6 +760,11 @@ export const backend = {
     return invoke("rdp_console_control", { instanceId, action });
   },
 
+  /** The command typed into the remote Run dialog (`desktop/console/launch.rs`), for a manual start. */
+  rdpConsoleCommand(): Promise<string> {
+    return invoke("rdp_console_command");
+  },
+
   rdpTerminalLink(instanceId: string): Promise<RdpTerminalLink> {
     return invoke("rdp_terminal_link", { instanceId });
   },

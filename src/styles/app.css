@@ -6574,6 +6574,7 @@ html.ctxmenu-host #root {
 .rdp-drive-guide li { padding-left: 3px; }
 .rdp-drive-guide li::marker { color: #a8dafe; font-weight: 600; }
 .rdp-drive-guide code { color: #c4e4ff; font: 12px var(--font-mono); display: inline-block; max-width: 100%; }
+.rdp-drive-guide .rdp-drive-command { display: block; padding: 6px 8px; margin-bottom: 10px; border-radius: 4px; background: #0e1014; overflow-wrap: anywhere; user-select: all; }
 .rdp-drive[data-state="unavailableDrive"], .rdp-drive[data-state="error"], .rdp-drive[data-state="manual"] { color: #ffd38d; }
 .rdp-drive[data-state="ready"], .rdp-drive[data-state="mounted"] { color: #88e0b7; }
 .desktop-toolbar-wrap:has(.rdp-drive:not([data-state="off"])) .desktop-toolbar-handle {

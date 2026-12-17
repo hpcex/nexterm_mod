@@ -1,26 +1,12 @@
 #Requires -Version 5.1
 # Nexterm RDP terminal host. Starts a Windows PowerShell inside a ConPTY
 # and carries its input, output and size over the Nexterm dynamic virtual
-# channel. Run it in the remote RDP session; the terminal itself is in Nexterm.
+# channel. Nexterm starts it hidden from the remote Run dialog; the terminal
+# itself is in Nexterm, so nothing needs to stay visible in the session.
 [CmdletBinding()]
 param()
 $ErrorActionPreference = 'Stop'
 if ($Host.Name -ne 'ConsoleHost') { throw 'Use Windows PowerShell in its own console window.' }
-
-# Keep the sharing indicator and its Close button visible. Windows Terminal
-# owns its layout, so never resize a shared Terminal window.
-try {
-    $Host.UI.RawUI.WindowTitle = 'Nexterm | RDP PowerShell'
-    if (-not $env:WT_SESSION -and -not [Console]::IsOutputRedirected) {
-        $width = [Math]::Min(70, [Console]::WindowWidth)
-        $height = [Math]::Min(6, [Console]::WindowHeight)
-        if ($width -ge 54 -and $height -ge 4) {
-            [Console]::SetWindowSize($width, $height)
-        }
-    }
-} catch {
-    # Some console hosts do not allow resizing.
-}
 if (-not ('Nexterm.DvcConPty' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
@@ -429,29 +415,19 @@ namespace Nexterm {
 }
 '@
 }
-# Only one host per logon session. Two hosts on the same dynamic channel would
-# read the same incoming start/input messages (one gets the start command, the
-# other the keystrokes), leaving the terminal half-alive with input that only
-# sometimes responds. Acquire before opening the channel; a leftover host keeps
-# the mutex, so the new attempt tells the user to close the old window instead
-# of silently creating a second shell.
+# Allow one host per logon session. Acquire before opening the channel so
+# start and input messages cannot be split between two hosts.
 $hostMutex = $null
 $hostMutexOwned = $false
 try {
     $hostMutex = [System.Threading.Mutex]::new($false, 'Local\Nexterm.RdpConPty.Host')
     try { $hostMutexOwned = $hostMutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $hostMutexOwned = $true }
 } catch { $hostMutexOwned = $true }
-if (-not $hostMutexOwned) {
-    Write-Host 'Nexterm RDP PowerShell is already running in this session.'
-    Write-Host 'Use its terminal tab, or close that PowerShell window and start again.'
-    return
-}
+if (-not $hostMutexOwned) { return }
 $dvc = $null
 try {
     # Keep the channel name in sync with desktop/console.rs.
     $dvc = New-Object Nexterm.DvcConPty 'Nexterm::RdpConPty::2'
-    Write-Host 'Nexterm | Sharing PowerShell over RDP' -ForegroundColor Cyan
-    Write-Host 'Close this window to stop sharing.'
     while (-not $dvc.Done) {
         $line = $dvc.ReadLine()
         if ($dvc.ChildExited) { break }
@@ -471,7 +447,6 @@ try {
     throw
 } finally {
     if ($dvc -ne $null) { $dvc.Dispose() }
-    Write-Host 'Nexterm | PowerShell sharing stopped.'
     if ($hostMutex -ne $null) {
         try { if ($hostMutexOwned) { $hostMutex.ReleaseMutex() } } catch { }
         try { $hostMutex.Dispose() } catch { }

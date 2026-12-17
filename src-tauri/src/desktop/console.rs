@@ -1,10 +1,12 @@
 //! Remote PowerShell over an RDP dynamic virtual channel.
 //!
 //! The user mounts a temporary read-only drive from the RDP toolbar
-//! ([`drive`]). Its launcher runs `nexterm-rdp-console.ps1` in the remote
-//! session; that script starts PowerShell in a ConPTY and opens this channel.
-//! Input, output, resizes and the exit code travel as [`messages::Wire`]
-//! lines, independent of desktop focus. A terminal tab joins with [`attach`].
+//! ([`drive`]). The RDP loop then types a command into the remote Run dialog
+//! while it hides the desktop ([`launch`]); the command runs
+//! `nexterm-rdp-console.ps1` from the drive in a hidden console. That script
+//! starts PowerShell in a ConPTY and opens this channel. Input, output,
+//! resizes and the exit code travel as [`messages::Wire`] lines, independent
+//! of desktop focus. A terminal tab joins with [`attach`].
 use super::{lock, RdpParent};
 use crate::manager::{AsyncChannels, RuntimeControl, TerminalSink};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
@@ -19,9 +21,11 @@ use tokio::sync::{mpsc, Notify};
 use uuid::Uuid;
 
 mod drive;
+mod launch;
 mod messages;
 
-pub(super) use drive::launcher_path;
+pub(crate) use launch::command as launch_command;
+pub(super) use launch::Launch;
 use messages::Wire;
 
 /// Keep in sync with the host script. The "2" keeps hosts left over from
@@ -29,7 +33,7 @@ use messages::Wire;
 const NAME: &str = "Nexterm::RdpConPty::2";
 /// The host pings every 3 seconds.
 const FRESH: Duration = Duration::from_secs(12);
-/// After typing the launcher, how long to wait before asking for a manual start.
+/// After typing the command, how long to wait before asking for a manual start.
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(20);
 /// Input bytes per message: stays below one 1600-byte channel chunk after base64.
 const INPUT_CHUNK: usize = 1024;
@@ -148,9 +152,9 @@ struct State {
     /// messages use this id.
     channel: Option<u32>,
     drive: drive::Status,
-    /// The drive was accepted: the RDP loop should type the launcher.
+    /// The drive was accepted: the RDP loop should type the command.
     launch_pending: bool,
-    /// When the launcher was typed.
+    /// When the command was typed.
     launched: Option<Instant>,
     /// The attached terminal's size. The ConPTY must start at xterm's width,
     /// or PSReadLine redraws wrap and look like duplicated prompts.
@@ -242,7 +246,7 @@ impl Projection {
         client.with_dynamic_channel_factory(NAME, move || View { projection: projection.clone(), id: Uuid::new_v4() })
     }
 
-    /// Mounts the startup drive. The RDP loop announces it and types the launcher.
+    /// Mounts the startup drive. The RDP loop announces it and types the command.
     pub fn share(&self) -> Result<(), String> {
         let mut s = lock(&self.state);
         if s.peer.as_ref().is_some_and(Peer::live) {
@@ -317,7 +321,7 @@ impl Projection {
         self.changed.notified().await;
     }
 
-    /// The drive was accepted and the launcher should be typed now.
+    /// The drive was accepted and the command should be typed now.
     pub(super) fn take_launch(&self) -> bool {
         let mut s = lock(&self.state);
         if !s.launch_pending || s.peer.is_some() {

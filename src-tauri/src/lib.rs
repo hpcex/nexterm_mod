@@ -1986,6 +1986,12 @@ fn rdp_console_control(ctx: State<'_, AppContext>, instance_id: String, action: 
     Ok(serde_json::json!({ "console": console.phase(), "consoleDrive": console.drive_phase() }))
 }
 
+/// The command the RDP pane types into the remote Run dialog; help shows it for a manual start.
+#[tauri::command]
+fn rdp_console_command() -> String {
+    desktop::console::launch_command()
+}
+
 #[tauri::command]
 fn desktop_disconnect(ctx: State<'_, AppContext>, instance_id: String) {
     ctx.desktops.disconnect(&instance_id);
@@ -2525,6 +2531,7 @@ pub fn run() {
             desktop_capture_keys,
             desktop_disconnect,
             rdp_console_control,
+            rdp_console_command,
             rdp_terminal_link,
             adb::commands::adb_status,
             adb::commands::adb_download,

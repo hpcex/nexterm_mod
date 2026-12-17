@@ -26,7 +26,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::desktop::frame::FrameOut;
-use crate::desktop::mcp_keys::{self, Combo, Typed};
+use crate::desktop::mcp_keys::{self, Combo};
 use crate::desktop::mcp_view::{self, ShotView, DEFAULT_MAX_SIDE, MAX_MAX_SIDE, MIN_MAX_SIDE};
 use crate::desktop::InputEvent;
 
@@ -609,13 +609,7 @@ impl Driver<'_> {
                     if i > 0 {
                         pause(20);
                     }
-                    match part {
-                        Typed::Text(t) => self.send(vec![InputEvent::Text { text: t.clone() }])?,
-                        Typed::Key(code) => self.send(vec![
-                            InputEvent::Key { code: (*code).to_string(), key: String::new(), down: true },
-                            InputEvent::Key { code: (*code).to_string(), key: String::new(), down: false },
-                        ])?,
-                    }
+                    self.send(part.events())?;
                 }
                 let mut out = format!("已输入 {} 个字符。", text.chars().count() - dropped);
                 if dropped > 0 {

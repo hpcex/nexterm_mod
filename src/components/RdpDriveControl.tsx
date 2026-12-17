@@ -35,6 +35,14 @@ function DriveHelp({ visible }: { visible: boolean }) {
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
   const [open, setOpen] = useState(false);
+  const [command, setCommand] = useState("");
+
+  useEffect(() => {
+    if (!open || command) return;
+    let live = true;
+    backend.rdpConsoleCommand().then((text) => { if (live) setCommand(text); }, () => {});
+    return () => { live = false; };
+  }, [open, command]);
 
   function dismiss() {
     setOpen(false);
@@ -94,12 +102,13 @@ function DriveHelp({ visible }: { visible: boolean }) {
             </div>
             <ol>
               <li>{t("desktop.shell.helpMount")}</li>
-              <li>{t("desktop.shell.helpLaunch")} <code dir="ltr">Open PowerShell.cmd</code></li>
+              <li>{t("desktop.shell.helpLaunch")}</li>
               <li>{t("desktop.shell.helpReady")}</li>
             </ol>
+            {command && <code dir="ltr" className="rdp-drive-command">{command}</code>}
             <details className="rdp-drive-signature">
               <summary>{t("desktop.shell.signatureTitle")}</summary>
-              <p>{t("desktop.shell.signatureLocal")} <code dir="ltr">Open PowerShell.cmd</code></p>
+              <p>{t("desktop.shell.signatureLocal")} <code dir="ltr">nexterm-rdp-console.ps1</code></p>
               <p>{t("desktop.shell.signatureRequired")}</p>
             </details>
           </div>

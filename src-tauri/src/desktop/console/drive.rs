@@ -1,5 +1,6 @@
-//! A temporary read-only volume with two built-in resources. No paths from
-//! the server reach a local filesystem API. The remote user launches it in Explorer.
+//! A temporary read-only volume with fixed built-in resources. No paths from the
+//! server reach a local filesystem API. [`super::launch`] starts its script
+//! from the remote Run dialog.
 use super::{lock, Projection};
 use ironrdp_core::impl_as_any;
 use ironrdp_pdu::PduResult;
@@ -17,25 +18,18 @@ const DEVICE: u32 = 1;
 // those that honor the full declaration. The volume label stays descriptive.
 const SHARE: &str = "N";
 const LABEL: &str = "Nexterm";
-// Windows can expose a short share name (e.g. \\tsclient\N) and cmd.exe
-// cannot retain a UNC working directory. Resolve the script beside the .cmd.
-// Bypass lets the script load from the redirected share under RemoteSigned /
-// Restricted policies; policies enforced by AppLocker / WDAC still apply.
-// Close the launcher on a normal stop. Keep failures readable.
-const LAUNCHER: &[u8] = b"@\"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -ExecutionPolicy Bypass -File \"%~dp0nexterm-rdp-console.ps1\"\r\n@if errorlevel 1 (\r\n    @pause\r\n    @exit /b 1\r\n)\r\n";
-const LAUNCHER_NAME: &str = "Open PowerShell.cmd";
-const FILES: [(&str, &[u8]); 2] = [
-    (LAUNCHER_NAME, LAUNCHER),
+const SCRIPT_NAME: &str = "nexterm-rdp-console.ps1";
+const FILES: [(&str, &[u8]); 1] = [
     (
-        "nexterm-rdp-console.ps1",
+        SCRIPT_NAME,
         include_bytes!("../../../resources/rdp/nexterm-rdp-console.ps1"),
     ),
 ];
 
-/// The same visible file Explorer opens. A redirected UNC share does not
-/// necessarily have a PSDrive, and no other filesystem roots are relevant.
-pub(in crate::desktop) fn launcher_path() -> String {
-    format!(r#""\\tsclient\{SHARE}\{LAUNCHER_NAME}""#)
+/// The script as the remote session sees it. A redirected share does not
+/// necessarily have a drive letter or PSDrive; the UNC path always works.
+pub(super) fn script_path() -> String {
+    format!(r"\\tsclient\{SHARE}\{SCRIPT_NAME}")
 }
 
 /// The server never answered the device announcement.

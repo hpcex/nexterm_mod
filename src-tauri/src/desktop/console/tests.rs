@@ -194,7 +194,7 @@ fn a_launch_that_never_connects_asks_for_a_manual_start() {
     assert_eq!(p.phase(), "waiting");
     lock(&p.state).launched = Some(Instant::now() - LAUNCH_TIMEOUT - Duration::from_secs(1));
     assert_eq!(p.phase(), "manual");
-    // Mounting again types the launcher again on the same drive.
+    // Mounting again types the command again on the same drive.
     p.share().unwrap();
     assert_eq!(p.phase(), "waiting");
     assert_eq!(p.drive_phase(), "mounted");

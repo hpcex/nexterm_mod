@@ -60,17 +60,17 @@ fn opt_in_exact_names_no_writes_or_disk_paths() {
         length: u32::MAX,
         offset: 0,
     };
-    assert_eq!(v.read(&read).unwrap(), FILES[1].1);
+    assert_eq!(v.read(&read).unwrap(), FILES[0].1);
     read.offset = u64::MAX;
     assert_eq!(v.read(&read), Err(NtStatus::END_OF_FILE));
     read.offset = 8;
     read.length = 3;
-    assert_eq!(v.read(&read).unwrap(), &FILES[1].1[8..11]);
+    assert_eq!(v.read(&read).unwrap(), &FILES[0].1[8..11]);
     v.projection.stop();
     assert_eq!(v.read(&read), Err(NtStatus::ACCESS_DENIED));
 }
 #[test]
-fn explorer_lists_two_files_once_per_root_handle() {
+fn explorer_lists_only_the_embedded_files_once_per_root_handle() {
     let mut v = volume();
     v.projection.share().unwrap();
     let root = v.open(&open("\\")).unwrap();
@@ -92,56 +92,10 @@ fn explorer_lists_two_files_once_per_root_handle() {
 }
 
 #[test]
-fn launcher_uses_its_own_directory_for_any_redirected_share_name() {
-    let launcher = std::str::from_utf8(FILES[0].1).unwrap();
-    assert!(!launcher.to_ascii_lowercase().contains("tsclient"));
-    assert!(!launcher.to_ascii_lowercase().contains("-noexit"));
-    assert!(launcher.contains("-ExecutionPolicy Bypass"));
-    assert!(launcher.contains(&format!("-File \"%~dp0{}\"", FILES[1].0)));
-    for root in [
-        r"\\tsclient\N\",
-        r"\\tsclient\Nexterm\",
-        r"\\tsclient\Test Drive\",
-    ] {
-        let expanded = launcher.lines().next().unwrap().replace("%~dp0", root);
-        assert!(expanded
-            .trim_end()
-            .ends_with(&format!("\"{root}{}\"", FILES[1].0)));
-    }
+fn the_script_path_is_the_served_file_on_the_announced_share() {
+    assert_eq!(script_path(), format!(r"\\tsclient\{SHARE}\{}", FILES[0].0));
 }
 
-#[cfg(windows)]
-#[test]
-fn cmd_finds_the_sibling_script_when_the_working_directory_changed() {
-    use std::{fs, process::Command};
-    let temp = tempfile::tempdir().unwrap();
-    let cwd = temp.path().join("unrelated");
-    fs::create_dir(&cwd).unwrap();
-    // Simulate cmd falling back to a different CWD. Never open a real RDP channel.
-    fs::write(cwd.join(FILES[1].0), "exit 91\r\n").unwrap();
-    for alias in ["N", "Nexterm", "Test Drive"] {
-        let root = temp.path().join(alias);
-        fs::create_dir(&root).unwrap();
-        let cmd = root.join(FILES[0].0);
-        fs::write(&cmd, FILES[0].1).unwrap();
-        fs::write(
-            root.join(FILES[1].0),
-            "Write-Output ('found=' + (Split-Path -Leaf $PSScriptRoot))\r\nexit 0\r\n",
-        )
-        .unwrap();
-        let output = Command::new("cmd.exe")
-            .current_dir(&cwd)
-            .args(["/d", "/v:off", "/c"])
-            .arg(&cmd)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success()
-                && String::from_utf8_lossy(&output.stdout).contains(&format!("found={alias}")),
-            "failed to resolve {alias}: {output:?}"
-        );
-    }
-}
 #[test]
 fn ironrdp_volume_only_announced_on_request_and_unmounted_at_prompt() {
     use super::super::View;
@@ -179,7 +133,6 @@ fn ironrdp_volume_only_announced_on_request_and_unmounted_at_prompt() {
     let announced = add[0].encode_unframed_pdu().unwrap();
     assert_eq!(&announced[16..24], b"N\0\0\0\0\0\0\0");
     assert_eq!(&announced[28..], b"N\0\0\0");
-    assert_eq!(launcher_path(), format!(r#""\\tsclient\N\{}""#, FILES[0].0));
     let accept = encode_vec(&RdpdrPdu::ServerDeviceAnnounceResponse(
         ServerDeviceAnnounceResponse {
             device_id: DEVICE,
