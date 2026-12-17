@@ -5,7 +5,8 @@
 // server-streaming methods send one message (Invoke); client-streaming and bidi calls are
 // started, fed message by message, half-closed with End, or cancelled. Ctrl+Enter invokes /
 // starts (sends while a stream is open), Ctrl+S saves. The call belongs to the tab.
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { CompletionSource } from "@codemirror/autocomplete";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, FolderOpen, ListOrdered, Loader2, Lock, Play, RotateCw, Save, Send, ShieldAlert, Square, StopCircle, Wand2, X } from "lucide-react";
 import { apiBackend } from "../../services/apiBackend";
@@ -30,6 +31,7 @@ import {
 import { getIn, isObject, list, setIn, setList, str, type Json } from "../../utils/apiJson";
 import type { KvRow } from "../../utils/apiKv";
 import { logEntry, selectedMessage, updateSelected, type MessageVariant } from "../../utils/apiMessages";
+import { jsonSchemaCompletions, type JsonSchema } from "../../utils/apiJsonSchema";
 import { formatMs } from "../../utils/apiResponse";
 import { AuthEditor } from "./AuthEditor";
 import { VarIndexContext, useApiPane, type RequestEditorProps } from "./context";
@@ -131,6 +133,28 @@ export const GrpcEditor: React.FC<RequestEditorProps> = ({ path, visible, onDirt
   const variants = grpcVariantsFromFile(grpc.message);
   const methodInfo = findGrpcMethod(desc, method);
   const kind: ApiGrpcMethodKind = methodInfo?.kind ?? asGrpcKind(grpc.methodType) ?? "unary";
+  // JSON Schema of the input type: the message editor completes its fields and enum values.
+  const [inputSchema, setInputSchema] = useState<JsonSchema | null>(null);
+  const schemaMethod = methodInfo ? method : "";
+  useEffect(() => {
+    setInputSchema(null);
+    if (!schemaMethod) return;
+    let live = true;
+    apiBackend.grpcTemplate(pane.paneId, path, schemaMethod).then(
+      (tpl) => live && setInputSchema(isObject(tpl.schema as Json) ? (tpl.schema as JsonSchema) : null),
+      () => undefined
+    );
+    return () => {
+      live = false;
+    };
+  }, [pane.paneId, path, schemaMethod, desc]);
+  const completion = useMemo<CompletionSource | undefined>(() => {
+    if (!inputSchema) return undefined;
+    return (ctx) => {
+      const r = jsonSchemaCompletions(inputSchema, ctx.state.doc.toString(), ctx.pos, ctx.explicit);
+      return r && { from: r.from, to: r.to, filter: false, options: r.options.map((o) => ({ label: o.label, apply: o.apply, detail: o.detail, info: o.info, type: o.type })) };
+    };
+  }, [inputSchema]);
   const streaming = clientStreams(kind);
   const source: GrpcSource = sourceChoice ?? (protoFile.trim() ? "proto" : "reflection");
   const update = d.setDoc;
@@ -472,6 +496,7 @@ export const GrpcEditor: React.FC<RequestEditorProps> = ({ path, visible, onDirt
                   types={GRPC_TYPES}
                   defaultType="json"
                   readOnly={ro}
+                  completion={completion}
                   placeholder={t("api.grpc.messagePlaceholder")}
                   extra={
                     <>

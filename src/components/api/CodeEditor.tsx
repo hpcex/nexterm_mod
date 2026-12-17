@@ -137,9 +137,11 @@ export interface CodeEditorProps {
    * (as language data, so both apply); by default it replaces the language's completion.
    */
   varCompletionVia?: (source: CompletionSource) => Extension;
+  /** Another completion next to `{{var}}` (e.g. fields of a gRPC message from its schema). */
+  completion?: CompletionSource;
 }
 
-export const CodeEditor: React.FC<CodeEditorProps> = ({ value, onChange, language, readOnly, placeholder, vars, lineNumbers: numbers = true, wrap = true, className, extensions, varCompletionVia }) => {
+export const CodeEditor: React.FC<CodeEditorProps> = ({ value, onChange, language, readOnly, placeholder, vars, lineNumbers: numbers = true, wrap = true, className, extensions, varCompletionVia, completion }) => {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const langSlot = useRef(new Compartment());
@@ -150,10 +152,11 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({ value, onChange, languag
   cb.current = onChange;
 
   const varExtensions = (): Extension => {
-    if (!vars) return autocompletion();
+    const own = completion ? [completion] : [];
+    if (!vars) return own.length ? autocompletion({ override: own, activateOnTyping: true }) : autocompletion();
     const marks = [varHighlighter(vars), varHover(vars)];
     if (varCompletionVia) return [...marks, varCompletionVia(varCompletion(vars)), autocompletion({ activateOnTyping: true })];
-    return [...marks, autocompletion({ override: [varCompletion(vars)], activateOnTyping: true })];
+    return [...marks, autocompletion({ override: [varCompletion(vars), ...own], activateOnTyping: true })];
   };
 
   useEffect(() => {
@@ -204,7 +207,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({ value, onChange, languag
   useEffect(() => {
     view.current?.dispatch({ effects: varSlot.current.reconfigure(varExtensions()) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vars]);
+  }, [vars, completion]);
 
   useEffect(() => {
     view.current?.dispatch({ effects: extSlot.current.reconfigure(extensions ?? []) });

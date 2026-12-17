@@ -3,6 +3,7 @@
 // the editor. Binary messages are saved as Base64 and can be typed as Base64 or hex.
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { CompletionSource } from "@codemirror/autocomplete";
 import { AlertTriangle, Plus, Wand2, X } from "lucide-react";
 import { prettyJson } from "../../utils/apiBody";
 import {
@@ -41,9 +42,11 @@ export interface MessageComposerProps {
   placeholder?: string;
   /** The binary input cannot be converted (the message must not be sent): the reason, or null. */
   onBinaryError?: (error: string | null) => void;
+  /** Completion of JSON messages (gRPC: fields of the input type). */
+  completion?: CompletionSource;
 }
 
-export const MessageComposer: React.FC<MessageComposerProps> = ({ variants, onChange, types, defaultType, readOnly, actions, extra, placeholder, onBinaryError }) => {
+export const MessageComposer: React.FC<MessageComposerProps> = ({ variants, onChange, types, defaultType, readOnly, actions, extra, placeholder, onBinaryError, completion }) => {
   const { t } = useTranslation();
   const vars = useVarIndex();
   const [renaming, setRenaming] = useState<number | null>(null);
@@ -146,6 +149,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({ variants, onCh
           value={current.data}
           readOnly={readOnly}
           vars={vars}
+          completion={current.type === "json" ? completion : undefined}
           placeholder={placeholder ?? t("api.msg.placeholder")}
           onChange={(data) => data !== current.data && set({ data })}
         />
