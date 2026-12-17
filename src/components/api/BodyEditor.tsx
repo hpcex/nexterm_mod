@@ -67,13 +67,17 @@ export const BodyEditor: React.FC<BodyEditorProps> = ({ body, onChange, readOnly
               defaultValue={v.title}
               onClick={(e) => e.stopPropagation()}
               onBlur={(e) => {
+                if (e.target.dataset.cancel) return;
                 const title = e.target.value.trim();
                 if (title) onChange(variants.map((x, j) => (j === i ? { ...x, title } : x)));
                 setRenaming(null);
               }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                if (e.key === "Escape") setRenaming(null);
+                if (e.key === "Escape") {
+                  (e.target as HTMLInputElement).dataset.cancel = "1";
+                  setRenaming(null);
+                }
               }}
             />
           ) : (

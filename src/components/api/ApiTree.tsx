@@ -232,10 +232,13 @@ export const ApiTree: React.FC<ApiTreeProps> = ({ activePath, onPathChanged, onD
               defaultValue={n.name}
               onClick={(e) => e.stopPropagation()}
               onFocus={(e) => e.target.select()}
-              onBlur={(e) => void rename(n, e.target.value)}
+              onBlur={(e) => !e.target.dataset.cancel && void rename(n, e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                if (e.key === "Escape") setRenaming(null);
+                if (e.key === "Escape") {
+                  (e.target as HTMLInputElement).dataset.cancel = "1";
+                  setRenaming(null);
+                }
               }}
             />
           ) : (

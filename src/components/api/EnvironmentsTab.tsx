@@ -124,10 +124,13 @@ export const EnvironmentsTab: React.FC<{ visible: boolean; initialEnv?: string; 
                 autoFocus
                 defaultValue={e.name}
                 onClick={(ev) => ev.stopPropagation()}
-                onBlur={(ev) => void rename(e, ev.target.value)}
+                onBlur={(ev) => !ev.target.dataset.cancel && void rename(e, ev.target.value)}
                 onKeyDown={(ev) => {
                   if (ev.key === "Enter") (ev.target as HTMLInputElement).blur();
-                  if (ev.key === "Escape") setRenaming(null);
+                  if (ev.key === "Escape") {
+                    (ev.target as HTMLInputElement).dataset.cancel = "1";
+                    setRenaming(null);
+                  }
                 }}
               />
             ) : (
@@ -142,10 +145,13 @@ export const EnvironmentsTab: React.FC<{ visible: boolean; initialEnv?: string; 
             className="text-input api-env-new"
             autoFocus
             placeholder={t("api.env.newName")}
-            onBlur={(e) => void create(e.target.value)}
+            onBlur={(e) => (e.target.dataset.cancel ? setCreating(false) : void create(e.target.value))}
             onKeyDown={(e) => {
               if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-              if (e.key === "Escape") setCreating(false);
+              if (e.key === "Escape") {
+                (e.target as HTMLInputElement).dataset.cancel = "1";
+                setCreating(false);
+              }
             }}
           />
         )}
