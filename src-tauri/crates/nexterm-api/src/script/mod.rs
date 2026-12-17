@@ -189,8 +189,18 @@ pub struct RunRequestOutput {
     pub changes: VarChanges,
 }
 
+/// A `bru.runRequest(path)` call.
+#[derive(Debug, Clone, Default)]
+pub struct RunRequestCall {
+    /// As the script wrote it: relative to the collection folder, with or without the extension.
+    pub path: String,
+    /// The calling script's variables at the call (`{ runtime, environment, global }`): the
+    /// request runs with them, as Bruno passes its variable objects along.
+    pub vars: Option<Value>,
+}
+
 pub type SendRequestHook = Arc<dyn Fn(ScriptHttpRequest) -> BoxFuture<'static, anyhow::Result<HttpResponse>> + Send + Sync>;
-pub type RunRequestHook = Arc<dyn Fn(String) -> BoxFuture<'static, anyhow::Result<RunRequestOutput>> + Send + Sync>;
+pub type RunRequestHook = Arc<dyn Fn(RunRequestCall) -> BoxFuture<'static, anyhow::Result<RunRequestOutput>> + Send + Sync>;
 
 /// What scripts reach outside the sandbox through. Missing hooks make the API fail (requests)
 /// or do nothing (cookies).
@@ -556,6 +566,12 @@ impl ActionsOutcome {
         let lines: Vec<String> = self.errors.iter().map(|e| format!("{}: {}", e.name, e.message)).collect();
         Some(format!("{n} error{} in post response variables: \n{}", if n == 1 { "" } else { "s" }, lines.join("\n")))
     }
+}
+
+/// Whether a script error message is [`ActionsOutcome::error_message`]'s (post-response
+/// variables): Bruno's runner reports those but does not fail the request for them.
+pub fn is_post_response_vars_error(message: &str) -> bool {
+    message.contains(" in post response variables: ")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

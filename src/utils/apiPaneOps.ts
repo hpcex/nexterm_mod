@@ -106,23 +106,50 @@ export interface RunnerStats {
   requests: number;
   passed: number;
   failed: number;
+  skipped: number;
   tests: number;
   testsFailed: number;
+  assertions: number;
+  assertionsFailed: number;
   totalMs: number;
   avgMs: number;
 }
 
 export function runnerStats(items: ApiRunnerItem[]): RunnerStats {
-  const passed = items.filter((i) => i.passed).length;
-  const tests = items.reduce((n, i) => n + i.tests.length, 0);
-  const testsFailed = items.reduce((n, i) => n + i.tests.filter((x) => !x.passed).length, 0);
+  const skipped = items.filter((i) => i.skipped).length;
+  const passed = items.filter((i) => i.passed && !i.skipped).length;
+  const count = (pick: (i: ApiRunnerItem) => { passed: boolean }[] | undefined, failedOnly: boolean) =>
+    items.reduce((n, i) => n + (pick(i) ?? []).filter((x) => !failedOnly || !x.passed).length, 0);
   const totalMs = items.reduce((n, i) => n + i.ms, 0);
-  return { requests: items.length, passed, failed: items.length - passed, tests, testsFailed, totalMs, avgMs: items.length ? totalMs / items.length : 0 };
+  return {
+    requests: items.length,
+    passed,
+    failed: items.length - passed - skipped,
+    skipped,
+    tests: count((i) => i.tests, false),
+    testsFailed: count((i) => i.tests, true),
+    assertions: count((i) => i.assertions, false),
+    assertionsFailed: count((i) => i.assertions, true),
+    totalMs,
+    avgMs: items.length ? totalMs / items.length : 0,
+  };
 }
 
 /** Items to show: all, only failures, or one iteration. */
 export function filterRunnerItems(items: ApiRunnerItem[], only: "all" | "failed", iteration?: number): ApiRunnerItem[] {
-  return items.filter((i) => (only === "all" || !i.passed) && (iteration === undefined || i.iteration === iteration));
+  return items.filter((i) => (only === "all" || (!i.passed && !i.skipped)) && (iteration === undefined || i.iteration === iteration));
+}
+
+/** A runner item has details to unfold (error, checks, script errors, stream counts). */
+export function runnerItemHasDetail(i: ApiRunnerItem): boolean {
+  return Boolean(i.error || i.tests.length || i.assertions?.length || i.scriptErrors?.length || i.messages !== undefined);
+}
+
+/** The status column of a runner row: gRPC shows its status name (`0 OK`), others the number. */
+export function runnerStatusText(i: ApiRunnerItem): string | undefined {
+  if (i.status === undefined) return undefined;
+  if (i.kind === "grpc") return `${i.status} ${(i.statusText ?? "").split(" ")[0]}`.trim();
+  return String(i.status);
 }
 
 // ---- collection export
@@ -203,7 +230,7 @@ export function runnableRequests(tree: ApiTreeNode, folder: string, include: str
         walk(c, [...tags, ...(c.tags ?? [])]);
         continue;
       }
-      if (c.kind !== "http" && c.kind !== "graphql") continue;
+      if (c.kind !== "http" && c.kind !== "graphql" && c.kind !== "grpc" && c.kind !== "websocket") continue;
       if (prefix && !c.path.startsWith(`${prefix}/`)) continue;
       const all = [...tags, ...(c.tags ?? [])];
       if (include.length && !all.some((x) => include.includes(x))) continue;

@@ -13,6 +13,7 @@ pub mod run;
 pub mod runner;
 pub mod script;
 pub mod sse;
+pub mod stream_run;
 pub mod vars;
 pub mod ws;
 pub mod yaml;

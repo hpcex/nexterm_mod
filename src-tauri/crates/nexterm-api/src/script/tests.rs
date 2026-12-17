@@ -779,9 +779,11 @@ async fn send_request_without_a_hook_fails_in_the_script() {
 
 #[tokio::test]
 async fn run_request_shares_variables() {
-    let hook: RunRequestHook = Arc::new(|path: String| {
+    let hook: RunRequestHook = Arc::new(|call: RunRequestCall| {
         Box::pin(async move {
-            assert_eq!(path, "auth/login");
+            assert_eq!(call.path, "auth/login");
+            // The caller's variables at the call go along.
+            assert_eq!(call.vars.as_ref().and_then(|v| v.pointer("/runtime/before")), Some(&json!("set")));
             let mut changes = VarChanges::default();
             changes.runtime.set.insert("token".into(), json!("abc"));
             Ok(RunRequestOutput { response: json!({ "status": 200, "data": { "token": "abc" } }), changes })
@@ -789,7 +791,7 @@ async fn run_request_shares_variables() {
     });
     let hooks = ScriptHooks { run_request: Some(hook), ..Default::default() };
     let out = after(
-        "const r = await bru.runRequest('auth/login'); bru.setVar('fromResp', r.data.token); bru.setVar('fromVar', bru.getVar('token'));",
+        "bru.setVar('before', 'set'); const r = await bru.runRequest('auth/login'); bru.setVar('fromResp', r.data.token); bru.setVar('fromVar', bru.getVar('token'));",
         &json_response(200, json!({})),
         &env(),
         &hooks,

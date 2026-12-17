@@ -15,7 +15,9 @@ import {
   historyToHar,
   parseTags,
   runnableRequests,
+  runnerItemHasDetail,
   runnerStats,
+  runnerStatusText,
 } from "../utils/apiPaneOps";
 import { oauth2CacheKey, resolveTemplate, tokenFacts } from "../utils/apiAuth";
 
@@ -142,10 +144,11 @@ describe("history", () => {
 
 describe("runner", () => {
   it("plans like the backend and summarises results", () => {
-    expect(runnableRequests(tree, "").map((n) => n.path)).toEqual(["users/list.yml", "users/create.yml", "gql.yml"]);
-    expect(runnableRequests(tree, "users").map((n) => n.path)).toEqual(["users/list.yml", "users/create.yml"]);
-    expect(runnableRequests(tree, "", ["smoke"]).map((n) => n.path)).toEqual(["users/list.yml", "users/create.yml"]);
-    expect(runnableRequests(tree, "", [], ["slow"]).map((n) => n.path)).toEqual(["users/list.yml", "gql.yml"]);
+    // gRPC and WebSocket requests run too (until the stream limits).
+    expect(runnableRequests(tree, "").map((n) => n.path)).toEqual(["users/list.yml", "users/create.yml", "users/rpc.yml", "gql.yml"]);
+    expect(runnableRequests(tree, "users").map((n) => n.path)).toEqual(["users/list.yml", "users/create.yml", "users/rpc.yml"]);
+    expect(runnableRequests(tree, "", ["smoke"]).map((n) => n.path)).toEqual(["users/list.yml", "users/create.yml", "users/rpc.yml"]);
+    expect(runnableRequests(tree, "", [], ["slow"]).map((n) => n.path)).toEqual(["users/list.yml", "users/rpc.yml", "gql.yml"]);
     expect(parseTags("a, b  c,,a")).toEqual(["a", "b", "c"]);
     const item = (passed: boolean, ms: number, iteration = 1): ApiRunnerItem => ({
       iteration,
@@ -159,9 +162,20 @@ describe("runner", () => {
       passed,
     });
     const items = [item(true, 10), item(false, 30), item(true, 20, 2)];
-    expect(runnerStats(items)).toEqual({ requests: 3, passed: 2, failed: 1, tests: 3, testsFailed: 1, totalMs: 60, avgMs: 20 });
+    expect(runnerStats(items)).toEqual({ requests: 3, passed: 2, failed: 1, skipped: 0, tests: 3, testsFailed: 1, assertions: 0, assertionsFailed: 0, totalMs: 60, avgMs: 20 });
     expect(filterRunnerItems(items, "failed")).toEqual([items[1]]);
     expect(filterRunnerItems(items, "all", 2)).toEqual([items[2]]);
+    // Assertions count separately; skipped requests are neither passed nor failed.
+    const asserted: ApiRunnerItem = { ...item(false, 5), tests: [], assertions: [{ name: "res.status eq 200", passed: false }, { name: "res.body", passed: true }] };
+    const skipped: ApiRunnerItem = { ...item(true, 0), tests: [], skipped: true };
+    const s = runnerStats([...items, asserted, skipped]);
+    expect([s.passed, s.failed, s.skipped, s.assertions, s.assertionsFailed]).toEqual([2, 2, 1, 2, 1]);
+    expect(filterRunnerItems([asserted, skipped], "failed")).toEqual([asserted]);
+    expect(runnerItemHasDetail({ ...item(true, 1), tests: [] })).toBe(false);
+    expect(runnerItemHasDetail({ ...item(true, 1), tests: [], messages: 3 })).toBe(true);
+    expect(runnerStatusText({ ...item(true, 1), kind: "grpc", status: 0, statusText: "OK" })).toBe("0 OK");
+    expect(runnerStatusText({ ...item(true, 1), status: 404 })).toBe("404");
+    expect(runnerStatusText({ ...item(true, 1), status: undefined })).toBeUndefined();
   });
 });
 

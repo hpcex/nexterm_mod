@@ -365,8 +365,9 @@ impl Host {
                 let Some(hook) = &self.hooks.run_request else {
                     return fail("当前环境不能从脚本运行其他请求".into());
                 };
-                let path = serde_json::from_str::<Value>(payload).ok().and_then(|v| v.get("path").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
-                let fut = hook(path);
+                let wire = serde_json::from_str::<Value>(payload).unwrap_or(Value::Null);
+                let path = wire.get("path").and_then(Value::as_str).unwrap_or_default().to_string();
+                let fut = hook(super::RunRequestCall { path, vars: wire.get("vars").filter(|v| v.is_object()).cloned() });
                 let tx = tx.clone();
                 self.tasks.borrow_mut().push(rt.spawn(async move {
                     let event = match fut.await {

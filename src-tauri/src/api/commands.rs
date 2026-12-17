@@ -366,6 +366,12 @@ pub(crate) fn base_scopes(s: &CollectionState, environment: Option<&str>) -> (Sc
 /// untrusted collection gets none of them (`trust.rs`); the ones it has are named in the
 /// timeline (`ClientConfig::ignored_tls_settings`).
 pub(crate) fn tls_setup(s: &CollectionState, chain: &[Environment], scopes: &Scopes, cfg: &mut ClientConfig) -> anyhow::Result<()> {
+    tls_setup_as(s, chain, scopes, cfg, super::trust::trusted(&s.key))
+}
+
+/// [`tls_setup`] with the trust decided by the caller (the command line runner: the user named
+/// the folder, so it counts as trusted).
+pub(crate) fn tls_setup_as(s: &CollectionState, chain: &[Environment], scopes: &Scopes, cfg: &mut ClientConfig, trusted: bool) -> anyhow::Result<()> {
     let settings = s.collection.settings();
     let insecure = settings.extra.get("insecureTls").and_then(Value::as_bool).unwrap_or(false);
     let ca = settings.extra.get("caCertificate").and_then(Value::as_str).filter(|c| !c.trim().is_empty()).map(str::to_string);
@@ -375,7 +381,7 @@ pub(crate) fn tls_setup(s: &CollectionState, chain: &[Environment], scopes: &Sco
     for e in chain {
         certs.extend(e.client_certificates.iter().cloned());
     }
-    if !super::trust::trusted(&s.key) {
+    if !trusted {
         let mut ignored = Vec::new();
         if insecure {
             ignored.push("insecureTls".to_string());
@@ -1075,6 +1081,12 @@ pub struct RunnerArgs {
     pub include_tags: Vec<String>,
     #[serde(default)]
     pub exclude_tags: Vec<String>,
+    /// Streams (WebSocket, gRPC, subscriptions, SSE): messages to receive (`None`: the kind's
+    /// default) and the longest time open, in ms.
+    #[serde(default)]
+    pub stream_max_messages: Option<u32>,
+    #[serde(default)]
+    pub stream_max_ms: Option<u64>,
     #[serde(default)]
     pub run_id: String,
 }
@@ -1109,6 +1121,10 @@ pub async fn api_runner_start(app: AppHandle, ctx: State<'_, AppContext>, instan
         bail: args.bail,
         include_tags: args.include_tags.clone(),
         exclude_tags: args.exclude_tags.clone(),
+        stream: nexterm_api::stream_run::StreamLimits {
+            max_messages: args.stream_max_messages.filter(|n| *n > 0).map(|n| n as usize),
+            max_duration: std::time::Duration::from_millis(args.stream_max_ms.filter(|m| *m > 0).unwrap_or(nexterm_api::stream_run::DEFAULT_STREAM_MS)),
+        },
     };
     let hooks = auth_hooks(&app, &s);
     let template = Arc::new(template);

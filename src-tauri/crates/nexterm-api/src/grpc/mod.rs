@@ -25,7 +25,7 @@ pub mod target;
 mod transport;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use call::{invoke, message_from_json, message_to_json, start_call, unary, CallEvent, CallEvents, CallOptions, CallResult, CallSender, GrpcCall, JsonOptions, ReceivedMessage};
 pub use describe::{example_message, find_method, list_services, message_schema, MethodInfo, MethodKind, ServiceInfo};
