@@ -1041,6 +1041,12 @@ pub struct RunnerArgs {
     pub include_tags: Vec<String>,
     #[serde(default)]
     pub exclude_tags: Vec<String>,
+    /// Streams (WebSocket, gRPC, subscriptions, SSE): messages to receive (`None`: the kind's
+    /// default) and the longest time open, in ms.
+    #[serde(default)]
+    pub stream_max_messages: Option<u32>,
+    #[serde(default)]
+    pub stream_max_ms: Option<u64>,
     #[serde(default)]
     pub run_id: String,
 }
@@ -1075,6 +1081,10 @@ pub async fn api_runner_start(app: AppHandle, ctx: State<'_, AppContext>, instan
         bail: args.bail,
         include_tags: args.include_tags.clone(),
         exclude_tags: args.exclude_tags.clone(),
+        stream: nexterm_api::stream_run::StreamLimits {
+            max_messages: args.stream_max_messages.filter(|n| *n > 0).map(|n| n as usize),
+            max_duration: std::time::Duration::from_millis(args.stream_max_ms.filter(|m| *m > 0).unwrap_or(nexterm_api::stream_run::DEFAULT_STREAM_MS)),
+        },
     };
     let hooks = auth_hooks(&app, &s);
     let template = Arc::new(template);

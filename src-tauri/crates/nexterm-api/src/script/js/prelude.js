@@ -1722,7 +1722,7 @@
         })),
       sendRequest,
       runRequest: (requestPathName) =>
-        hostCall("run", { path: String(requestPathName) }).then(
+        hostCall("run", { path: String(requestPathName), vars: { runtime: S.vars.runtime, environment: S.vars.environment, global: S.vars.global } }).then(
           (out) => {
             applyChanges(out.changes);
             return out.response;

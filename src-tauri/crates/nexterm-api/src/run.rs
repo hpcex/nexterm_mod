@@ -2,7 +2,7 @@
 //! auth, the exchange, then post-response scripts, assertions, actions and tests. The app, the
 //! MCP tools, the collection runner and the command line all go through here.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{anyhow, Result};
@@ -17,6 +17,7 @@ use crate::collection::{Collection, FOLDER_FILE, ROOT_FILE};
 use crate::http::{execute, ClientConfig, Exchange, HttpResponse};
 use crate::model::Environment;
 use crate::prepare::{self, ItemContext, RequestView};
+use crate::stream_run::StreamInfo;
 use crate::vars::{parse_dotenv, Interpolator, Scopes};
 
 /// Builds the context of a request file: the collection root, its folders' `folder.yml` and
@@ -181,9 +182,12 @@ pub struct RunOutput {
     /// Variables scripts and actions changed (the caller keeps runtime / environment / global
     /// changes; environment names in `persist` are written to the environment file).
     pub changes: script::VarChanges,
+    /// A stream run to an end (WebSocket, gRPC, a subscription, an event stream read with
+    /// limits): what was sent and received.
+    pub stream: Option<StreamInfo>,
 }
 
-fn summary_of(request: Option<RequestView>, unresolved: Vec<String>, response: Option<&HttpResponse>, error: Option<String>) -> RunSummary {
+pub(crate) fn summary_of(request: Option<RequestView>, unresolved: Vec<String>, response: Option<&HttpResponse>, error: Option<String>) -> RunSummary {
     RunSummary {
         request,
         status: response.map(|r| r.status),
@@ -243,23 +247,121 @@ pub fn send_hook(base: &ClientConfig) -> script::SendRequestHook {
     })
 }
 
-fn log_views(logs: &[script::ConsoleEntry], phase: &str) -> Vec<LogView> {
+pub(crate) fn log_views(logs: &[script::ConsoleEntry], phase: &str) -> Vec<LogView> {
     logs.iter()
         .map(|l| LogView { level: serde_json::to_value(l.level).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_else(|| "log".into()), text: l.text.clone(), phase: phase.into() })
         .collect()
 }
 
-fn test_views(tests: &[script::TestResult]) -> Vec<TestView> {
+pub(crate) fn test_views(tests: &[script::TestResult]) -> Vec<TestView> {
     tests.iter().map(|t| TestView { name: t.name.clone(), passed: t.passed, error: t.error.clone() }).collect()
+}
+
+/// How deep `bru.runRequest` may nest (a request running itself, or two running each other).
+pub const MAX_RUN_REQUEST_DEPTH: usize = 10;
+
+/// A request file of the collection by the path `bru.runRequest` names (relative to the
+/// collection folder, `.yml` added when missing, like Bruno).
+fn run_request_path(collection: &Collection, path: &str) -> Option<String> {
+    let p = path.trim().replace('\\', "/");
+    let p = p.trim_start_matches("./").trim_matches('/');
+    let rel = if p.to_ascii_lowercase().ends_with(".yml") || p.to_ascii_lowercase().ends_with(".yaml") { p.to_string() } else { format!("{p}.yml") };
+    collection.resolve(&rel).ok().filter(|f| f.is_file()).map(|_| rel)
+}
+
+/// `bru.runRequest(path)`: runs another request of the collection like a send — its scripts,
+/// assertions and tests included — through `client`'s route, TLS and cookies, starting from the
+/// caller's current variables; what it changes goes back to the caller (Bruno shares the variable
+/// objects). Resolves with `{ status, statusText, headers, data, duration, size, url }`;
+/// WebSocket and gRPC requests with `{ status: "skipped", ... }` (Bruno's desktop app); a request
+/// that could not be sent with `{ status: "error", statusText, error }`.
+pub fn run_request_hook(collection_dir: PathBuf, client: &ClientConfig, auth: AuthHooks, base: Scopes, setup: &ScriptSetup, depth: usize) -> script::RunRequestHook {
+    let template = Arc::new(client_like(client));
+    let setup = setup.clone();
+    Arc::new(move |call: script::RunRequestCall| {
+        let template = Arc::clone(&template);
+        let (dir, auth, base, setup) = (collection_dir.clone(), auth.clone(), base.clone(), setup.clone());
+        Box::pin(async move {
+            if depth >= MAX_RUN_REQUEST_DEPTH {
+                anyhow::bail!("bru.runRequest: 嵌套超过 {MAX_RUN_REQUEST_DEPTH} 层（请求可能在循环运行自己）");
+            }
+            let collection = Collection::open(&dir)?;
+            let rel = run_request_path(&collection, &call.path).ok_or_else(|| anyhow!("bru.runRequest: invalid request path - {}", call.path))?;
+            let ctx = item_context(&collection, &rel, None)?;
+            let kind = crate::stream_run::item_kind(&ctx.item);
+            if kind == "grpc" || kind == "websocket" {
+                let label = if kind == "grpc" { "gRPC" } else { "WebSocket" };
+                let response = serde_json::json!({ "status": "skipped", "statusText": format!("bru.runRequest does not support {label} requests"), "headers": {}, "data": null, "duration": 0, "size": 0 });
+                return Ok(script::RunRequestOutput { response, changes: script::VarChanges::default() });
+            }
+            let mut scopes = base;
+            if let Some(v) = &call.vars {
+                for (key, scope) in [("runtime", &mut scopes.runtime), ("environment", &mut scopes.environment), ("global", &mut scopes.global)] {
+                    if let Some(m) = v.get(key).and_then(Value::as_object) {
+                        *scope = m.clone();
+                    }
+                }
+            }
+            let mut inner = setup.clone();
+            inner.path = rel.clone();
+            let client = client_like(&template);
+            inner.hooks = script::ScriptHooks {
+                run_request: Some(run_request_hook(dir.clone(), &client, auth.clone(), scopes.clone(), &setup, depth + 1)),
+                ..Default::default()
+            };
+            let out = Box::pin(run_http(RunInput { ctx, scopes, client, auth, script: inner })).await;
+            let response = match (&out.response, &out.summary.error) {
+                (Some(resp), _) => {
+                    let mut v = script::ResponseView::from_http(resp, script::ScriptLimits::default().max_body)?.to_json();
+                    v["url"] = Value::String(resp.url.clone());
+                    v
+                }
+                (None, Some(e)) if e.starts_with("请求前脚本出错") => anyhow::bail!("{e}"),
+                (None, e) => {
+                    let e = e.clone().unwrap_or_default();
+                    serde_json::json!({ "status": "error", "statusText": e, "error": e, "headers": null, "data": null, "duration": 0, "size": 0 })
+                }
+            };
+            Ok(script::RunRequestOutput { response, changes: out.changes })
+        })
+    })
 }
 
 /// Sends an HTTP / GraphQL request: pre-request scripts, interpolation, auth, the exchange,
 /// then (Bruno's order) post-response variables, post-response scripts, assertions, tests.
 pub async fn run_http(input: RunInput) -> RunOutput {
+    run_http_with(input, None).await
+}
+
+/// What a request of any kind runs with besides [`RunInput`].
+#[derive(Clone, Default)]
+pub struct ItemOptions {
+    /// When streams end (see `stream_run`).
+    pub limits: crate::stream_run::StreamLimits,
+    /// Messages to send instead of the saved ones (WebSocket, gRPC).
+    pub messages: Option<Vec<crate::stream_run::OutMessage>>,
+    /// gRPC descriptors already at hand; else the request's `.proto` file or server reflection.
+    pub grpc_pool: Option<crate::grpc::DescriptorPool>,
+}
+
+/// Runs a request of any kind to its end (the runner, MCP, the command line): HTTP and GraphQL
+/// through [`run_http_with`] with stream limits (event streams read until the limits, GraphQL
+/// subscriptions over WebSocket), WebSocket and gRPC requests through `stream_run`.
+pub async fn run_item(input: RunInput, opts: ItemOptions) -> RunOutput {
+    match crate::stream_run::item_kind(&input.ctx.item) {
+        "grpc" => crate::stream_run::run_grpc(input, &opts.limits, opts.messages, opts.grpc_pool).await,
+        "websocket" => crate::stream_run::run_websocket(input, &opts.limits, opts.messages).await,
+        _ => run_http_with(input, Some(opts.limits)).await,
+    }
+}
+
+/// [`run_http`]; with `limits`, an event-stream response is read until enough events arrived or
+/// the time is up (its events are the body), and a GraphQL subscription runs over WebSocket.
+pub async fn run_http_with(input: RunInput, limits: Option<crate::stream_run::StreamLimits>) -> RunOutput {
     let RunInput { ctx, scopes: base, mut client, auth: hooks, script: setup } = input;
     let mut changes = script::VarChanges::default();
     let Some(mut draft) = prepare::draft(&ctx) else {
-        return RunOutput { summary: summary_of(None, vec![], None, Some("不是 HTTP / GraphQL 请求".into())), response: None, changes };
+        return RunOutput { summary: summary_of(None, vec![], None, Some("不是 HTTP / GraphQL 请求".into())), response: None, changes, stream: None };
     };
     let mut scopes = prepare::scopes(&ctx, &base);
     let mut logs: Vec<LogView> = Vec::new();
@@ -273,6 +375,9 @@ pub async fn run_http(input: RunInput) -> RunOutput {
         if let Some(jar) = &client.cookies {
             script_hooks.cookies = Some(Arc::new(script::JarCookies(Arc::clone(jar))));
         }
+    }
+    if script_hooks.run_request.is_none() && setup.enabled {
+        script_hooks.run_request = Some(run_request_hook(ctx.collection_dir.clone(), &client, hooks.clone(), base.clone(), &setup, 0));
     }
     let mut env = script::ScriptEnv {
         scopes: scopes.clone(),
@@ -303,14 +408,14 @@ pub async fn run_http(input: RunInput) -> RunOutput {
             s.logs = logs;
             s.runtime_after = Some(scopes.runtime.clone());
             s.next = next;
-            return RunOutput { summary: s, response: None, changes };
+            return RunOutput { summary: s, response: None, changes, stream: None };
         }
         if pre.flow.skip_request {
             let mut s = summary_of(None, vec![], None, Some("请求被脚本跳过（bru.runner.skipRequest）".into()));
             s.logs = logs;
             s.runtime_after = Some(scopes.runtime.clone());
             s.next = Some("skip".into());
-            return RunOutput { summary: s, response: None, changes };
+            return RunOutput { summary: s, response: None, changes, stream: None };
         }
     }
     env.scopes = scopes.clone();
@@ -320,7 +425,7 @@ pub async fn run_http(input: RunInput) -> RunOutput {
         Err(e) => {
             let mut s = summary_of(None, interp.take_unresolved(), None, Some(format!("{e:#}")));
             s.logs = logs;
-            return RunOutput { summary: s, response: None, changes };
+            return RunOutput { summary: s, response: None, changes, stream: None };
         }
     };
     let st = &prepared.settings;
@@ -349,7 +454,7 @@ pub async fn run_http(input: RunInput) -> RunOutput {
             Err(e) => {
                 let mut s = summary_of(Some(prepared.view), prepared.unresolved, None, Some(format!("认证失败：{e:#}")));
                 s.logs = logs;
-                return RunOutput { summary: s, response: None, changes };
+                return RunOutput { summary: s, response: None, changes, stream: None };
             }
         }
     }
@@ -357,14 +462,24 @@ pub async fn run_http(input: RunInput) -> RunOutput {
     let mut view = prepared.view.clone();
     view.url = request.url.clone();
     view.headers = request.headers.iter().map(|(k, v)| prepare::NameValue { name: k.clone(), value: v.clone() }).collect();
-    let mut resp = match execute(&client, request, challenge).await {
+    let subscription = limits.is_some() && draft.graphql && matches!(&draft.body, crate::model::Body::Graphql { query, .. } if crate::stream_run::graphql_operation(query, None) == Some("subscription"));
+    let (result, stream) = match &limits {
+        Some(l) if subscription => {
+            view.method = "SUBSCRIBE".into();
+            let (r, info) = crate::stream_run::subscribe(&client, &request, l, client.timeout).await;
+            (r, Some(info))
+        }
+        Some(l) => crate::stream_run::execute_limited(&mut client, request, challenge, l).await,
+        None => (execute(&client, request, challenge).await, None),
+    };
+    let mut resp = match result {
         Ok(r) => r,
         Err(e) => {
             let mut s = summary_of(Some(view), prepared.unresolved, None, Some(format!("{e:#}")));
             s.logs = logs;
             s.runtime_after = Some(scopes.runtime.clone());
             s.next = next;
-            return RunOutput { summary: s, response: None, changes };
+            return RunOutput { summary: s, response: None, changes, stream };
         }
     };
     if !token_exchanges.is_empty() {
@@ -380,7 +495,7 @@ pub async fn run_http(input: RunInput) -> RunOutput {
         Err(e) => {
             summary.script_errors.push(format!("无法读取响应体：{e}"));
             summary.logs = logs;
-            return RunOutput { summary, response: Some(resp), changes };
+            return RunOutput { summary, response: Some(resp), changes, stream };
         }
     };
     if disable_json {
@@ -446,7 +561,7 @@ pub async fn run_http(input: RunInput) -> RunOutput {
     summary.script_errors = script_errors;
     summary.runtime_after = Some(scopes.runtime.clone());
     summary.next = next;
-    RunOutput { summary, response: Some(resp), changes }
+    RunOutput { summary, response: Some(resp), changes, stream }
 }
 
 fn flow_next(f: &script::FlowControl) -> Option<String> {
