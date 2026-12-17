@@ -255,3 +255,44 @@ export function inheritedAuth(levels: AuthLevel[]): { from: AuthLevel | null; au
   }
   return { from, auth: authKind(auth) === "none" ? undefined : auth };
 }
+
+/**
+ * `text` with its `{{variables}}` replaced from `lookup` (the request's variables); null when one
+ * of them has no known value (secret or undefined), so callers do not guess.
+ */
+export function resolveTemplate(text: string, lookup: (name: string) => { status: string; value?: unknown }): string | null {
+  let ok = true;
+  const out = text.replace(/\{\{([^{}]+)\}\}/g, (_, name: string) => {
+    const v = lookup(name);
+    if (v.status !== "defined" || v.value === undefined || v.value === null) {
+      ok = false;
+      return "";
+    }
+    return typeof v.value === "string" ? v.value : JSON.stringify(v.value);
+  });
+  return ok ? out : null;
+}
+
+/** Where the backend caches an OAuth 2 auth's token: its (resolved) token URL and token id. */
+export function oauth2CacheKey(auth: unknown, lookup: (name: string) => { status: string; value?: unknown }): { url: string | null; credentialsId: string } {
+  const a = isObject(auth) ? auth : {};
+  const raw = str(a.flow) === "implicit" ? str(a.authorizationUrl) : str(a.accessTokenUrl);
+  const id = str(isObject(a.tokenConfig) ? a.tokenConfig.id : "").trim();
+  const url = resolveTemplate(raw.trim(), lookup);
+  return { url: url === null ? null : url.trim(), credentialsId: id || "credentials" };
+}
+
+/** Readable facts of a token response (access_token, expiry, refresh token...). */
+export function tokenFacts(credentials: unknown): { accessToken: string; tokenType: string; refresh: boolean; scope: string; expiresAt?: number; idToken: boolean } {
+  const c = isObject(credentials) ? credentials : {};
+  const created = typeof c.created_at === "number" ? c.created_at : typeof c.createdAt === "number" ? c.createdAt : undefined;
+  const expiresIn = typeof c.expires_in === "number" ? c.expires_in : Number(c.expires_in) || undefined;
+  return {
+    accessToken: str(c.access_token),
+    tokenType: str(c.token_type),
+    refresh: Boolean(str(c.refresh_token)),
+    scope: str(c.scope),
+    expiresAt: created !== undefined && expiresIn ? (created > 1e12 ? created : created * 1000) + expiresIn * 1000 : undefined,
+    idToken: Boolean(str(c.id_token)),
+  };
+}

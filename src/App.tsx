@@ -2648,6 +2648,21 @@ export const App: React.FC = () => {
         if (!current.some((s) => s.id === sessionId)) return Promise.resolve(false);
         return persistSessions(current.map((s) => (s.id === sessionId ? { ...s, ...patch } : s)));
       },
+      // A collection just imported opens in a quick API tab.
+      onOpenCollection: (target) =>
+        openSessionInNewTab({
+          id: uid("quick"),
+          label: target.name,
+          group: "",
+          protocol: "api",
+          host: "",
+          port: 0,
+          username: "",
+          authType: "none",
+          term: "xterm-256color",
+          keepAliveSecs: 0,
+          api: target.collectionId ? { collectionId: target.collectionId } : { folder: target.folder },
+        }),
     },
     commandWatches,
     onToggleCommandWatch: toggleCommandWatch,

@@ -158,7 +158,7 @@ export const FolderSettingsTab: React.FC<FolderSettingsTabProps> = ({ mode, path
           )}
           {section === "auth" && (
             <div className="api-scroll">
-              <AuthEditor auth={request.auth} onChange={(a) => setReq("auth", a)} allowInherit={folder} inherited={inherited} readOnly={ro} />
+              <AuthEditor auth={request.auth} onChange={(a) => setReq("auth", a)} allowInherit={folder} inherited={inherited} readOnly={ro} filePath={file} />
             </div>
           )}
           {section === "vars" && (

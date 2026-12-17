@@ -136,6 +136,10 @@ export const ApiTree: React.FC<ApiTreeProps> = ({ activePath, onPathChanged, onD
     if (!node || node.kind === "folder") {
       const parent = node?.path ?? "";
       if (!ro) items.push(...newItems(parent));
+      items.push({ type: "separator" });
+      items.push({ label: node ? t("api.tree.runFolder") : t("api.tree.runCollection"), onClick: () => pane.openTab({ kind: "runner", folder: parent }) });
+      if (!ro) items.push({ label: node ? t("api.tree.importHere") : t("api.toolbar.import"), onClick: () => pane.showImport(parent) });
+      if (!node) items.push({ label: t("api.toolbar.export"), onClick: () => pane.showExport() });
       if (node) {
         items.push({ type: "separator" });
         items.push({ label: t("api.tree.folderSettings"), onClick: () => pane.openTab({ kind: "folder", path: node.path }) });
@@ -152,6 +156,7 @@ export const ApiTree: React.FC<ApiTreeProps> = ({ activePath, onPathChanged, onD
         items.push({ label: t("api.code.copyCurl"), onClick: () => onCopyCurl(node.path) });
         items.push({ label: t("api.code.generate"), onClick: () => pane.showCode(node.path) });
       }
+      if (node.kind === "http") items.push({ label: t("api.forward.openInBrowser"), onClick: () => pane.openInBrowser(node.path) });
       if (!ro) {
         items.push({ type: "separator" });
         items.push({ label: t("api.tree.rename"), onClick: () => setRenaming(node.path) });

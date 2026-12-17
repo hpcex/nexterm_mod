@@ -3,7 +3,7 @@
 // sends, Ctrl+S saves; the request file is edited as OpenCollection JSON (`useApiDocument`).
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Code2, Copy, Loader2, RotateCw, Save, Send, Square, Trash2 } from "lucide-react";
+import { AlertTriangle, Code2, Copy, Globe, Loader2, RotateCw, Save, Send, Square, Trash2 } from "lucide-react";
 import { apiBackend } from "../../services/apiBackend";
 import { backend } from "../../services/backend";
 import { authKind, inheritedAuth, type AuthKind, type AuthLevel } from "../../utils/apiAuth";
@@ -280,6 +280,9 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, visible,
           <button type="button" className="btn-ghost btn-sm" title={t("api.code.generate")} onClick={() => pane.showCode(path, d.doc ?? undefined)}>
             <Code2 size={13} />
           </button>
+          <button type="button" className="btn-ghost btn-sm" title={`${t("api.forward.openInBrowser")}\n${t("api.forward.note")}`} onClick={() => pane.openInBrowser(path, d.doc ?? undefined)}>
+            <Globe size={13} />
+          </button>
         </div>
         <div ref={box} className={`api-split ${horizontal ? "horizontal" : "vertical"}`}>
           <div className="api-req" style={{ flexBasis: `${split * 100}%` }}>
@@ -308,7 +311,7 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, visible,
               {sub === "body" && <BodyEditor body={http.body} onChange={(b) => setHttp("body", b)} readOnly={ro} />}
               {sub === "auth" && (
                 <div className="api-scroll">
-                  <AuthEditor auth={http.auth} onChange={(a) => setHttp("auth", a)} allowInherit inherited={inherited} readOnly={ro} />
+                  <AuthEditor auth={http.auth} onChange={(a) => setHttp("auth", a)} allowInherit inherited={inherited} readOnly={ro} filePath={path} />
                 </div>
               )}
               {sub === "vars" && (

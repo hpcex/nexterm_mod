@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Info } from "lucide-react";
 import { AUTH_KINDS, authFields, authForKind, authKind, type AuthField, type AuthKind } from "../../utils/apiAuth";
 import { isObject } from "../../utils/apiJson";
+import { OAuth2Panel } from "./OAuth2Panel";
 import { VarInput } from "./VarInput";
 
 export interface AuthEditorProps {
@@ -15,9 +16,11 @@ export interface AuthEditorProps {
   /** Where an inherited auth comes from ("collection" or a folder name) and its kind. */
   inherited?: { from: string; kind: AuthKind } | null;
   readOnly?: boolean;
+  /** The file the auth is in (request, `folder.yml`, `opencollection.yml`): OAuth 2 gets token buttons. */
+  filePath?: string;
 }
 
-export const AuthEditor: React.FC<AuthEditorProps> = ({ auth, onChange, allowInherit, inherited, readOnly }) => {
+export const AuthEditor: React.FC<AuthEditorProps> = ({ auth, onChange, allowInherit, inherited, readOnly, filePath }) => {
   const { t } = useTranslation();
   const kind = authKind(auth);
   const obj = isObject(auth) ? auth : {};
@@ -97,6 +100,7 @@ export const AuthEditor: React.FC<AuthEditorProps> = ({ auth, onChange, allowInh
           </div>
         )
       )}
+      {kind === "oauth2" && filePath !== undefined && <OAuth2Panel auth={obj} path={filePath} />}
     </div>
   );
 };

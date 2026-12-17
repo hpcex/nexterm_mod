@@ -12,7 +12,9 @@ export type ApiTabRequest =
   | { kind: "globals" }
   | { kind: "cookies" }
   | { kind: "collection" }
-  | { kind: "folder"; path: string };
+  | { kind: "folder"; path: string }
+  | { kind: "history" }
+  | { kind: "runner"; folder?: string };
 
 export interface ApiPaneContextValue {
   /** The pane (`instance_id` of the `api_*` commands that take one). */
@@ -41,6 +43,14 @@ export interface ApiPaneContextValue {
   showCode: (path: string, item?: Record<string, unknown>) => void;
   /** Response layout of request editors: response below or beside the request. */
   layout: "vertical" | "horizontal";
+  /** Scripts of the collection run (managed, or trusted by the user). */
+  trusted: boolean;
+  /** Opens an HTTP request (`item`: its unsaved edits) in the browser through a local forward of the pane's route. */
+  openInBrowser: (path: string, item?: Record<string, unknown>) => void;
+  /** The import dialog, importing into `parent` (a folder path, "" for the root) by default. */
+  showImport: (parent?: string) => void;
+  /** The collection export dialog. */
+  showExport: () => void;
 }
 
 export const ApiPaneContext = createContext<ApiPaneContextValue | null>(null);
@@ -83,4 +93,6 @@ export interface ApiPaneHost {
   ask: (req: ConfirmRequest) => Promise<ConfirmAnswer>;
   /** Updates fields of a saved session ("save route to session"); resolves to whether it was saved. */
   onSaveSession: (sessionId: string, patch: Partial<import("../../types/domain").SessionConfig>) => Promise<boolean>;
+  /** Opens a collection (just imported) in a new API tab. */
+  onOpenCollection?: (target: { collectionId?: string; folder?: string; name: string }) => void;
 }

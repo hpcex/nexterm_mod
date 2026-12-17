@@ -8,29 +8,36 @@ import {
   AlertTriangle,
   Cookie,
   Columns2,
+  Download,
   FileQuestion,
+  History,
   Layers,
   Loader2,
   PanelLeftClose,
   PanelLeftOpen,
+  Play,
   Plus,
   RotateCw,
   Rows2,
   Settings2,
+  ShieldAlert,
+  Upload,
   Variable,
   X,
 } from "lucide-react";
 import { apiBackend } from "../../services/apiBackend";
+import { draftKind, takeApiDraft } from "../../services/apiDrafts";
 import { backend } from "../../services/backend";
 import { setDbPaneDirty } from "../../services/dbPanes";
 import type { TerminalLeafNode } from "../../types/domain";
-import type { ApiOpenInfo, ApiRoute, ApiSnapshot } from "../../types/api";
+import type { ApiOpenInfo, ApiRoute, ApiSnapshot, ApiTrustState } from "../../types/api";
 import type { PaneApi, PaneExtras } from "../TerminalPane";
 import type { ConfirmAnswer, ConfirmRequest } from "../ConfirmDialog";
 import { AiControlBanner } from "../AiControlBanner";
 import { confirmAsk } from "../../utils/confirm";
 import { methodClass, routePatch } from "../../utils/apiSession";
 import { findNode, isInside, remapPath } from "../../utils/apiTree";
+import { draftName, draftRequestJson, forwardLocalUrl } from "../../utils/apiPaneOps";
 import { ApiPaneContext, type ApiPaneContextValue, type ApiPaneHost, type ApiTabRequest } from "./context";
 import { ApiTree } from "./ApiTree";
 import { editorFor } from "./editors";
@@ -41,6 +48,11 @@ import { FolderSettingsTab } from "./FolderSettingsTab";
 import { CodeDialog } from "./CodeDialog";
 import { RoutePicker } from "./RoutePicker";
 import { snippet } from "./exportAdapter";
+import { HistoryTab } from "./HistoryTab";
+import { RunnerTab } from "./RunnerTab";
+import { ImportDialog } from "./ImportDialog";
+import { ExportDialog } from "./ExportDialog";
+import { ForwardsMenu, type ApiForward } from "./ForwardsMenu";
 import "../../styles/db.css";
 import "../../styles/api.css";
 
@@ -82,7 +94,7 @@ function writeEntry(key: string, entry: string, value: unknown) {
 let seq = 0;
 const newId = () => `a${Date.now().toString(36)}${(seq++).toString(36)}`;
 
-/** The same tab (one per request / folder; one environments, variables, cookies and settings tab). */
+/** The same tab (one per request / folder; one environments, variables, cookies, settings, history and runner tab). */
 function sameTab(a: ApiTabRequest, b: ApiTabRequest): boolean {
   if (a.kind !== b.kind) return false;
   if (a.kind === "request" && b.kind === "request") return a.path === b.path;
@@ -115,6 +127,10 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
   const [treeHidden, setTreeHidden] = useState(() => readJson<{ hidden?: boolean }>(TREE_KEY, {}).hidden ?? false);
   const [layout, setLayout] = useState<"vertical" | "horizontal">(() => (localStorage.getItem(LAYOUT_KEY) === "horizontal" ? "horizontal" : "vertical"));
   const [code, setCode] = useState<{ path: string; item?: Record<string, unknown> } | null>(null);
+  const [trust, setTrust] = useState<ApiTrustState | null>(null);
+  const [forwards, setForwards] = useState<ApiForward[]>([]);
+  const [importAt, setImportAt] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const aiControl = extras.aiControls[paneId];
   const routeRef = useRef(route);
@@ -187,6 +203,38 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
     return () => void un.then((f) => f());
   }, [root, refresh]);
 
+  // Scripts of a collection in a folder of the user's run only once it is trusted.
+  useEffect(() => {
+    if (!root) return;
+    let live = true;
+    void apiBackend
+      .trust(root)
+      .then((s) => live && setTrust(s))
+      .catch(() => live && setTrust(null));
+    return () => {
+      live = false;
+    };
+  }, [root, diskVersion]);
+
+  const trustCollection = async () => {
+    try {
+      await apiBackend.setTrust(root, true);
+      setTrust((s) => (s ? { ...s, trusted: true } : s));
+    } catch (e) {
+      extras.onToast(String(e));
+    }
+  };
+
+  const loadForwards = useCallback(() => {
+    void apiBackend
+      .forwardList(paneId)
+      .then(setForwards)
+      .catch(() => setForwards([]));
+  }, [paneId]);
+  useEffect(() => {
+    if (info) loadForwards();
+  }, [info, loadForwards]);
+
   const setEnvironment = (name: string) => {
     setEnvironmentState(name);
     if (info) writeEntry(ENV_KEY, info.key, name);
@@ -214,8 +262,10 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
       const found = list.find((x) => sameTab(x, req));
       if (found) {
         setActive(found.id);
-        // The environments tab follows the environment asked for.
-        return req.kind === "environments" && req.env ? list.map((x) => (x.id === found.id ? { ...x, env: req.env } : x)) : list;
+        // The environments tab follows the environment asked for, the runner the folder.
+        if (req.kind === "environments" && req.env) return list.map((x) => (x.id === found.id ? { ...x, env: req.env } : x));
+        if (req.kind === "runner" && req.folder !== undefined) return list.map((x) => (x.id === found.id ? { ...x, folder: req.folder } : x));
+        return list;
       }
       const id = newId();
       setActive(id);
@@ -272,6 +322,51 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
       active: Math.max(0, tabs.findIndex((x) => x.id === active)),
     });
   }, [tabs, active, info]);
+
+  // A request handed to this pane when it was opened (server monitor port, a URL in the
+  // terminal, quick connect...): created in the collection's root and opened.
+  const draftDone = useRef(false);
+  useEffect(() => {
+    if (!info || draftDone.current) return;
+    draftDone.current = true;
+    const draft = takeApiDraft(leaf.session.id);
+    if (!draft) return;
+    void (async () => {
+      try {
+        const kind = draftKind(draft);
+        const path = await apiBackend.create(info.root, "", draftName(draft, t("api.tree.newRequestName")), kind);
+        const file = await apiBackend.read(info.root, path);
+        await apiBackend.write(info.root, path, draftRequestJson(file.json, draft, kind), file.hash);
+        setSnapshot(await apiBackend.snapshot(info.root));
+        apiBackend.notifyChanged(info.root);
+        openTab({ kind: "request", path, itemKind: kind });
+      } catch (e) {
+        extras.onToast(t("api.draft.failed", { error: String(e) }));
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [info]);
+
+  const openInBrowser = useCallback(
+    async (path: string, item?: Record<string, unknown>) => {
+      try {
+        const p = await apiBackend.prepare({ root, path, item, environment: environment || undefined });
+        const url = p.request.url;
+        if (!/^https?:\/\//i.test(url)) {
+          extras.onToast(t("api.forward.notHttp"));
+          return;
+        }
+        const f = await apiBackend.forwardStart(paneId, url);
+        await backend.openExternal(f.localUrl ?? forwardLocalUrl(url, f.localPort));
+        extras.onToast(t("api.forward.started", { local: `127.0.0.1:${f.localPort}`, target: f.target }));
+        loadForwards();
+      } catch (e) {
+        extras.onToast(String(e));
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [root, environment, paneId, loadForwards]
+  );
 
   const onPathChanged = useCallback((from: string, to: string) => {
     setTabs((list) => list.map((x) => (x.kind === "request" || x.kind === "folder" ? { ...x, path: remapPath(x.path, from, to) } : x)));
@@ -379,10 +474,14 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
             routeLabel,
             showCode: (path, item) => setCode({ path, item }),
             layout,
+            trusted: info.managed || trust?.trusted !== false,
+            openInBrowser: (path, item) => void openInBrowser(path, item),
+            showImport: (parent) => setImportAt(parent ?? ""),
+            showExport: () => setExporting(true),
           }
         : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [info, snapshot, settings, environment, diskVersion, ask, refresh, openTab, routeLabel, layout]
+    [info, snapshot, settings, environment, diskVersion, ask, refresh, openTab, routeLabel, layout, trust, openInBrowser]
   );
 
   const tabTitle = (tab: ApiTabRequest): string => {
@@ -399,6 +498,10 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
         return t("api.toolbar.cookies");
       case "collection":
         return t("api.toolbar.collectionSettings");
+      case "history":
+        return t("api.toolbar.history");
+      case "runner":
+        return t("api.toolbar.runner");
     }
   };
   const tabIcon = (tab: ApiTabRequest) => {
@@ -414,6 +517,10 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
         return <Variable size={12} />;
       case "cookies":
         return <Cookie size={12} />;
+      case "history":
+        return <History size={12} />;
+      case "runner":
+        return <Play size={12} />;
       default:
         return <Settings2 size={12} />;
     }
@@ -493,6 +600,20 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
               onSave={host && extras.isSavedSession(session.id) ? () => void saveRoute() : undefined}
             />
             <span className="api-spacer" />
+            <ForwardsMenu forwards={forwards} onChanged={loadForwards} toast={extras.onToast} />
+            <button type="button" className="btn-ghost btn-xs" title={t("api.toolbar.runnerHint")} onClick={() => openTab({ kind: "runner" })}>
+              <Play size={13} /> <span className="api-toolbar-label">{t("api.toolbar.runner")}</span>
+            </button>
+            <button type="button" className="btn-ghost btn-xs" title={t("api.toolbar.historyHint")} onClick={() => openTab({ kind: "history" })}>
+              <History size={13} />
+            </button>
+            <button type="button" className="btn-ghost btn-xs" title={t("api.toolbar.import")} onClick={() => setImportAt("")}>
+              <Upload size={13} />
+            </button>
+            <button type="button" className="btn-ghost btn-xs" title={t("api.toolbar.export")} onClick={() => setExporting(true)}>
+              <Download size={13} />
+            </button>
+            <span className="api-toolbar-sep" />
             <button type="button" className="btn-ghost btn-xs" title={t("api.toolbar.environments")} onClick={() => openTab({ kind: "environments", env: environment || undefined })}>
               <Layers size={13} /> <span className="api-toolbar-label">{t("api.toolbar.environments")}</span>
             </button>
@@ -520,6 +641,16 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
               {layout === "vertical" ? <Columns2 size={13} /> : <Rows2 size={13} />}
             </button>
           </div>
+          {trust && !trust.trusted && !trust.managed && trust.hasScripts && (
+            <div className="api-warn-strip api-trust-strip">
+              <ShieldAlert size={13} />
+              <span>{t("api.trust.banner")}</span>
+              <button type="button" className="btn-primary btn-xs" onClick={() => void trustCollection()}>
+                {t("api.trust.trust")}
+              </button>
+              <span className="api-muted">{t("api.trust.hint")}</span>
+            </div>
+          )}
           {snapshot!.error && (
             <div className="api-warn-strip">
               <AlertTriangle size={13} />
@@ -595,12 +726,18 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
                       return <FolderSettingsTab key={tab.id} mode="collection" visible={shown} onDirty={dirtyFor(tab.id)} />;
                     case "folder":
                       return <FolderSettingsTab key={tab.id} mode="folder" path={tab.path} visible={shown} onDirty={dirtyFor(tab.id)} />;
+                    case "history":
+                      return <HistoryTab key={tab.id} visible={shown} />;
+                    case "runner":
+                      return <RunnerTab key={tab.id} visible={shown} folder={tab.folder} />;
                   }
                 })}
               </div>
             </div>
           </div>
           {code && <CodeDialog path={code.path} item={code.item} onClose={() => setCode(null)} />}
+          {importAt !== null && <ImportDialog parent={importAt} onClose={() => setImportAt(null)} onOpenCollection={host?.onOpenCollection} />}
+          {exporting && <ExportDialog onClose={() => setExporting(false)} />}
         </ApiPaneContext.Provider>
       )}
     </div>

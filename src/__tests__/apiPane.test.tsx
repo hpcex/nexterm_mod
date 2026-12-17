@@ -57,6 +57,10 @@ function ctx(): ApiPaneContextValue {
     routeLabel: "直连",
     showCode: vi.fn(),
     layout: "vertical",
+    trusted: true,
+    openInBrowser: vi.fn(),
+    showImport: vi.fn(),
+    showExport: vi.fn(),
   };
 }
 
