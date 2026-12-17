@@ -138,6 +138,10 @@ pub struct TlsInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub certificate: Option<CertInfo>,
     pub insecure: bool,
+    /// TLS settings of an untrusted collection that were left out (see
+    /// `ClientConfig::ignored_tls_settings`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ignored: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -175,7 +179,7 @@ pub async fn tls_connect(stream: BoxStream, host: &str, opts: &TlsOptions) -> Re
     let inner = tls.get_ref();
     let alpn = inner.negotiated_alpn().ok().flatten().map(|p| String::from_utf8_lossy(&p).into_owned());
     let certificate = inner.peer_certificate().ok().flatten().and_then(|c| c.to_der().ok()).map(|der| cert_info(&der));
-    Ok((Box::new(tls), TlsInfo { alpn, certificate, insecure: opts.insecure }))
+    Ok((Box::new(tls), TlsInfo { alpn, certificate, insecure: opts.insecure, ignored: Vec::new() }))
 }
 
 /// Subject, issuer, validity and names of a DER certificate (best effort).

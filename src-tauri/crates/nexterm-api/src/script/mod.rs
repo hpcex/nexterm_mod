@@ -162,6 +162,10 @@ pub struct ScriptEnv {
     pub limits: ScriptLimits,
     /// Cancels the run (the request was cancelled). Dropping the returned future does too.
     pub cancel: CancellationToken,
+    /// The collection is trusted. Otherwise assertion and post-response variable expressions only
+    /// read `req`, `res` and the variables: `bru` is read-only, `require` / `axios` throw, and a
+    /// post-response variable only sets itself (never a global one).
+    pub trusted: bool,
 }
 
 /// A request a script sends (`bru.sendRequest`, `axios`), for [`ScriptHooks::send_request`].
@@ -648,7 +652,8 @@ async fn run_response_phase(
 /// Runs the assertions of the Assert table (disabled ones are skipped), Bruno's way: the
 /// expression is JavaScript with `req`, `res`, `bru` and the variables in scope, the value is
 /// parsed (numbers, `true` / `false` / `null` / `undefined`, quoted strings, `{{variables}}`).
-/// No hooks: nothing leaves the sandbox.
+/// No hooks: nothing leaves the sandbox. Untrusted collections get a read-only `bru`
+/// ([`ScriptEnv::trusted`]).
 pub async fn run_assertions(assertions: &[Assertion], request: &RequestInfo, response: &ResponseView, env: &ScriptEnv) -> Vec<AssertionResult> {
     let list: Vec<Value> = assertions
         .iter()
@@ -671,20 +676,65 @@ pub async fn run_assertions(assertions: &[Assertion], request: &RequestInfo, res
 
 /// Runs the post-response variables (`set-variable` actions of phase `after-response`, disabled
 /// ones skipped): each selector expression is evaluated like an assertion expression and the
-/// result stored in the action's scope (`runtime` when not given). No hooks.
+/// result stored in the action's scope (`runtime` when not given). No hooks. For an untrusted
+/// collection the changes are only the actions' own variables, and global ones are refused
+/// (globals are shared by every collection and kept on disk).
 pub async fn run_actions(actions: &[Action], request: &RequestInfo, response: &ResponseView, env: &ScriptEnv) -> ActionsOutcome {
+    let mut refused = Vec::new();
     let list: Vec<Value> = actions
         .iter()
         .filter(|a| !a.disabled && a.kind == "set-variable" && a.phase.as_deref() == Some("after-response"))
+        .filter(|a| {
+            let ok = env.trusted || a.variable.scope != "global";
+            if !ok {
+                refused.push(ActionError { name: a.variable.name.clone(), message: "未受信任的集合不能设置全局变量".into() });
+            }
+            ok
+        })
         .map(|a| serde_json::json!({ "name": a.variable.name, "expression": a.selector.expression, "scope": a.variable.scope }))
         .collect();
     if list.is_empty() {
-        return ActionsOutcome::default();
+        return ActionsOutcome { errors: refused, ..Default::default() };
     }
     let init = convert::init_json("actions", env, Some(request), Some(response), &[]);
     let mut job = job(engine::Phase::Actions, init, env, &ScriptHooks::default());
     job.collection_dir = None;
-    job.input = Some(Value::Array(list).to_string());
+    job.input = Some(Value::Array(list.clone()).to_string());
     let out = engine::run(job).await;
-    convert::actions_outcome(out, env)
+    let mut outcome = convert::actions_outcome(out, env);
+    if !env.trusted {
+        confine_action_changes(&mut outcome.changes, &list);
+    }
+    refused.append(&mut outcome.errors);
+    outcome.errors = refused;
+    outcome
+}
+
+/// Keeps only what the actions themselves set: per scope, the names of their variables. Nothing
+/// is deleted, persisted or set globally.
+fn confine_action_changes(changes: &mut VarChanges, list: &[Value]) {
+    let allowed = |scope: &str| -> Vec<String> {
+        list.iter()
+            .filter(|a| {
+                let s = a.get("scope").and_then(Value::as_str).unwrap_or("");
+                let s = if matches!(s, "request" | "folder" | "collection" | "environment" | "global") { s } else { "runtime" };
+                s == scope
+            })
+            .filter_map(|a| a.get("name").and_then(Value::as_str))
+            .map(str::to_string)
+            .collect()
+    };
+    for (name, c) in [
+        ("runtime", &mut changes.runtime),
+        ("environment", &mut changes.environment),
+        ("collection", &mut changes.collection),
+        ("request", &mut changes.request),
+        ("folder", &mut changes.folder),
+    ] {
+        let keep = allowed(name);
+        c.set.retain(|k, _| keep.contains(k));
+        c.deleted.clear();
+    }
+    changes.global = ScopeChanges::default();
+    changes.persist.clear();
 }

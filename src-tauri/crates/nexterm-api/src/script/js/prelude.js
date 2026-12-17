@@ -2017,6 +2017,7 @@
         runtime: vars.runtime || {},
         processEnv: vars.processEnv || {},
       },
+      trusted: cfg.trusted === true,
       envName: cfg.envName === undefined ? null : cfg.envName,
       globalEnvName: cfg.globalEnvName === undefined ? null : cfg.globalEnvName,
       collectionName: cfg.collectionName,
@@ -2057,6 +2058,36 @@
       }
     }
     defineValue("bru", bru);
+    if (!S.trusted && (S.phase === "assertions" || S.phase === "actions")) restrictExpressions();
+  }
+
+  // An untrusted collection's assertion and post-response variable expressions only read `req`,
+  // `res` and the variables: `bru` keeps its getters, the rest of it (setters, requests, cookies,
+  // the runner) and `require` / `axios` throw.
+  const READ_ONLY_BRU = [
+    "getEnvName", "getGlobalEnvName", "getCollectionName", "isSafeMode", "getProcessEnv", "interpolate",
+    "hasEnvVar", "getEnvVar", "getAllEnvVars", "hasGlobalEnvVar", "getGlobalEnvVar", "getAllGlobalEnvVars", "getOauth2CredentialVar",
+    "hasVar", "getVar", "getAllVars", "getCollectionVar", "hasCollectionVar", "getAllCollectionVars", "getFolderVar", "getRequestVar",
+    "getSecretVar", "utils",
+  ];
+
+  function refused(name) {
+    return new Error(`未受信任的集合：表达式不能使用 ${name}`);
+  }
+
+  function restrictExpressions() {
+    const full = makeBru();
+    const bru = {};
+    for (const key of Object.keys(full)) {
+      if (READ_ONLY_BRU.includes(key)) bru[key] = full[key];
+      else if (typeof full[key] === "function") bru[key] = () => { throw refused(`bru.${key}`); };
+      else Object.defineProperty(bru, key, { enumerable: true, get() { throw refused(`bru.${key}`); } });
+    }
+    defineValue("bru", Object.freeze(bru));
+    for (const name of ["require", "axios", "fetch"]) {
+      const deny = () => { throw refused(name); };
+      defineValue(name, new Proxy(function () {}, { apply: deny, construct: deny, get: deny }));
+    }
   }
 
   function track(promise) {

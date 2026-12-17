@@ -20,7 +20,6 @@ import {
   RotateCw,
   Rows2,
   Settings2,
-  ShieldAlert,
   Upload,
   Variable,
   X,
@@ -34,6 +33,7 @@ import type { ApiOpenInfo, ApiRoute, ApiSnapshot, ApiTrustState } from "../../ty
 import type { PaneApi, PaneExtras } from "../TerminalPane";
 import type { ConfirmAnswer, ConfirmRequest } from "../ConfirmDialog";
 import { AiControlBanner } from "../AiControlBanner";
+import { TrustBanner } from "./TrustPanel";
 import { confirmAsk } from "../../utils/confirm";
 import { methodClass, routePatch } from "../../utils/apiSession";
 import { findNode, isInside, remapPath } from "../../utils/apiTree";
@@ -220,6 +220,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
     try {
       await apiBackend.setTrust(root, true);
       setTrust((s) => (s ? { ...s, trusted: true } : s));
+      apiBackend.notifyChanged(root);
     } catch (e) {
       extras.onToast(String(e));
     }
@@ -645,16 +646,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
               {layout === "vertical" ? <Columns2 size={13} /> : <Rows2 size={13} />}
             </button>
           </div>
-          {trust && !trust.trusted && !trust.managed && trust.hasScripts && (
-            <div className="api-warn-strip api-trust-strip">
-              <ShieldAlert size={13} />
-              <span>{t("api.trust.banner")}</span>
-              <button type="button" className="btn-primary btn-xs" onClick={() => void trustCollection()}>
-                {t("api.trust.trust")}
-              </button>
-              <span className="api-muted">{t("api.trust.hint")}</span>
-            </div>
-          )}
+          {trust && <TrustBanner trust={trust} onTrust={() => void trustCollection()} />}
           {snapshot!.error && (
             <div className="api-warn-strip">
               <AlertTriangle size={13} />

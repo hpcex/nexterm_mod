@@ -15,6 +15,8 @@ pub mod edgegrid;
 pub mod ntlm;
 pub mod oauth1;
 pub mod oauth2;
+#[cfg(windows)]
+mod sspi;
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -167,7 +169,20 @@ pub async fn apply_detailed(auth: &Value, req: &mut OutgoingRequest, cx: &AuthCo
                 out.challenge = Some(Box::new(digest::DigestAuth::new(&username, &field("password"))));
             }
         }
-        "ntlm" => out.challenge = Some(Box::new(ntlm::NtlmAuth::new(&field("username"), &field("password"), &field("domain")))),
+        "ntlm" => {
+            let (username, password) = (field("username"), field("password"));
+            out.challenge = Some(Box::new(if username.trim().is_empty() && password.is_empty() {
+                // No account given: the Windows logon (SSPI). Only where the caller allows it — a
+                // collection cloned from somewhere must not make Nexterm sign in as the user to a
+                // server of its choosing.
+                if !cx.client.windows_logon {
+                    bail!("NTLM 没有填写用户名：只有受信任的集合才能以当前 Windows 登录账户认证");
+                }
+                ntlm::NtlmAuth::windows_logon(&req.url)?
+            } else {
+                ntlm::NtlmAuth::new(&username, &password, &field("domain"))
+            }));
+        }
         "oauth1" => oauth1::apply(auth, req, cx.collection_dir).await?,
         "oauth2" => oauth2::apply(auth, req, cx, &mut out).await?,
         "awsv4" => awsv4::apply(auth, req).await?,
