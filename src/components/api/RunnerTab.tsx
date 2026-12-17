@@ -15,6 +15,7 @@ import { findNode } from "../../utils/apiTree";
 import { useApiPane } from "./context";
 
 const OPTS_KEY = "nexterm.api.runner";
+const MAX_ROWS = 3000;
 
 interface RunnerOptions {
   iterations: number;
@@ -48,6 +49,18 @@ export const RunnerTab: React.FC<{ visible: boolean; folder?: string }> = ({ vis
   const [open, setOpen] = useState<Set<number>>(() => new Set());
   const listRef = useRef<HTMLDivElement>(null);
   const runningRef = useRef<string | null>(null);
+  // Results of a long run arrive fast: collected here and shown once per frame.
+  const pending = useRef<ApiRunnerItem[]>([]);
+  const frame = useRef(0);
+  const flush = () => {
+    frame.current = 0;
+    const add = pending.current;
+    pending.current = [];
+    if (!add.length) return;
+    setItems((list) => list.concat(add));
+    const el = listRef.current;
+    if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 40) requestAnimationFrame(() => (el.scrollTop = el.scrollHeight));
+  };
 
   // The tab follows "Run folder" from the tree.
   useEffect(() => {
@@ -63,6 +76,7 @@ export const RunnerTab: React.FC<{ visible: boolean; folder?: string }> = ({ vis
   // A run still going when the tab closes is stopped.
   useEffect(
     () => () => {
+      if (frame.current) cancelAnimationFrame(frame.current);
       if (runningRef.current) void apiBackend.cancel(pane.paneId, runningRef.current).catch(() => undefined);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -75,6 +89,9 @@ export const RunnerTab: React.FC<{ visible: boolean; folder?: string }> = ({ vis
   const planned = useMemo(() => runnableRequests(pane.snapshot.tree, folder, include, exclude), [pane.snapshot.tree, folder, include, exclude]);
   const stats = useMemo(() => runnerStats(items), [items]);
   const shown = useMemo(() => filterRunnerItems(items, only), [items, only]);
+  const indexOf = useMemo(() => new Map(items.map((it, i) => [it, i])), [items]);
+  // A long run lists its newest rows; the report has all of them.
+  const rows = shown.length > MAX_ROWS ? shown.slice(shown.length - MAX_ROWS) : shown;
   const expected = dataFile ? 0 : planned.length * Math.max(1, opts.iterations);
   const set = (patch: Partial<RunnerOptions>) => setOpts((o) => ({ ...o, ...patch }));
 
@@ -94,6 +111,7 @@ export const RunnerTab: React.FC<{ visible: boolean; folder?: string }> = ({ vis
     runningRef.current = runId;
     setRunning(runId);
     setItems([]);
+    pending.current = [];
     setResult(null);
     setError("");
     setOpen(new Set());
@@ -113,14 +131,17 @@ export const RunnerTab: React.FC<{ visible: boolean; folder?: string }> = ({ vis
           runId,
         },
         (item) => {
-          setItems((list) => [...list, item]);
-          const el = listRef.current;
-          if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 40) requestAnimationFrame(() => (el.scrollTop = el.scrollHeight));
+          pending.current.push(item);
+          if (!frame.current) frame.current = requestAnimationFrame(flush);
         }
       );
+      if (frame.current) cancelAnimationFrame(frame.current);
+      frame.current = 0;
+      pending.current = [];
       setResult(r);
       setItems(r.items);
     } catch (e) {
+      flush();
       setError(String(e));
     } finally {
       runningRef.current = null;
@@ -275,8 +296,9 @@ export const RunnerTab: React.FC<{ visible: boolean; folder?: string }> = ({ vis
         )}
         <div ref={listRef} className="api-runner-list">
           {!items.length && !running && !error && <div className="api-empty-hint">{t("api.runner.empty")}</div>}
-          {shown.map((it) => {
-            const idx = items.indexOf(it);
+          {shown.length > rows.length && <div className="api-muted api-sse-more">{t("api.runner.older", { count: shown.length - rows.length })}</div>}
+          {rows.map((it) => {
+            const idx = indexOf.get(it) ?? 0;
             const isOpen = open.has(idx);
             const failedTests = it.tests.filter((x) => !x.passed).length;
             const node = findNode(pane.snapshot.tree, it.path);

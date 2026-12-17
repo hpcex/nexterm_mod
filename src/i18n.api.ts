@@ -572,6 +572,7 @@ const API_ZH = {
     empty: "选择范围后开始运行，结果会逐条显示在这里。双击请求名打开请求。",
     report: "保存报告",
     reportSaved: "报告已保存",
+    older: "较早的 {{count}} 条结果未显示（报告中包含全部结果）",
   },
   import: {
     title: "导入",
@@ -1258,6 +1259,7 @@ const API_EN: typeof API_ZH = {
     empty: "Pick what to run and start; results appear here one by one. Double-click a name to open the request.",
     report: "Save report",
     reportSaved: "Report saved",
+    older: "{{count}} earlier results are not shown (the report has all of them)",
   },
   import: {
     title: "Import",
