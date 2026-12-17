@@ -140,6 +140,9 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
   const box = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const [vp, setVp] = useState({ top: 0, left: 0, width: 800, height: 400 });
+  const vpRef = useRef(vp);
+  vpRef.current = vp;
+  const viewportFrame = useRef<number | null>(null);
 
   // ---- Column layout: order, hidden and widths, by column name (survives reloads and new columns).
   const names = useMemo(() => columns.map((c) => c.name), [columns]);
@@ -234,18 +237,44 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
     if (scroll.current) scroll.current.scrollTop = 0;
   }, [resetKey]);
 
+  const range = visibleRange(vp.top, vp.height - head, rowCount, Math.max(0, vp.left - gutter), vp.width - gutter, offsets);
+  const total = offsets[offsets.length - 1];
+  const renderedRange = useRef(range);
+  renderedRange.current = range;
+  const metrics = useRef({ head, rowCount, gutter, offsets });
+  metrics.current = { head, rowCount, gutter, offsets };
+  const updateViewport = (el: HTMLDivElement) => {
+    const next = { top: el.scrollTop, left: el.scrollLeft, width: el.clientWidth, height: el.clientHeight };
+    const previous = vpRef.current;
+    const { head: currentHead, rowCount: currentRowCount, gutter: currentGutter, offsets: currentOffsets } = metrics.current;
+    const nextRange = visibleRange(next.top, next.height - currentHead, currentRowCount, Math.max(0, next.left - currentGutter), next.width - currentGutter, currentOffsets);
+    const previousRange = renderedRange.current;
+    const rangeChanged = nextRange.rows[0] !== previousRange.rows[0] || nextRange.rows[1] !== previousRange.rows[1] || nextRange.cols[0] !== previousRange.cols[0] || nextRange.cols[1] !== previousRange.cols[1];
+    const sizeChanged = next.width !== previous.width || next.height !== previous.height;
+    if (!rangeChanged && !sizeChanged) return;
+    vpRef.current = next;
+    setVp(next);
+  };
+
   useEffect(() => {
     const el = scroll.current;
     if (!el) return;
-    const update = () => setVp({ top: el.scrollTop, left: el.scrollLeft, width: el.clientWidth, height: el.clientHeight });
-    update();
-    const ro = new ResizeObserver(update);
+    const schedule = () => {
+      if (viewportFrame.current !== null) return;
+      viewportFrame.current = requestAnimationFrame(() => {
+        viewportFrame.current = null;
+        updateViewport(el);
+      });
+    };
+    updateViewport(el);
+    const ro = new ResizeObserver(schedule);
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      ro.disconnect();
+      if (viewportFrame.current !== null) cancelAnimationFrame(viewportFrame.current);
+      viewportFrame.current = null;
+    };
   }, []);
-
-  const range = visibleRange(vp.top, vp.height - head, rowCount, Math.max(0, vp.left - gutter), vp.width - gutter, offsets);
-  const total = offsets[offsets.length - 1];
 
   const scrollIntoView = (p: CellPos) => {
     const el = scroll.current;
@@ -798,7 +827,11 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
       }} onScroll={(e) => {
         const el = e.currentTarget;
         if (card) hideCard(0);
-        setVp({ top: el.scrollTop, left: el.scrollLeft, width: el.clientWidth, height: el.clientHeight });
+        if (viewportFrame.current !== null) return;
+        viewportFrame.current = requestAnimationFrame(() => {
+          viewportFrame.current = null;
+          updateViewport(el);
+        });
       }}>
         <div className="db-grid-canvas" style={{ height: head + rowCount * ROW_HEIGHT, width: total + gutter }}>
           <div className="db-head" style={{ width: total + gutter, height: head }}>
