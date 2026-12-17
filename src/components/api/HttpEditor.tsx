@@ -7,7 +7,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { GraphQLSchema } from "graphql";
-import { AlertTriangle, BookOpen, Code2, Copy, Globe, Loader2, RadioTower, RotateCw, Save, Send, Square, Trash2 } from "lucide-react";
+import { AlertTriangle, BookOpen, Code2, Copy, FolderInput, Globe, Loader2, RadioTower, RotateCw, Save, Send, Square, Trash2 } from "lucide-react";
 import { apiBackend } from "../../services/apiBackend";
 import { backend } from "../../services/backend";
 import { authKind, inheritedAuth, type AuthKind, type AuthLevel } from "../../utils/apiAuth";
@@ -442,6 +442,11 @@ export const HttpEditor: React.FC<RequestEditorProps> = ({ tabId, path, kind, vi
           <button type="button" className="btn-ghost btn-sm" title={t("api.code.copyCurl")} onClick={() => void copyCurl()}>
             <Copy size={13} />
           </button>
+          {pane.showCopyTo && (
+            <button type="button" className="btn-ghost btn-sm" title={t("api.more.copy.menu")} onClick={() => pane.showCopyTo?.(path, d.doc ?? undefined)}>
+              <FolderInput size={13} />
+            </button>
+          )}
           <button type="button" className="btn-ghost btn-sm" title={t("api.code.generate")} onClick={() => pane.showCode(path, d.doc ?? undefined)}>
             <Code2 size={13} />
           </button>
