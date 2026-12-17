@@ -97,10 +97,10 @@ struct Resolved {
     settings: Value,
 }
 
-async fn resolve(app: &AppHandle, ctx: &AppContext, args: &StreamArgs, kind: &str) -> Result<Resolved, String> {
+async fn resolve(app: &AppHandle, ctx: &AppContext, instance_id: &str, args: &StreamArgs, kind: &str) -> Result<Resolved, String> {
     let s = ctx.apis.by_root(&args.root).map_err(err)?;
     let item_ctx = nexterm_api::run::item_context(&s.collection, &args.path, args.item.clone()).map_err(|e| format!("{e:#}"))?;
-    let (base, _) = base_scopes(&s, args.environment.as_deref());
+    let (base, chain) = base_scopes(&s, args.environment.as_deref());
     let scopes = nexterm_api::prepare::scopes(&item_ctx, &base);
     let vars = scopes.combined();
     let mut interp = Interpolator::from_value(vars.clone());
@@ -145,9 +145,13 @@ async fn resolve(app: &AppHandle, ctx: &AppContext, args: &StreamArgs, kind: &st
         let http_url = url.replacen("ws://", "http://", 1).replacen("wss://", "https://", 1).replacen("grpcs://", "https://", 1).replacen("grpc://", "http://", 1);
         let http_url = if http_url.contains("://") { http_url } else { format!("http://{http_url}") };
         let mut req = OutgoingRequest { method: "GET".into(), url: http_url.clone(), headers: headers.clone(), body: RequestBody::Empty };
+        // Token requests (OAuth 2) go out like the request itself: through the pane's route, with
+        // the collection's TLS settings and cookies.
         let sink: Arc<dyn TerminalSink> = Arc::new(TauriSink { app: app.clone() });
-        let _ = sink; // the connector of the pane is only needed for OAuth 2 token requests
-        let client = ClientConfig::new(Arc::new(nexterm_api::net::DirectConnector::default()));
+        let connector = ctx.apis.connector(instance_id, sink).await.map_err(|e| format!("无法建立网络路由：{e:#}"))?;
+        let mut client = ClientConfig::new(connector);
+        client.cookies = Some(Arc::clone(&s.cookies));
+        tls_setup(&s, &chain, &scopes, &mut client).map_err(|e| format!("{e:#}"))?;
         let hooks = auth_hooks(app, &s);
         let cx = nexterm_api::auth::AuthContext { client: &client, oauth2: hooks.oauth2.as_ref(), interactive: hooks.interactive.as_deref(), collection_dir: Some(s.collection.root()) };
         nexterm_api::auth::apply_detailed(&auth, &mut req, &cx).await.map_err(|e| format!("认证失败：{e:#}"))?;
@@ -203,7 +207,7 @@ fn proto_sources(r: &Resolved) -> Option<(Vec<std::path::PathBuf>, Vec<std::path
 /// The services and methods of the request's server (reflection) or `.proto` files.
 #[tauri::command]
 pub async fn api_grpc_describe(app: AppHandle, ctx: State<'_, AppContext>, instance_id: String, args: StreamArgs, source: Option<String>) -> Result<GrpcDescription, String> {
-    let r = resolve(&app, &ctx, &args, "grpc").await?;
+    let r = resolve(&app, &ctx, &instance_id, &args, "grpc").await?;
     let use_proto = match source.as_deref() {
         Some("proto") => true,
         Some("reflection") => false,
@@ -271,7 +275,7 @@ pub async fn api_grpc_start(app: AppHandle, ctx: State<'_, AppContext>, instance
 
 /// Resolves the request and opens the call: the call and the variables later messages use.
 async fn grpc_open(app: &AppHandle, ctx: State<'_, AppContext>, instance_id: &str, args: &StreamArgs) -> Result<(grpc::GrpcCall, Value), String> {
-    let r = resolve(app, &ctx, args, "grpc").await?;
+    let r = resolve(app, &ctx, instance_id, args, "grpc").await?;
     let url = r.block.get("url").and_then(Value::as_str).unwrap_or("").to_string();
     let method = r.block.get("method").and_then(Value::as_str).unwrap_or("").to_string();
     if method.trim().is_empty() {
@@ -362,7 +366,7 @@ pub async fn api_ws_connect(app: AppHandle, ctx: State<'_, AppContext>, instance
 /// Resolves the request and completes the handshake: the connection and the variables later
 /// messages use.
 async fn ws_open(app: &AppHandle, ctx: &AppContext, instance_id: &str, args: &StreamArgs) -> Result<(ws::WsConnection, Value), String> {
-    let r = resolve(app, ctx, args, "websocket").await?;
+    let r = resolve(app, ctx, instance_id, args, "websocket").await?;
     let url = r.block.get("url").and_then(Value::as_str).unwrap_or("").to_string();
     let parsed = ws::normalize_url(&url).map_err(|e| format!("{e:#}"))?;
     let host = parsed.host_str().unwrap_or("").to_string();
