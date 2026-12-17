@@ -10,14 +10,13 @@
 //! - `nexterm.exe mcp` is a stdio bridge for MCP clients ([`run_bridge`]): it answers
 //!   `initialize` / `tools/list` itself and forwards `tools/call` to the running app, so the
 //!   client config never changes when the port does.
-//! - Command output is read in the backend (term_capture.rs, OSC 133), the screen from the
-//!   pane's xterm.js via an event round trip (`mcp-read-screen` / `mcp_screen_reply`).
+//! - Command output is read in the backend (term_capture.rs, OSC 133). Screens come from
+//!   the pane's backend terminal grid, or from its xterm.js without history (screen.rs).
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::mpsc as std_mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -29,6 +28,9 @@ use crate::mcp_desktop::ToolOutput;
 use crate::term_capture::{clip, is_terminal_reply, plain_text, CaptureMode, SharedCapture};
 
 mod rdp_output;
+mod screen;
+pub use screen::{screen_reply, ScreenSnapshot};
+use screen::{read_screen, screen_after_input};
 
 const SERVER_NAME: &str = "nexterm";
 const ENDPOINT_FILE: &str = "mcp-endpoint.json";
@@ -37,7 +39,6 @@ const DEFAULT_PROTOCOL: &str = "2025-06-18";
 const POLL: Duration = Duration::from_millis(50);
 /// run_command: no OSC 133 C and no output for this long = the shell did not start it.
 const NOT_STARTED_QUIET: Duration = Duration::from_secs(3);
-const SCREEN_TIMEOUT: Duration = Duration::from_secs(3);
 /// Output returned to the model: head + tail characters.
 const OUT_HEAD: usize = 4_000;
 const OUT_TAIL: usize = 26_000;
@@ -407,53 +408,6 @@ pub(crate) fn control_error(id: &str) -> Option<String> {
     }
 }
 
-// ---------------------------------------------------------------- screen round trip
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ScreenSnapshot {
-    pub text: String,
-    pub cols: u32,
-    pub rows: u32,
-    pub cursor_x: u32,
-    pub cursor_y: u32,
-    pub alternate: bool,
-}
-
-fn pending_screens() -> &'static Mutex<HashMap<String, std_mpsc::Sender<ScreenSnapshot>>> {
-    static P: OnceLock<Mutex<HashMap<String, std_mpsc::Sender<ScreenSnapshot>>>> = OnceLock::new();
-    P.get_or_init(Default::default)
-}
-
-/// The window showing the pane answers an `mcp-read-screen` event.
-pub fn screen_reply(request_id: &str, snapshot: ScreenSnapshot) {
-    if let Some(tx) = lock(pending_screens()).remove(request_id) {
-        let _ = tx.send(snapshot);
-    }
-}
-
-fn read_screen(app: &AppHandle, id: &str, scrollback: u32) -> Result<ScreenSnapshot, String> {
-    let request_id = uuid::Uuid::new_v4().to_string();
-    let (tx, rx) = std_mpsc::channel();
-    lock(pending_screens()).insert(request_id.clone(), tx);
-    let _ = app.emit("mcp-read-screen", json!({ "requestId": request_id, "instanceId": id, "scrollback": scrollback }));
-    let got = rx.recv_timeout(SCREEN_TIMEOUT);
-    lock(pending_screens()).remove(&request_id);
-    got.map_err(|_| "读取屏幕超时（窗格所在窗口没有响应）".to_string())
-}
-
-fn format_screen(s: &ScreenSnapshot) -> String {
-    format!(
-        "[屏幕 {}x{}，光标在第 {} 行第 {} 列{}]\n{}",
-        s.cols,
-        s.rows,
-        s.cursor_y + 1,
-        s.cursor_x + 1,
-        if s.alternate { "，全屏程序（备用屏幕）" } else { "" },
-        s.text.trim_end()
-    )
-}
-
 // ---------------------------------------------------------------- JSON-RPC
 
 fn rpc_result(id: &Value, result: Value) -> Value {
@@ -528,7 +482,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "read_screen",
-            "description": "读取窗格当前屏幕的文本（可附带回滚区），以及光标位置、是否在全屏程序中。",
+            "description": "读取活动终端当前屏幕的文本（可附带此前的回滚行），以及光标位置、是否在全屏程序中。用户手动向上滚动不会改变读取范围，也不会被此调用滚回底部。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1078,7 +1032,7 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
     match name {
         "read_screen" => {
             let scrollback = arg_u64(args, "scrollback", 0, 2000) as u32;
-            read_screen(app, &pane, scrollback).map(|s| format_screen(&s))
+            read_screen(app, &pane, scrollback)
         }
         "run_command" => {
             let command = arg_str(args, "command").unwrap_or("").trim().to_string();
@@ -1127,9 +1081,7 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
             let outcome = poll(&pane, &cap, wait, |c, now| c.quiet_for(now) >= Duration::from_millis(300));
             conns.disarm_capture(&pane, &cap);
             outcome?;
-            // Let the pane's xterm.js parse what just arrived.
-            std::thread::sleep(Duration::from_millis(80));
-            read_screen(app, &pane, 0).map(|s| format_screen(&s))
+            screen_after_input(app, &pane, "按键")
         }
         "wait_for" => {
             let text = arg_str(args, "text").filter(|t| !t.is_empty()).map(str::to_string);
@@ -1726,14 +1678,13 @@ fn run_plain(
     let outcome = poll(pane, &cap, timeout, |c, now| c.last_output.is_some() && c.quiet_for(now) >= Duration::from_millis(1500));
     conns.disarm_capture(pane, &cap);
     let finished = outcome?;
-    std::thread::sleep(Duration::from_millis(80));
-    let screen = read_screen(app, pane, 0)?;
+    let screen = screen_after_input(app, pane, "命令")?;
     let note = if finished {
         "该窗格没有 Shell 集成，无法得知命令是否结束和退出码。以下是输出安静 1.5 秒后的屏幕："
     } else {
         "该窗格没有 Shell 集成；等待超时时输出仍在继续，命令可能还在运行。当前屏幕："
     };
-    Ok(format!("{note}\n{}", format_screen(&screen)))
+    Ok(format!("{note}\n{screen}"))
 }
 
 /// `["<Esc>", ":wq", "<Enter>"]` -> bytes. `<...>` elements are key names; others are text.

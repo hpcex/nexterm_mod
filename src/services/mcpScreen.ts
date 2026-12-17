@@ -4,7 +4,7 @@ import { backend } from "./backend";
 
 /**
  * Answers the MCP `read_screen` tool: the backend emits `mcp-read-screen` to every window,
- * and the one showing the pane replies with its xterm.js screen as text.
+ * and the one showing the pane replies after xterm.js has parsed its queued output.
  */
 
 const terminals = new Map<string, Terminal>();
@@ -12,11 +12,11 @@ const terminals = new Map<string, Terminal>();
 const commandHooks = new Map<string, (command: string) => void>();
 let installed = false;
 
-/** Screen text of `term`: the visible rows plus `scrollback` rows above them. */
+/** The active terminal screen plus preceding rows, independent of UI scrolling. */
 export function screenSnapshot(term: Terminal, scrollback: number): McpScreenSnapshot {
   const buf = term.buffer.active;
-  const top = Math.max(0, buf.viewportY - Math.max(0, scrollback));
-  const end = buf.viewportY + term.rows;
+  const top = Math.max(0, buf.baseY - Math.max(0, scrollback));
+  const end = buf.baseY + term.rows;
   const lines: string[] = [];
   for (let y = top; y < end; y++) {
     const line = buf.getLine(y);
@@ -33,8 +33,7 @@ export function screenSnapshot(term: Terminal, scrollback: number): McpScreenSna
     rows: term.rows,
     // xterm parks the cursor one past the last column while a wrap is pending.
     cursorX: Math.min(buf.cursorX, term.cols - 1),
-    // Relative to the visible screen, which is what the agent sees.
-    cursorY: buf.baseY + buf.cursorY - buf.viewportY,
+    cursorY: buf.cursorY,
     alternate: buf.type === "alternate",
   };
 }
@@ -47,7 +46,12 @@ export function registerMcpScreen(paneId: string, term: Terminal, onCommand: (co
     installed = true;
     void backend.onMcpReadScreen(({ requestId, instanceId, scrollback }) => {
       const t = terminals.get(instanceId);
-      if (t) void backend.mcpScreenReply(requestId, screenSnapshot(t, scrollback));
+      // An empty write is a barrier in xterm's parser queue. A render frame is
+      // not needed, so covered or minimized windows can answer with current data.
+      // Recheck registration in case the pane moved while output was parsing.
+      if (t) t.write("", () => {
+        if (terminals.get(instanceId) === t) void backend.mcpScreenReply(requestId, screenSnapshot(t, scrollback));
+      });
     });
     // Every window gets the event; only the one showing the pane has a hook for it.
     void backend.onMcpCommand(({ instanceId, command }) => commandHooks.get(instanceId)?.(command));
