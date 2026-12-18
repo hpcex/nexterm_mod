@@ -6,6 +6,7 @@ import type { ApiHistoryDetail, ApiHistoryEntry, ApiItemKind, ApiRunnerItem, Api
 import type { CollectionData, HarEntryInput } from "./apiExport/types";
 import type { ImportedItem } from "./apiImport/types";
 import { isObject, setIn, type Json } from "./apiJson";
+import { folderChain } from "./apiTree";
 import { paramsFromUrl } from "./apiUrl";
 
 // ---- drafts
@@ -186,11 +187,13 @@ export async function collectionData(
   read: (path: string) => Promise<Json | null>
 ): Promise<{ data: CollectionData; skipped: string[] }> {
   const skipped: string[] = [];
-  const safeRead = async (path: string) => {
+  const safeRead = async (path: string, optional = false) => {
     try {
-      return await read(path);
+      const doc = await read(path);
+      if (!doc && !optional) skipped.push(path);
+      return doc;
     } catch {
-      skipped.push(path);
+      if (!optional) skipped.push(path);
       return null;
     }
   };
@@ -198,7 +201,7 @@ export async function collectionData(
     const out: ImportedItem[] = [];
     for (const c of n.children ?? []) {
       if (c.kind === "folder") {
-        const folder = await safeRead(`${c.path}/folder.yml`);
+        const folder = await safeRead(`${c.path}/folder.yml`, true);
         out.push({ kind: "folder", name: c.name, folder: folder ?? undefined, items: await items(c) });
       } else if (c.kind === "http" || c.kind === "graphql" || c.kind === "grpc" || c.kind === "websocket") {
         const json = await safeRead(c.path);
@@ -208,12 +211,18 @@ export async function collectionData(
     return out;
   };
   const root = (await safeRead("opencollection.yml")) ?? {};
+  // A folder exported on its own needs the defaults of every folder up to and including it.
+  const ancestors: Json[] = [];
+  for (const path of folderChain(`${tree.path}/folder.yml`)) {
+    const folder = await safeRead(`${path}/folder.yml`, true);
+    if (folder) ancestors.push(folder);
+  }
   const envs: CollectionData["environments"] = [];
   for (const e of environments) {
     const json = await safeRead(e.path);
     if (json) envs.push({ name: e.name, json });
   }
-  return { data: { name, root, items: await items(tree), environments: envs }, skipped };
+  return { data: { name, root, items: await items(tree), environments: envs, ...(ancestors.length ? { ancestors } : {}) }, skipped };
 }
 
 /**
