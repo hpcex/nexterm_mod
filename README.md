@@ -5,7 +5,7 @@
 <h1 align="center">Nexterm</h1>
 
 <p align="center">
-  A high-performance Windows terminal and remote client. Work with SSH, local shells, serial devices, databases, remote files and remote desktops in one app.
+  A high-performance Windows terminal and remote client. Work with SSH, local shells, serial devices, databases, APIs, remote files and remote desktops in one app.
 </p>
 
 <p align="center">
@@ -33,10 +33,15 @@
 
 - **Terminals and remote desktops**. SSH, WSL, PowerShell, CMD, serial, Telnet, raw TCP, ADB, RDP and VNC in the same workspace, with nested panes, session search, quick commands and port forwarding.
 - **Database work**. SQL editing, table browsing and editing, visual filters, import/export, Redis keys, MongoDB documents, TLS, proxies and SSH jump hosts.
+- **[Test APIs](https://rty813.github.io/nexterm/en/guide/api)** over HTTP, GraphQL, WebSocket and gRPC. Switch environments, reach private endpoints through SSH and exchange requests with Reqable.
 - **Remote files**. SFTP, SCP, FTP, FTPS, WebDAV and S3 with an Explorer-style file manager, previews, concurrent transfers and local editing with automatic upload on save.
 - **Agents and MCP**. Find Claude Code, Codex, Antigravity CLI and OpenCode conversations by project, and review tasks across windows. The built-in MCP server provides approval-based access to terminals, files, databases and remote desktops. See the [guide](https://rty813.github.io/nexterm/en/guide/mcp#agent-workbench).
 - **Remote access**. Remote Nodes, a self-hosted relay, end-to-end encrypted browser and phone access, and one-off session sharing.
 - **History and extensions**. Full scrollback with whole-history search, migration from other terminal clients, themes, synchronized settings and experimental plugins.
+
+<p align="center">
+  <a href="https://rty813.github.io/nexterm/en/guide/api"><img src="website/public/media/api/workspace-en.png" alt="API session showing a JSON order request sent through SSH to staging and its 201 Created response side by side" width="920" /></a>
+</p>
 
 ## Start here
 
@@ -60,6 +65,7 @@ wsl
 ssh user@example.com
 ssh user@example.com:2222
 rdp://desktop.example.com
+https://example.com/
 ```
 
 Use the welcome screen's **Import** action to bring in sessions from WindTerm, Xshell, MobaXterm, SecureCRT, FinalShell and `~/.ssh/config`.

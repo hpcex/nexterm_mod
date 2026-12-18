@@ -16,7 +16,7 @@ const guide = (name: string | { zh: string; en: string }) => {
   return withBase((en.value ? '/en' : '') + '/guide/' + path)
 }
 const image = (name: string) =>
-  withBase('/media/' + name + (name.startsWith('agents/') ? '-' + locale.value + '.png' : '.jpg'))
+  withBase('/media/' + (name.includes('{lang}') ? name.replace('{lang}', locale.value) : name + '.jpg'))
 const background = {
   '--morning': 'url(' + withBase('/media/morning.png') + ')',
   '--evening': 'url(' + withBase('/media/evening.png') + ')'
@@ -185,11 +185,11 @@ onBeforeUnmount(() => {
         <h1 id="heading">Nexterm</h1>
         <p v-if="en">
           An open-source Windows terminal for SSH, serial ports, ADB and local shells. Edit remote files,
-          query databases and open remote desktops from one workspace.
+          query databases, test APIs and open remote desktops from one workspace.
         </p>
         <p v-else>
           一款开源的 Windows 终端，<wbr /><span>支持 SSH、串口、ADB 和本地 Shell。</span><br /><span
-            >编辑远程文件、查数据库、连接远程桌面，在一个工作区里完成日常操作。</span
+            >在同一个工作区编辑远程文件、查数据库、调试 API、连接远程桌面。</span
           >
         </p>
         <div class="actions">
@@ -336,7 +336,7 @@ onBeforeUnmount(() => {
       <section id="more" class="section wrap" aria-labelledby="more-title">
         <h2 id="more-title">{{ en ? 'More features' : '更多功能' }}</h2>
         <div class="grid">
-          <article v-for="f in features" :key="f.image" class="feature">
+          <article v-for="f in features" :key="f.image" class="feature" :class="{ 'feature-wide': f.guide === 'api' }">
             <button
               class="thumb"
               @click="zoom(f.image, f[locale][0])"
@@ -350,10 +350,12 @@ onBeforeUnmount(() => {
               />
               <span class="zoom"><Icon name="zoom" /></span>
             </button>
-            <h3>
-              <a :href="guide(f.guide)">{{ f[locale][0] }} <Icon name="arrow" /></a>
-            </h3>
-            <p>{{ f[locale][1] }}</p>
+            <div>
+              <h3>
+                <a :href="guide(f.guide)">{{ f[locale][0] }} <Icon name="arrow" /></a>
+              </h3>
+              <p>{{ f[locale][1] }}</p>
+            </div>
           </article>
         </div>
       </section>

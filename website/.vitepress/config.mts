@@ -49,7 +49,7 @@ export default defineConfig({
       label: '简体中文',
       lang: 'zh-CN',
       description:
-        'Nexterm 是一款开源的 Windows 终端，支持 SSH、串口、ADB 和本地 Shell，内置远程桌面、文件管理器和数据库客户端。',
+        'Nexterm 是一款开源的 Windows 终端，支持 SSH、串口、ADB 和本地 Shell，内置远程桌面、文件管理器、数据库客户端和 API 调试工具。',
       themeConfig: {
         nav: [
           { text: '首页', link: '/' },
@@ -72,6 +72,7 @@ export default defineConfig({
                   { text: '服务器资源监控', link: '/guide/server-monitor' },
                   { text: '文件管理', link: '/guide/file-manager' },
                   { text: '数据库客户端', link: '/guide/database' },
+                  { text: 'API 调试', link: '/guide/api' },
                   { text: 'Android 设备', link: '/guide/adb' }
                 ]
               },
@@ -112,6 +113,7 @@ export default defineConfig({
                 { text: '服务器资源监控', link: '/guide/server-monitor' },
                 { text: '文件管理', link: '/guide/file-manager' },
                 { text: '数据库客户端', link: '/guide/database' },
+                { text: 'API 调试', link: '/guide/api' },
                 { text: 'Android 设备 (ADB)', link: '/guide/adb' }
               ]
             },
@@ -159,7 +161,7 @@ export default defineConfig({
       lang: 'en-US',
       link: '/en/',
       description:
-        'Nexterm is an open-source Windows terminal for SSH, serial ports, ADB and local shells, with remote desktops, file management and a database client.',
+        'Nexterm is an open-source Windows terminal for SSH, serial ports, ADB and local shells, with remote desktops, file management, database access and API testing.',
       themeConfig: {
         nav: [
           { text: 'Home', link: '/en/' },
@@ -182,6 +184,7 @@ export default defineConfig({
                   { text: 'Server monitoring', link: '/en/guide/server-monitor' },
                   { text: 'File management', link: '/en/guide/file-manager' },
                   { text: 'Databases', link: '/en/guide/database' },
+                  { text: 'API testing', link: '/en/guide/api' },
                   { text: 'Android devices', link: '/en/guide/adb' }
                 ]
               },
@@ -222,6 +225,7 @@ export default defineConfig({
                 { text: 'Server monitoring', link: '/en/guide/server-monitor' },
                 { text: 'File management', link: '/en/guide/file-manager' },
                 { text: 'Databases', link: '/en/guide/database' },
+                { text: 'API testing', link: '/en/guide/api' },
                 { text: 'Android devices (ADB)', link: '/en/guide/adb' }
               ]
             },

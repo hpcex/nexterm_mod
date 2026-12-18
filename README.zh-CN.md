@@ -5,7 +5,7 @@
 <h1 align="center">Nexterm</h1>
 
 <p align="center">
-  高性能的 Windows 终端与远程客户端。支持 SSH、本地 Shell、串口、数据库、远程文件和远程桌面，常用的连接与操作都能在一个应用里完成。
+  高性能的 Windows 终端与远程客户端。支持 SSH、本地 Shell、串口、数据库、API 调试、远程文件和远程桌面。
 </p>
 
 <p align="center">
@@ -33,10 +33,15 @@
 
 - **终端与远程桌面**：SSH、WSL、PowerShell、CMD、串口、Telnet、Raw TCP、ADB、RDP 和 VNC 共用一个工作区，支持嵌套分屏、会话搜索、快捷命令和端口转发。
 - **数据库工作流**：SQL 编辑、表浏览与编辑、可视化筛选、导入导出、Redis 键管理、MongoDB 文档、TLS、代理和 SSH 跳板机。
+- **[API 调试](https://rty813.github.io/nexterm/guide/api)** 支持 HTTP、GraphQL、WebSocket 和 gRPC。在同一会话里切换环境、经由 SSH 访问内网接口，也可以导入和导出 Reqable 请求。
 - **远程文件**：SFTP、SCP、FTP、FTPS、WebDAV 和 S3，提供资源管理器式文件管理器、预览、并发传输，以及本地编辑后自动回传。
 - **Agent 与 MCP** 支持按项目查找 Claude Code、Codex、Antigravity CLI 和 OpenCode 会话，并集中查看跨窗口任务。内置 MCP 服务器可在审批后操作终端、文件、数据库和远程桌面，详见[使用指南](https://rty813.github.io/nexterm/guide/mcp#agent-工作台)。
 - **远程访问**：远程节点、自建中继、端到端加密的手机 / 浏览器访问，以及一次性会话分享。
 - **历史与扩展**：完整终端回滚和全历史搜索，支持从其他终端迁移、主题、自定义同步设置和实验性插件。
+
+<p align="center">
+  <a href="https://rty813.github.io/nexterm/guide/api"><img src="website/public/media/api/workspace-zh.png" alt="API 调试示例，在测试环境经由 SSH 创建订单，左右对照 JSON 请求与 201 Created 响应" width="920" /></a>
+</p>
 
 ## 从这里开始
 
@@ -60,6 +65,7 @@ wsl
 ssh user@example.com
 ssh user@example.com:2222
 rdp://desktop.example.com
+https://example.com/
 ```
 
 如果已有 WindTerm、Xshell、MobaXterm、SecureCRT、FinalShell 或 `~/.ssh/config` 中的会话，可以在欢迎页点击 **导入**。

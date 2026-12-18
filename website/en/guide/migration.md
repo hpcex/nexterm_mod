@@ -26,6 +26,10 @@ SecureCRT normally keeps its configuration in `%APPDATA%\VanDyke\Config`. When i
 
 Open an imported [database connection](/en/guide/database) and check the server address and default database.
 
+## API clients
+
+Open an [API session](/en/guide/api#import-export) and choose **Import** in its toolbar. Pick a Reqable, Postman or OpenAPI file and preview the requests and folders before importing.
+
 ## Sync and backup
 
 Sync sessions, quick commands, themes, settings, command history and the plugin list through S3-compatible storage, WebDAV, GitHub Gist or a local or network folder. The sync location, log directory, remote access switch and read-only preference stay on the PC. The relay address and host token sync with settings. Backups and uploads containing saved sessions or credentials require an encryption password.

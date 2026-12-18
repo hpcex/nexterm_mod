@@ -35,6 +35,7 @@ If you already have sessions in WindTerm, Xshell or another client, choose **Imp
 | Edit a remote file on your PC | Press `Ctrl+Shift+O` for the [file browser](/en/guide/file-manager). |
 | Find an earlier log entry | Press `Ctrl+Shift+F` to [search scrollback](/en/guide/performance). |
 | Check Linux processes or containers | Open [Server Resources](/en/guide/server-monitor) above the SSH pane. |
+| Test a private API | Select an existing SSH session in the [API toolbar](/en/guide/api) to route requests through it. |
 | View several sessions together | [Split the workspace](/en/guide/workspace). |
 | Use an existing session with Claude Code or Codex | [Set up MCP](/en/guide/mcp). |
 
