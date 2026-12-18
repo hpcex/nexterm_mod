@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { apiUxResources } from "../i18n.apiUx";
+import { actionForCombo, requestTabShortcut, resolveKeymap } from "../utils/actions";
 import type { ApiTreeNode } from "../types/api";
 import {
   activeAfterClose,
+  ClosedRequests,
   clampSplit,
   cleanRequestSettings,
   draftChanged,
@@ -18,6 +20,7 @@ import {
   putDraft,
   removeDraft,
   requestDisplayName,
+  requestIdsToClose,
   requestSettingsArg,
   restoreTabs,
   rootKey,
@@ -167,6 +170,83 @@ describe("pane shortcuts", () => {
     expect(shortcutOf(key("s", { ctrlKey: true, altKey: true }))).toBeNull();
     expect(shortcutOf(key("Enter", { ctrlKey: true, shiftKey: true }))).toBeNull();
     expect(shortcutOf(key("a", { ctrlKey: true }))).toBeNull();
+  });
+
+  it("gives request shortcuts priority over the two global defaults in API panes", () => {
+    const keymap = resolveKeymap(undefined);
+    expect(actionForCombo(keymap, "Ctrl+Shift+W")).toBe("tab.close");
+    expect(actionForCombo(keymap, "Ctrl+Shift+T")).toBe("tab.newShell");
+    expect(shortcutOf(key("w", { ctrlKey: true }))).toBe("close");
+    expect(shortcutOf(key("W", { ctrlKey: true }))).toBe("close");
+    expect(shortcutOf(key("w", { metaKey: true }))).toBe("close");
+    for (const [k, action] of [["W", "closeRequests"], ["t", "reopenRequest"]]) {
+      const event = key(k, { ctrlKey: true, shiftKey: true });
+      expect(requestTabShortcut(event)).toBe(action);
+      expect(shortcutOf(event)).toBe(action);
+      expect(shortcutOf({ ...event, altKey: true })).toBeNull();
+      expect(shortcutOf({ ...event, ctrlKey: false })).toBeNull();
+    }
+    expect(shortcutOf({ ...key("Ц", { ctrlKey: true, shiftKey: true }), code: "KeyW" })).toBe("closeRequests");
+    expect(shortcutOf(key("w", { ctrlKey: true, altKey: true }))).toBeNull();
+    expect(shortcutOf(key("w"))).toBeNull();
+  });
+
+  it("creates an HTTP request with Ctrl+T and reserves Shift for reopening", () => {
+    const create = key("t", { ctrlKey: true });
+    expect(requestTabShortcut(create)).toBe("newRequest");
+    expect(shortcutOf(create)).toBe("newRequest");
+    expect(shortcutOf({ ...create, key: "T" })).toBe("newRequest");
+    expect(shortcutOf({ ...create, shiftKey: true })).toBe("reopenRequest");
+    expect(shortcutOf({ ...create, altKey: true })).toBeNull();
+    expect(shortcutOf(key("t"))).toBeNull();
+  });
+});
+
+describe("request tab closing and reopening", () => {
+  const tree: ApiTreeNode = { kind: "folder", path: "", name: "api", children: [
+    { kind: "http", path: "one.yml", name: "One" },
+    { kind: "websocket", path: "two.yml", name: "Two" },
+  ] };
+
+  it("closes only requests, even with tools open", () => {
+    const tools = [{ id: "env", kind: "environments" }, { id: "h", kind: "history" }];
+    expect(requestIdsToClose([{ id: "a", kind: "request" }, ...tools, { id: "b", kind: "request" }])).toEqual(["a", "b"]);
+    expect(requestIdsToClose(tools)).toEqual([]);
+    expect(requestIdsToClose([])).toEqual([]);
+  });
+
+  it("restores the newest tab first, skips stale and open files, and keeps each pane separate", () => {
+    const closed = new ClosedRequests();
+    closed.remember("one.yml", 0);
+    closed.remember("two.yml", 1);
+    closed.remember("gone.yml", 2);
+    expect(new ClosedRequests().take(tree, new Set())).toBeNull();
+    expect(closed.take(tree, new Set())).toMatchObject({ index: 1, node: { kind: "websocket", path: "two.yml" } });
+    expect(closed.take(tree, new Set(["one.yml"]))).toBeNull();
+    expect(closed.empty).toBe(true);
+  });
+
+  it("follows moves, forgets deleted paths, and only keeps the last close per file", () => {
+    const closed = new ClosedRequests();
+    closed.remember("old/one.yml", 0);
+    closed.move("old/one.yml", "one.yml");
+    closed.remember("two.yml", 1);
+    closed.remember("two.yml", 2);
+    expect(closed.take(tree, new Set())?.index).toBe(2);
+    expect(closed.take(tree, new Set())?.node?.path).toBe("one.yml");
+    closed.remember("one.yml", 1);
+    closed.remove("one.yml");
+    expect(closed.take(tree, new Set())).toBeNull();
+  });
+
+  it("keeps a draft distinct from a file with the same name and follows its parent", () => {
+    const closed = new ClosedRequests();
+    const d = makeDraft("draft", "graphql", "old", "one", [], { graphql: { url: "https://example.com" } });
+    closed.remember(d.path, 1, d);
+    closed.move("old", "new");
+    const back = closed.take(tree, new Set([d.path]));
+    expect(back?.draft).toEqual({ ...d, parent: "new" });
+    expect(closed.empty).toBe(true);
   });
 });
 

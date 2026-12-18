@@ -445,6 +445,7 @@ export const SplitWorkspace: React.FC<SplitWorkspaceProps> = ({
                     isActive={visible && slot.group.id === activeGroupId}
                     extras={extras}
                     onActivate={onActivatePane}
+                    onClosePane={onClosePane}
                     onReconnectPane={(id) => onReconnectPane(id)}
                   />
                 </DbPaneBoundary>

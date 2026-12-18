@@ -84,7 +84,7 @@ export const ApiTabStrip: React.FC<{
         {edges.overflow && arrow(false)}
       </div>
       {onNew && (
-        <button type="button" className="btn-ghost btn-xs db-tab-new" title={t("api.tree.newHttp")} aria-label={t("api.tree.newHttp")} onClick={onNew}>
+        <button type="button" className="btn-ghost btn-xs db-tab-new" title={`${t("api.tree.newHttp")} (Ctrl+T)`} aria-label={t("api.tree.newHttp")} aria-keyshortcuts="Control+T" onClick={onNew}>
           <Plus size={13} />
         </button>
       )}

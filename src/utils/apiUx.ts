@@ -4,7 +4,8 @@
 import type { ApiItemKind, ApiRequestProxy, ApiRequestSettings, ApiTreeNode } from "../types/api";
 import { isObject, type Json } from "./apiJson";
 import { parseRequestProxy } from "./apiProxy";
-import { findNode } from "./apiTree";
+import { findNode, isInside, remapPath } from "./apiTree";
+import { requestTabShortcut } from "./actions";
 
 // ---- unsaved requests
 
@@ -266,14 +267,62 @@ export function activeAfterClose(tabs: readonly { id: string }[], active: string
   return "";
 }
 
+// ---- recently closed requests (one stack per open pane, never persisted)
+
+type ClosedRequest = { path: string; index: number; draft?: UnsavedDraft };
+
+export class ClosedRequests {
+  private entries: ClosedRequest[] = [];
+
+  get empty() {
+    return !this.entries.length;
+  }
+
+  remember(path: string, index: number, draft?: UnsavedDraft) {
+    if (draft && JSON.stringify(draft).length > MAX_DRAFT_BYTES) return;
+    if (!draft) this.entries = this.entries.filter((x) => x.draft || x.path !== path);
+    this.entries.push({ path, index, draft });
+    if (this.entries.length > 50) this.entries.shift();
+  }
+
+  /** Skip requests already reopened from the tree, or no longer available on disk. */
+  take(tree: ApiTreeNode, open: ReadonlySet<string>) {
+    while (this.entries.length) {
+      const entry = this.entries.pop()!;
+      if (entry.draft) return { index: entry.index, draft: entry.draft };
+      if (open.has(entry.path)) continue;
+      const node = findNode(tree, entry.path);
+      if (node && isEditableKind(node.kind)) return { index: entry.index, node };
+    }
+    return null;
+  }
+
+  move(from: string, to: string) {
+    for (const entry of this.entries) {
+      if (entry.draft) entry.draft = { ...entry.draft, parent: remapPath(entry.draft.parent, from, to) };
+      else entry.path = remapPath(entry.path, from, to);
+    }
+  }
+
+  remove(path: string) {
+    this.entries = this.entries.filter((x) => x.draft || !isInside(x.path, path));
+  }
+}
+
+/** Tool tabs stay open. Only a separate press with no requests left closes the session. */
+export function requestIdsToClose(tabs: readonly { kind: string; id: string }[]) {
+  return tabs.filter((tab) => tab.kind === "request").map((tab) => tab.id);
+}
+
 // ---- keyboard shortcuts
 
-export type PaneShortcut = "send" | "save" | "saveAs";
+export type PaneShortcut = "send" | "save" | "saveAs" | NonNullable<ReturnType<typeof requestTabShortcut>>;
 
-/** The pane shortcut of a key press: Ctrl+Enter sends, Ctrl+S saves, Ctrl+Shift+S saves as. */
-export function shortcutOf(e: { key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }): PaneShortcut | null {
+export function shortcutOf(e: Parameters<typeof requestTabShortcut>[0]): PaneShortcut | null {
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return null;
   if (e.key === "Enter") return e.shiftKey ? null : "send";
+  const tabAction = requestTabShortcut(e);
+  if (tabAction) return tabAction;
   if (e.key.toLowerCase() === "s") return e.shiftKey ? "saveAs" : "save";
   return null;
 }

@@ -15,6 +15,15 @@ To keep requests with a project, start in the session manager.
 3. Select `GET`, enter a URL and click **Send**. The response pane shows the status code, duration and response size. Open **Performance** to see how much time went into connecting and waiting for the response. Use **Exchanges** to inspect redirects and request headers.
 4. Press `Ctrl+S` to name and save the request. Use `Ctrl+Shift+S` to save a separate copy.
 
+| Shortcut | Action in an API session |
+| --- | --- |
+| `Ctrl+T` | Open a new HTTP draft and focus the URL field. |
+| `Ctrl+W` | Close the current request tab and keep the session open. |
+| `Ctrl+Shift+W` | Close all requests and keep tabs such as Environments and History open. If there are already no request tabs, close the session. |
+| `Ctrl+Shift+T` | Reopen the most recently closed request in this session. Press again to reopen earlier requests. |
+
+Nexterm prompts you to save changes for each edited request. Cancel stops the remaining tabs from closing. Reopening a saved request reads the file from disk without sending the request. Drafts that were force-closed or too large to keep cannot be restored.
+
 ## Switch environments
 
 Use **Environments** to edit variables. The dropdown beside the session name controls which environment a request uses. Select the environment there after creating it.

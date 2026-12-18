@@ -121,6 +121,16 @@ export function comboFromEvent(e: KeyboardEvent): string | null {
   return [...mods, key].join("+");
 }
 
+/** These keys belong to the active API pane, including while an editor has focus. */
+export function requestTabShortcut(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey"> & { code?: string }) {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return null;
+  // Match comboFromEvent on non-Latin keyboard layouts too.
+  const key = e.code?.startsWith("Key") ? e.code.slice(3).toLowerCase() : e.key.toLowerCase();
+  if (key === "w") return e.shiftKey ? "closeRequests" : "close";
+  if (key === "t") return e.shiftKey ? "reopenRequest" : "newRequest";
+  return null;
+}
+
 /** Effective key per action after user overrides. */
 export function resolveKeymap(overrides: Record<string, string> | undefined): Record<string, string> {
   const out: Record<string, string> = {};

@@ -5,7 +5,7 @@ import { Download, Folder, Minimize2 } from "lucide-react";
 import { applyThemeCssVars, BUILTIN_THEMES } from "./constants/themes";
 import { applyTerminalBackground } from "./services/terminalBackground";
 import { backend, currentWindowLabel, isTauriRuntime, type RemoteAuth, type RemoteTab } from "./services/backend";
-import { actionForCombo, comboFromEvent, resolveKeymap } from "./utils/actions";
+import { actionForCombo, comboFromEvent, requestTabShortcut, resolveKeymap } from "./utils/actions";
 import { terminalBus } from "./services/terminalBus";
 import { parseQuickConnectInput } from "./utils/quickConnect";
 import { apiQuickInput } from "./utils/apiLinks";
@@ -2058,12 +2058,25 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    let lastApiKey = "";
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const inXterm = Boolean(target?.closest?.(".xterm"));
       const inField = !inXterm && Boolean(target?.closest?.("input, textarea, select, [contenteditable]"));
       // Capture phase runs before DesktopPane: don't execute a local action for a remote keystroke.
       if (locked || target?.matches("[data-desktop-input]") || target?.closest(".rdp-drive-guide")) return;
+      // Let ApiPane handle request keys before the global close-session and new-shell bindings.
+      // Holding W across a session close must not then close the newly activated session.
+      if (!e.repeat) lastApiKey = "";
+      if (e.repeat && lastApiKey && e.code === lastApiKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (activeLeafRef.current?.session.protocol === "api" && requestTabShortcut(e)) {
+        lastApiKey = e.code;
+        return;
+      }
       const combo = comboFromEvent(e);
       const action = combo && actionForCombo(keymapRef.current, combo);
       if (inField) {

@@ -3,7 +3,7 @@
 // editors, environments, variables, cookies, collection / folder settings); top: environment and
 // route. The engine is the Rust crate `nexterm-api`; commands are in `services/apiBackend.ts`.
 // New requests open as unsaved tabs (kept on this computer, `utils/apiUx.ts`) and reach the
-// collection only when saved; Ctrl+Enter / Ctrl+S / Ctrl+Shift+S work anywhere in the pane.
+// collection only when saved. The pane handles shortcuts for requests and their tabs.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -44,6 +44,7 @@ import { draftName, draftRequestJson, forwardLocalUrl } from "../../utils/apiPan
 import type { Json } from "../../utils/apiJson";
 import {
   activeAfterClose,
+  ClosedRequests,
   draftChanged,
   draftsOf,
   layoutPref,
@@ -52,6 +53,7 @@ import {
   putDraft,
   removeDraft,
   requestDisplayName,
+  requestIdsToClose,
   restoreTabs,
   shortcutOf,
   UNSAVED_KEY,
@@ -96,6 +98,7 @@ export interface ApiPaneProps {
   isActive: boolean;
   extras: PaneExtras;
   onActivate: (paneId: string) => void;
+  onClosePane: (paneId: string) => void;
   onReconnectPane: (paneId: string) => void;
 }
 
@@ -165,7 +168,7 @@ function openError(e: string): { code: string; text: string } {
   return m ? { code: m[1], text: m[2] } : { code: "", text: e };
 }
 
-export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extras, onActivate, onReconnectPane }) => {
+export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extras, onActivate, onClosePane, onReconnectPane }) => {
   const { t } = useTranslation();
   const paneId = leaf.paneId;
   const session = leaf.session;
@@ -337,7 +340,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
   };
 
   // ---- tabs
-  const openTab = useCallback((req: ApiTabRequest) => {
+  const openTab = useCallback((req: ApiTabRequest, index?: number) => {
     setTabs((list) => {
       const found = list.find((x) => sameTab(x, req));
       if (found) {
@@ -349,15 +352,15 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
       }
       const id = newId();
       setActive(id);
-      return [...list, { ...req, id }];
+      const next = list.slice();
+      next.splice(index ?? list.length, 0, { ...req, id });
+      return next;
     });
   }, []);
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
-  const activeRef = useRef(active);
-  activeRef.current = active;
 
   // ---- unsaved requests: in memory, kept on this computer (by collection root) until saved
   const drafts = useRef(new Map<string, UnsavedDraft>());
@@ -477,17 +480,40 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [openTab, t]
   );
+  const [closedRequests] = useState(() => new ClosedRequests());
+  const closeInProgress = useRef(false);
+  const reopenRequest = () => {
+    if (!snapshot || closeInProgress.current) return;
+    const open = new Set(tabs.flatMap((tab) => tab.kind === "request" && !tab.draft ? [tab.path] : []));
+    const entry = closedRequests.take(snapshot.tree, open);
+    if (!entry) return;
+    if (entry.draft) {
+      const d = entry.draft;
+      const parent = findNode(snapshot.tree, d.parent)?.kind === "folder" ? d.parent : "";
+      const taken = [...allRequests(snapshot.tree).map((n) => n.path), ...[...drafts.current.values()].map((x) => x.path)];
+      const path = virtualRequestPath(parent, d.name, taken);
+      keepDraft({ ...d, parent, path, updatedAt: Date.now() });
+      openTab({ kind: "request", path, itemKind: d.kind, draft: d.id }, entry.index);
+    } else {
+      openTab({ kind: "request", path: entry.node.path, itemKind: entry.node.kind }, entry.index);
+    }
+  };
   const dirtySetters = useRef(new Map<string, (v: boolean) => void>());
-  // Both ordinary and forced closes discard only the affected local edits. Saved files stay intact.
-  const dropTabs = useCallback((ids: string[]) => {
+  // Closed files reopen from disk. Only normal closes keep an undo copy of a draft in memory.
+  const dropTabs = useCallback((ids: string[], keepUnsaved = false) => {
     const closing = new Set(ids);
     const current = tabsRef.current;
     const next = current.filter((tab) => !closing.has(tab.id));
     if (next.length === current.length) return;
-    for (const tab of current) {
+    for (const [index, tab] of current.entries()) {
       if (!closing.has(tab.id)) continue;
       dirtySetters.current.delete(tab.id);
-      if (tab.kind === "request" && tab.draft) discardDraft(tab.draft, false);
+      if (tab.kind !== "request") continue;
+      if (tab.draft) {
+        const draft = drafts.current.get(tab.draft);
+        if (draft && keepUnsaved) closedRequests.remember(tab.path, index, draft);
+        discardDraft(tab.draft, false);
+      } else closedRequests.remember(tab.path, index);
     }
     if (droppedDrafts.current.size) flushDrafts();
     // A series of ordinary closes can finish before React commits the first removal.
@@ -499,7 +525,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
       for (const id of closing) delete kept[id];
       return kept;
     });
-  }, [discardDraft, flushDrafts]);
+  }, [closedRequests, discardDraft, flushDrafts]);
 
   /** Closes a tab, asking first when it has edits; resolves to whether it was closed. */
   const closeTab = async (id: string): Promise<boolean> => {
@@ -524,7 +550,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
         if (!a.ok) return false;
       }
     }
-    dropTabs([id]);
+    dropTabs([id], true);
     return true;
   };
 
@@ -543,13 +569,31 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
     if (get) tabActions.current.set(id, get);
     else tabActions.current.delete(id);
   }, []);
+  const activeTab = tabs.find((x) => x.id === active);
+  const newRequest = snapshot && !snapshot.readOnly ? () => createDraft("http", "") : undefined;
+  const closeRequests = () => {
+    const ids = requestIdsToClose(tabsRef.current);
+    if (ids.length) void closeMany(ids);
+    else onClosePane(paneId);
+  };
   /** Runs the active tab's action for a shortcut; true when it was one. */
-  const runShortcut = (e: { key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean; target: EventTarget | null; preventDefault: () => void; stopPropagation: () => void }) => {
+  const runShortcut = (e: React.KeyboardEvent | KeyboardEvent) => {
     const which = shortcutOf(e);
     if (!which) return false;
     // Dialogs inside the pane keep their keys.
     if (e.target instanceof Element && e.target.closest(".modal-backdrop")) return false;
-    const action = tabActions.current.get(activeRef.current)?.()[which];
+    if (which === "newRequest" || which === "close" || which === "closeRequests" || which === "reopenRequest") {
+      if (!isActive || !visible) return false;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.repeat || closeInProgress.current || document.querySelector(".modal-backdrop, .palette-backdrop")) return true;
+      if (which === "newRequest") newRequest?.();
+      else if (which === "reopenRequest") reopenRequest();
+      else if (which === "closeRequests") closeRequests();
+      else if (activeTab?.kind === "request") void closeMany([activeTab.id]);
+      return true;
+    }
+    const action = tabActions.current.get(active)?.()[which];
     if (!action) return false;
     e.preventDefault();
     e.stopPropagation();
@@ -604,7 +648,11 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
     if (done.where === "here") {
       if (tab?.kind === "request") {
         // The tab now shows the new file (an unsaved request becomes a saved one; "save as" leaves the original as it is on disk).
-        setTabs((list) => list.map((x) => (x.id === tab.id && x.kind === "request" ? { ...x, path: done.path, draft: undefined, rev: (x.rev ?? 0) + 1 } : x)));
+        // Save-on-close can resume before React commits the new path.
+        const saved = { ...tab, path: done.path, draft: undefined, rev: (tab.rev ?? 0) + 1 };
+        const replace = (list: PaneTab[]) => list.map((x) => x.id === tab.id ? saved : x);
+        tabsRef.current = replace(tabsRef.current);
+        setTabs(replace);
         if (draftId) discardDraft(draftId);
       } else {
         openTab({ kind: "request", path: done.path, itemKind: dlg.kind });
@@ -698,6 +746,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
     return path;
   };
   const onPathChanged = useCallback((from: string, to: string) => {
+    closedRequests.move(from, to);
     const folder = !from.endsWith(".yml");
     setTabs((list) =>
       list.map((x) => {
@@ -712,6 +761,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const onDeleted = useCallback((path: string) => {
+    closedRequests.remove(path);
     setTabs((list) => {
       const next = list
         .map((x) => {
@@ -831,8 +881,6 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
   const saveRequestRuleRef = useRef(saveRequestRule);
   saveRequestRuleRef.current = saveRequestRule;
   const forwardRuleBlocked = ruleBlocked ? t(`apiLinks.forward.blocked.${ruleBlocked}`) : undefined;
-
-  const newRequest = () => createDraft("http", "");
 
   // Unsaved edits: closing the pane (or the window) asks first, like database panes. Unsaved new
   // requests are kept on this computer, so they do not ask (unless too large to keep).
@@ -976,7 +1024,6 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
     }
   };
 
-  const activeTab = tabs.find((x) => x.id === active);
   // An unsaved request is not in the tree.
   const activePath = activeTab?.kind === "request" && !activeTab.draft ? activeTab.path : null;
 
@@ -998,9 +1045,10 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
     const all = tabs.map((x) => x.id);
     const forceTitle = t("apiUx.tabs.discardHint");
     items.push(
-      { label: t("apiUx.tabs.close"), onClick: () => void closeTab(tab.id) },
+      { label: t("apiUx.tabs.close"), shortcut: tab.kind === "request" ? "Ctrl+W" : undefined, onClick: () => void closeMany([tab.id]) },
       { label: t("apiUx.tabs.closeOthers"), disabled: !others.length, onClick: () => void closeMany(others) },
-      { label: t("apiUx.tabs.closeAll"), onClick: () => void closeMany(all) },
+      { label: t("apiUx.tabs.closeAll"), shortcut: tabs.every((x) => x.kind === "request") ? "Ctrl+Shift+W" : undefined, onClick: () => void closeMany(all) },
+      { label: t("apiUx.tabs.reopenRequest"), shortcut: "Ctrl+Shift+T", disabled: closedRequests.empty, onClick: reopenRequest },
       { type: "separator" },
       { label: t("apiUx.tabs.forceClose"), danger: true, title: forceTitle, onClick: () => dropTabs([tab.id]) },
       { label: t("apiUx.tabs.forceCloseOthers"), disabled: !others.length, danger: true, title: forceTitle, onClick: () => dropTabs(others) },
@@ -1010,7 +1058,13 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
   };
   /** Closes tabs one by one (each asks about its own edits; a cancel stops). */
   const closeMany = async (ids: string[]) => {
-    for (const id of ids) if (!(await closeTabRef.current(id))) return;
+    if (closeInProgress.current) return;
+    closeInProgress.current = true;
+    try {
+      for (const id of ids) if (!(await closeTabRef.current(id))) return;
+    } finally {
+      closeInProgress.current = false;
+    }
   };
   const protectedEnvs = new Set(settings.protectedEnvironments ?? []);
   const envColor = snapshot?.environments.find((e) => e.name === environment)?.color;
@@ -1165,7 +1219,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
               </>
             )}
             <div className="db-main">
-              <ApiTabStrip active={active} onNew={snapshot!.readOnly ? undefined : newRequest}>
+              <ApiTabStrip active={active} onNew={newRequest}>
                 {tabs.map((tab) => {
                   const unsaved = tab.kind === "request" && Boolean(tab.draft);
                   return (
@@ -1173,7 +1227,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
                       key={tab.id}
                       className={`db-tab ${tab.id === active ? "active" : ""} ${unsaved ? "api-tab-unsaved" : ""}`}
                       onClick={() => setActive(tab.id)}
-                      onAuxClick={(e) => e.button === 1 && void closeTab(tab.id)}
+                      onAuxClick={(e) => e.button === 1 && void closeMany([tab.id])}
                       onContextMenu={(e) => tabMenu(e, tab)}
                       title={
                         unsaved
@@ -1187,7 +1241,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
                       <span className="db-tab-title">{tabTitle(tab)}</span>
                       {unsaved && !dirty[tab.id] && <span className="api-tab-new">{t("apiUx.unsaved.badge")}</span>}
                       {dirty[tab.id] && <span className="db-tab-dirty">●</span>}
-                      <button type="button" className="db-tab-close" title={t("apiUx.tabs.close")} onClick={(e) => (e.stopPropagation(), void closeTab(tab.id))}>
+                      <button type="button" className="db-tab-close" title={tab.kind === "request" ? `${t("apiUx.tabs.close")} (Ctrl+W)` : t("apiUx.tabs.close")} onClick={(e) => (e.stopPropagation(), void closeMany([tab.id]))}>
                         <X size={11} />
                       </button>
                     </div>
@@ -1198,8 +1252,8 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
                 {tabs.length === 0 && (
                   <div className="db-placeholder api-placeholder">
                     <span>{t("api.tabs.empty")}</span>
-                    {!snapshot!.readOnly && (
-                      <button type="button" className="btn-primary btn-sm" onClick={() => newRequest()}>
+                    {newRequest && (
+                      <button type="button" className="btn-primary btn-sm" onClick={newRequest}>
                         <Plus size={12} /> {t("api.tree.newHttp")}
                       </button>
                     )}

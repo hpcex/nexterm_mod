@@ -416,7 +416,16 @@ export const HttpEditor: React.FC<RequestEditorProps> = (props) => {
               {custom && <option value={method}>{method}</option>}
             </select>
           )}
-          <VarInput className="api-url" inputRef={urlInput} value={url} onChange={setUrl} onPaste={pasteUrl} readOnly={ro} placeholder={gql ? "https://api.example.com/graphql" : t("api.url.placeholder")} />
+          <VarInput
+            className="api-url"
+            inputRef={urlInput}
+            autoFocus={visible && !ro && !gql && !!props.draft && !url}
+            value={url}
+            onChange={setUrl}
+            onPaste={pasteUrl}
+            readOnly={ro}
+            placeholder={gql ? "https://api.example.com/graphql" : t("api.url.placeholder")}
+          />
           {sending ? (
             <button type="button" className="btn-ghost btn-sm api-send" onClick={cancel}>
               <Square size={12} /> {t("api.resp.cancel")}
