@@ -1,24 +1,23 @@
-// Export of the open collection (or one folder of it): Postman v2.1 (plus one file per
-// environment), a .http file, a single-file OpenCollection YAML, or the collection's requests
-// from the history as HAR. The exporters (`utils/apiExport`) are loaded on first use; files are
-// read with `api_read` and keep their `{{variables}}`.
-import React, { useEffect, useMemo, useState } from "react";
+// Export the current session or a folder. File-based formats keep variable references intact.
+import React, { useEffect, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Download, Loader2, X } from "lucide-react";
+import { AlertTriangle, Loader2, Upload, X } from "lucide-react";
 import { apiBackend } from "../../services/apiBackend";
 import { backend } from "../../services/backend";
 import type { ApiTreeNode } from "../../types/api";
+import type { CollectionExportFormat } from "../../utils/apiExport";
 import type { ImportedSecret } from "../../utils/apiImport/types";
 import { collectionData, folderPaths, historyToHar } from "../../utils/apiPaneOps";
 import { findNode } from "../../utils/apiTree";
 import { useApiPane } from "./context";
 
-type Format = "postman" | "http" | "opencollection" | "har";
-const FORMATS: Format[] = ["postman", "http", "opencollection", "har"];
+type Format = CollectionExportFormat | "har";
+const FORMATS: Format[] = ["postman", "reqable", "http", "opencollection", "har"];
 
 export const ExportDialog: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const { t } = useTranslation();
   const pane = useApiPane();
+  const formatGroup = useId();
   const [format, setFormat] = useState<Format>("postman");
   const [scope, setScope] = useState("");
   const [secrets, setSecrets] = useState(false);
@@ -32,6 +31,11 @@ export const ExportDialog: React.FC<{ onClose: () => void }> = ({ onClose }) => 
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [onClose, busy]);
+
+  const clearFeedback = () => {
+    setError("");
+    setWarnings([]);
+  };
 
   const exportHar = async () => {
     const entries = (await apiBackend.historyList(pane.collectionKey)).filter((e) => !scope || e.path.startsWith(`${scope}/`)).slice(0, 1000);
@@ -48,8 +52,7 @@ export const ExportDialog: React.FC<{ onClose: () => void }> = ({ onClose }) => 
 
   const run = async () => {
     setBusy(true);
-    setError("");
-    setWarnings([]);
+    clearFeedback();
     try {
       if (format === "har") {
         if (await exportHar()) {
@@ -63,8 +66,8 @@ export const ExportDialog: React.FC<{ onClose: () => void }> = ({ onClose }) => 
       const { data, skipped } = await collectionData(
         scope ? node.name : pane.snapshot.name,
         node,
-        pane.snapshot.environments,
-        async (path) => (await apiBackend.read(pane.root, path).catch(() => null))?.json ?? null
+        format === "reqable" ? [] : pane.snapshot.environments,
+        async (path) => (await apiBackend.read(pane.root, path)).json
       );
       let secretValues: ImportedSecret[] | undefined;
       if (format === "postman" && secrets) {
@@ -111,7 +114,7 @@ export const ExportDialog: React.FC<{ onClose: () => void }> = ({ onClose }) => 
         <div className="modal-body">
           <div className="api-form-row">
             <span className="api-form-label">{t("api.export.scope")}</span>
-            <select className="text-input" value={scope} onChange={(e) => setScope(e.target.value)}>
+            <select className="text-input" value={scope} disabled={busy} onChange={(e) => { setScope(e.target.value); clearFeedback(); }}>
               <option value="">{t("api.runner.wholeCollection", { name: pane.snapshot.name })}</option>
               {folders.map((f) => (
                 <option key={f.path} value={f.path}>
@@ -123,7 +126,7 @@ export const ExportDialog: React.FC<{ onClose: () => void }> = ({ onClose }) => 
           </div>
           {FORMATS.map((f) => (
             <label key={f} className="radio-row api-export-format">
-              <input type="radio" checked={format === f} onChange={() => setFormat(f)} />
+              <input type="radio" name={formatGroup} disabled={busy} checked={format === f} onChange={() => { setFormat(f); clearFeedback(); }} />
               <span>
                 <strong>{t(`api.export.f.${f}`)}</strong>
                 <span className="api-muted"> — {t(`api.export.d.${f}`)}</span>
@@ -151,13 +154,13 @@ export const ExportDialog: React.FC<{ onClose: () => void }> = ({ onClose }) => 
           {error && <pre className="api-raw api-danger">{error}</pre>}
         </div>
         <div className="modal-footer">
-          <span className="api-muted">{t("api.export.note")}</span>
+          <span className="api-muted">{t(format === "reqable" ? "api.export.reqableNote" : "api.export.note")}</span>
           <span className="api-spacer" />
           <button type="button" className="btn-ghost btn-sm" onClick={onClose} disabled={busy}>
             {warnings.length ? t("api.export.close") : t("api.import.cancel")}
           </button>
           <button type="button" className="btn-primary btn-sm" disabled={busy} onClick={() => void run()}>
-            {busy ? <Loader2 size={12} className="spin" /> : <Download size={12} />} {t("api.export.export")}
+            {busy ? <Loader2 size={12} className="spin" /> : <Upload size={12} />} {t("api.export.export")}
           </button>
         </div>
       </div>

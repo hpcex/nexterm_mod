@@ -1,18 +1,13 @@
-// "Save request" (the first save of a request that is not in the collection yet) and "Save as"
-// (any request, with its unsaved edits, as a new request): a name, a folder picked from the
-// target collection's tree, and the collection itself: this one (`api_create_with`), another one
-// in Nexterm's data folder or a collection folder on this computer (`api_copy_request`, which can
-// also recreate the request's folder path there). The request's own proxy / certificate check go
-// along into the target's `nexterm.json` in the same step: an unsaved request's own (`settings`),
-// a saved one's from its path. Replaces the former "save to another collection" dialog.
+// First save uses this session. "Save as" and quick drafts can also copy one request to a
+// different saved API session. There is no independent collection picker.
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Folder, FolderOpen, Loader2, Save, X } from "lucide-react";
 import { apiBackend } from "../../services/apiBackend";
-import { backend } from "../../services/backend";
-import type { ApiManagedCollection, ApiRequestSettings } from "../../types/api";
+import type { ApiRequestSettings } from "../../types/api";
+import type { SessionConfig } from "../../types/domain";
 import type { Json } from "../../utils/apiJson";
-import { copyTargetOf, folderOptions, type CopyTargetChoice } from "../../utils/apiMore";
+import { folderOptions } from "../../utils/apiMore";
 import { folderPaths } from "../../utils/apiPaneOps";
 import { requestSettingsArg } from "../../utils/apiUx";
 import { useApiPane } from "./context";
@@ -38,30 +33,28 @@ export interface SaveRequestDialogProps {
   defaultParent: string;
   /** The pane shows the drafts collection: a saved request can be taken out of it after saving elsewhere. */
   drafts: boolean;
-  /** Opens a collection in a new API tab. */
-  onOpenCollection?: (target: { collectionId?: string; folder?: string; name: string }) => void;
+  sessionName: string;
+  destinations: Pick<SessionConfig, "id" | "label" | "group">[];
   onDone: (done: SaveDone | null) => void;
 }
 
-type Target = { kind: "here" } | CopyTargetChoice;
-
 const parentOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
 
-export const SaveRequestDialog: React.FC<SaveRequestDialogProps> = ({ mode, path, doc, unsaved, settings, defaultName, defaultParent, drafts, onOpenCollection, onDone }) => {
+export const SaveRequestDialog: React.FC<SaveRequestDialogProps> = ({ mode, path, doc, unsaved, settings, defaultName, defaultParent, drafts, sessionName, destinations, onDone }) => {
   const { t } = useTranslation();
   const pane = useApiPane();
   const [name, setName] = useState(defaultName);
-  const [target, setTarget] = useState<Target>(pane.readOnly ? { kind: "managed", id: "", name: "" } : { kind: "here" });
-  const [collections, setCollections] = useState<ApiManagedCollection[] | null>(null);
+  const canCopy = mode === "saveAs" || drafts || pane.readOnly;
+  const [targetId, setTargetId] = useState("");
+  const here = !targetId && !pane.readOnly;
+  const target = destinations.find((s) => s.id === targetId);
   const [otherFolders, setOtherFolders] = useState<string[] | null>(null);
   const [parent, setParent] = useState(pane.readOnly ? "" : defaultParent);
   const [keepFolders, setKeepFolders] = useState(false);
   const [removeAfter, setRemoveAfter] = useState(drafts && !unsaved);
-  const [openAfter, setOpenAfter] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const nameRef = useRef<HTMLInputElement>(null);
-  const here = target.kind === "here";
   const sourceFolders = parentOf(path);
   // An unsaved request's own settings are given (its virtual path has none in nexterm.json); a saved one's come from its path.
   const own = unsaved ? requestSettingsArg({ settings }) : undefined;
@@ -72,74 +65,30 @@ export const SaveRequestDialog: React.FC<SaveRequestDialogProps> = ({ mode, path
   }, []);
 
   useEffect(() => {
-    void apiBackend
-      .collections()
-      .then((list) => setCollections(list.filter((c) => c.root.toLowerCase() !== pane.root.toLowerCase())))
-      .catch((e) => {
-        setCollections([]);
-        setError(String(e));
-      });
-  }, [pane.root]);
-
-  // A read-only collection takes nothing: the first other collection is picked.
-  useEffect(() => {
-    if (target.kind === "managed" && !target.id && collections?.length) setTarget({ kind: "managed", id: collections[0].id, name: collections[0].name });
-  }, [collections, target]);
-
-  // Folders of another collection.
-  useEffect(() => {
-    setOtherFolders(null);
-    if (target.kind === "here" || (target.kind === "managed" && !target.id)) return;
+    if (!targetId) return;
     let live = true;
     void apiBackend
-      .collectionFolders(copyTargetOf(target))
+      .sessionFolders(targetId)
       .then((f) => live && setOtherFolders(f))
       .catch((e) => {
-        if (!live) return;
-        setOtherFolders([]);
-        setError(String(e));
+        if (live) setError(String(e));
       });
     return () => {
       live = false;
     };
-  }, [target]);
+  }, [targetId]);
 
   const folders = useMemo(() => (here ? folderPaths(pane.snapshot.tree) : folderOptions(otherFolders ?? [])), [here, pane.snapshot.tree, otherFolders]);
 
-  const pickFolder = async () => {
-    const dir = await backend.pickDirectory(t("api.more.copy.pickFolder"));
-    if (!dir) return;
+  const chooseTarget = (id: string) => {
     setError("");
-    const kind = await apiBackend.folderKind(dir).catch(() => "missing" as const);
-    if (kind !== "opencollection") {
-      setError(t("api.more.copy.notCollection", { folder: dir }));
-      return;
-    }
-    if (dir.replace(/[\\/]+$/, "").toLowerCase() === pane.root.replace(/[\\/]+$/, "").toLowerCase()) {
-      setTarget({ kind: "here" });
-      return;
-    }
-    setParent("");
-    setTarget({ kind: "folder", folder: dir, name: dir.split(/[\\/]/).filter(Boolean).pop() ?? dir });
+    setOtherFolders(null);
+    setKeepFolders(false);
+    setParent(id ? "" : defaultParent);
+    setTargetId(id);
   };
 
-  const chooseTarget = (value: string) => {
-    setError("");
-    if (value === "here") {
-      setTarget({ kind: "here" });
-      setParent(defaultParent);
-    } else if (value === "pick") {
-      void pickFolder();
-    } else if (value.startsWith("m:")) {
-      const c = collections?.find((x) => x.id === value.slice(2));
-      if (c) {
-        setParent("");
-        setTarget({ kind: "managed", id: c.id, name: c.name });
-      }
-    }
-  };
-
-  const ready = Boolean(name.trim()) && !busy && (here || (target.kind === "managed" ? Boolean(target.id) : true));
+  const ready = Boolean(name.trim()) && !busy && (here || Boolean(target && otherFolders));
 
   const save = async () => {
     if (!ready) return;
@@ -147,7 +96,7 @@ export const SaveRequestDialog: React.FC<SaveRequestDialogProps> = ({ mode, path
     setError("");
     try {
       const trimmed = name.trim();
-      if (target.kind === "here") {
+      if (here) {
         const json = doc ?? (await apiBackend.read(pane.root, path)).json;
         const created = await apiBackend.createWith(pane.root, parent, trimmed, json, unsaved ? undefined : path, own);
         await pane.refresh();
@@ -155,8 +104,9 @@ export const SaveRequestDialog: React.FC<SaveRequestDialogProps> = ({ mode, path
         onDone({ where: "here", path: created });
         return;
       }
+      if (!target) return;
       const keep = keepFolders && Boolean(sourceFolders);
-      const done = await apiBackend.copyRequest(pane.root, path, doc, copyTargetOf(target), keep ? "" : parent, keep, trimmed, own);
+      const done = await apiBackend.copyRequest(pane.root, path, doc, target.id, keep ? "" : parent, keep, trimmed, own);
       let removed = false;
       if (removeAfter && drafts && !unsaved) {
         try {
@@ -168,8 +118,7 @@ export const SaveRequestDialog: React.FC<SaveRequestDialogProps> = ({ mode, path
           pane.toast(String(e));
         }
       }
-      if (openAfter && onOpenCollection) onOpenCollection(target.kind === "managed" ? { collectionId: target.id, name: target.name } : { folder: target.folder, name: target.name });
-      onDone({ where: "other", root: done.root, path: done.path, name: target.name, removedSource: removed });
+      onDone({ where: "other", root: done.root, path: done.path, name: target.label, removedSource: removed });
     } catch (e) {
       setError(String(e));
     } finally {
@@ -178,8 +127,7 @@ export const SaveRequestDialog: React.FC<SaveRequestDialogProps> = ({ mode, path
   };
 
   const cancel = () => !busy && onDone(null);
-  const targetValue = target.kind === "here" ? "here" : target.kind === "managed" ? (target.id ? `m:${target.id}` : "") : "folder";
-  const folderListBusy = !here && otherFolders === null && !(target.kind === "managed" && !target.id);
+  const folderListBusy = target && otherFolders === null && !error;
 
   return (
     <div
@@ -200,7 +148,6 @@ export const SaveRequestDialog: React.FC<SaveRequestDialogProps> = ({ mode, path
           </button>
         </div>
         <div className="modal-body api-save-body">
-          {unsaved && mode === "save" && <div className="api-muted api-save-note">{t("apiUx.save.note")}</div>}
           <label className="api-save-field">
             <span className="api-save-label">{t("apiUx.save.name")}</span>
             <input
@@ -217,31 +164,24 @@ export const SaveRequestDialog: React.FC<SaveRequestDialogProps> = ({ mode, path
               }}
             />
           </label>
-          <div className="api-save-field">
-            <span className="api-save-label">{t("apiUx.save.collection")}</span>
-            <span className="api-save-target">
-              <select className="text-input" value={targetValue} onChange={(e) => chooseTarget(e.target.value)}>
-                <option value="here" disabled={pane.readOnly}>
-                  {t("apiUx.save.thisCollection", { name: pane.snapshot.name })}
+          {canCopy && (destinations.length > 0 || pane.readOnly) && (
+            <label className="api-save-field">
+              <span className="api-save-label">{t("apiUx.save.session")}</span>
+              <select className="text-input" value={targetId} onChange={(e) => chooseTarget(e.target.value)} disabled={busy}>
+                <option value="" disabled={pane.readOnly}>
+                  {pane.readOnly
+                    ? t(destinations.length ? "apiUx.save.chooseSession" : "apiUx.save.noSessions")
+                    : t("apiUx.save.thisSession", { name: sessionName })}
                 </option>
-                {collections === null && <option value="">…</option>}
-                {target.kind === "managed" && !target.id && <option value="">{t("api.more.copy.noCollections")}</option>}
-                {(collections ?? []).map((c) => (
-                  <option key={c.id} value={`m:${c.id}`}>
-                    {c.name}
+                {destinations.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.group ? s.group.split(">").join(" › ") + " › " : ""}{s.label}
                   </option>
                 ))}
-                {target.kind === "folder" && <option value="folder">{target.folder}</option>}
-                <option value="pick">{t("api.more.copy.folderCollection")}</option>
               </select>
-              {target.kind === "folder" && (
-                <button type="button" className="btn-ghost btn-xs" title={t("api.more.copy.pickFolder")} onClick={() => void pickFolder()}>
-                  <FolderOpen size={12} />
-                </button>
-              )}
-            </span>
-          </div>
-          {!here && sourceFolders && (
+            </label>
+          )}
+          {target && sourceFolders && (
             <label className="checkbox-row">
               <input type="checkbox" checked={keepFolders} onChange={(e) => setKeepFolders(e.target.checked)} />
               <span>
@@ -249,46 +189,44 @@ export const SaveRequestDialog: React.FC<SaveRequestDialogProps> = ({ mode, path
               </span>
             </label>
           )}
-          <div className="api-save-label">{t("apiUx.save.folder")}</div>
-          <div className={`api-save-folders ${keepFolders && !here && sourceFolders ? "disabled" : ""}`} role="listbox" aria-label={t("apiUx.save.folder")}>
-            {folderListBusy ? (
-              <div className="api-empty-hint">
-                <Loader2 size={12} className="spin" />
-              </div>
-            ) : (
-              <>
-                <div className={`api-save-folder ${parent === "" ? "active" : ""}`} role="option" aria-selected={parent === ""} onClick={() => setParent("")} onDoubleClick={() => void save()}>
-                  <FolderOpen size={13} />
-                  <span>{t("apiUx.save.root", { name: target.kind === "here" ? pane.snapshot.name : target.name })}</span>
-                </div>
-                {folders.map((f) => (
-                  <div
-                    key={f.path}
-                    className={`api-save-folder ${parent === f.path ? "active" : ""}`}
-                    style={{ paddingLeft: 8 + (f.depth + 1) * 14 }}
-                    role="option"
-                    aria-selected={parent === f.path}
-                    title={f.path}
-                    onClick={() => setParent(f.path)}
-                    onDoubleClick={() => void save()}
-                  >
-                    <Folder size={13} />
-                    <span>{f.name}</span>
+          {(here || target) && (
+            <>
+              <div className="api-save-label">{t("apiUx.save.folder")}</div>
+              <div className={`api-save-folders ${keepFolders && !here && sourceFolders ? "disabled" : ""}`} role="listbox" aria-label={t("apiUx.save.folder")}>
+                {folderListBusy ? (
+                  <div className="api-empty-hint">
+                    <Loader2 size={12} className="spin" />
                   </div>
-                ))}
-              </>
-            )}
-          </div>
-          {!here && drafts && !unsaved && (
+                ) : (
+                  <>
+                    <div className={`api-save-folder ${parent === "" ? "active" : ""}`} role="option" aria-selected={parent === ""} onClick={() => setParent("")} onDoubleClick={() => void save()}>
+                      <FolderOpen size={13} />
+                      <span>{t("apiUx.save.root", { name: target?.label ?? sessionName })}</span>
+                    </div>
+                    {folders.map((f) => (
+                      <div
+                        key={f.path}
+                        className={`api-save-folder ${parent === f.path ? "active" : ""}`}
+                        style={{ paddingLeft: 8 + (f.depth + 1) * 14 }}
+                        role="option"
+                        aria-selected={parent === f.path}
+                        title={f.path}
+                        onClick={() => setParent(f.path)}
+                        onDoubleClick={() => void save()}
+                      >
+                        <Folder size={13} />
+                        <span>{f.name}</span>
+                      </div>
+                    ))}
+                  </>
+                )}
+              </div>
+            </>
+          )}
+          {target && drafts && !unsaved && (
             <label className="checkbox-row">
               <input type="checkbox" checked={removeAfter} onChange={(e) => setRemoveAfter(e.target.checked)} />
               <span>{t("api.more.copy.removeDraft")}</span>
-            </label>
-          )}
-          {!here && onOpenCollection && (
-            <label className="checkbox-row">
-              <input type="checkbox" checked={openAfter} onChange={(e) => setOpenAfter(e.target.checked)} />
-              <span>{t("api.more.copy.openAfter")}</span>
             </label>
           )}
           {error && <pre className="api-raw api-danger">{error}</pre>}

@@ -134,12 +134,6 @@ export const FolderSettingsTab: React.FC<FolderSettingsTabProps> = ({ mode, path
         <div className="api-req-body">
           {section === "overview" && (
             <div className="api-scroll api-settings">
-              {!folder && (
-                <div className="api-form-row">
-                  <span className="api-form-label">{t("api.collection.name")}</span>
-                  <input className="text-input" readOnly={ro} value={str(getIn(doc, ["info", "name"]))} onChange={(e) => d.setDoc((x) => setIn(x, ["info", "name"], e.target.value))} />
-                </div>
-              )}
               <div className="api-form-row">
                 <span className="api-form-label">{t("api.collection.location")}</span>
                 <span className="api-break mono">{folder ? `${pane.root}\\${path.replace(/\//g, "\\")}` : pane.root}</span>
@@ -333,7 +327,6 @@ export const FolderSettingsTab: React.FC<FolderSettingsTabProps> = ({ mode, path
           {section === "tls" && (
             <div className="api-scroll api-settings">
               {!pane.trusted && (settings.insecureTls || settings.caCertificate) && <UntrustedSettings />}
-              <div className="api-muted api-section-hint">{t("api.tls.hint")}</div>
               <label className="checkbox-row">
                 <input type="checkbox" disabled={ro} checked={settings.insecureTls === true} onChange={(e) => void saveNexterm({ insecureTls: e.target.checked || undefined })} />
                 <span className={settings.insecureTls ? "api-danger" : ""}>{t("api.tls.insecure")}</span>
@@ -379,7 +372,6 @@ export const FolderSettingsTab: React.FC<FolderSettingsTabProps> = ({ mode, path
                   </label>
                 );
               })}
-              <div className="api-muted api-section-hint">{t("api.tls.shared")}</div>
             </div>
           )}
         </div>

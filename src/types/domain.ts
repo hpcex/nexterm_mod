@@ -66,16 +66,11 @@ export interface FilesConfig {
   insecure: boolean;
 }
 
-/**
- * The collection of an API session (Rust `ApiConfig`): one in Nexterm's data folder
- * (`collectionId`, synced) or a folder on disk (`folder`, usually a git repository). Neither:
- * the built-in drafts collection.
- */
+/** API requests live under the session ID unless the user chooses a local folder. */
 export interface ApiConfig {
-  collectionId?: string;
+  /** Quick debugging only. Saved profiles never use the shared scratch area. */
+  drafts?: boolean;
   folder?: string;
-  /** Environment selected when the session opens. */
-  environment?: string;
   /**
    * A quick draft opened from an SSH pane whose session is not saved: the pane its requests go
    * through at first (the API pane starts with the route `{ kind: "pane", paneId }`).

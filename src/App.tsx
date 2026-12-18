@@ -2778,26 +2778,21 @@ export const App: React.FC = () => {
       // "Run in terminal": a new tab (on an SSH pane's connection with `reuseFrom`).
       openTerminal: (session, reuseFrom) => void openSessionInNewTab(session, undefined, reuseFrom),
       ask,
-      onSaveSession: (sessionId, patch) => {
+      onSaveSession: async (sessionId, patch, paneId) => {
         const current = sessionsRef.current;
-        if (!current.some((s) => s.id === sessionId)) return Promise.resolve(false);
-        return persistSessions(current.map((s) => (s.id === sessionId ? { ...s, ...patch } : s)));
+        if (!current.some((s) => s.id === sessionId)) return false;
+        const saved = await persistSessions(current.map((s) => (s.id === sessionId ? { ...s, ...patch } : s)));
+        if (saved && paneId) {
+          // Keep the active API pane's default route and folder in sync with its profile.
+          setWs((prev) => ({
+            ...prev,
+            root: updateLeaf(prev.root, paneId, (leaf) =>
+              leaf.session.id === sessionId ? { ...leaf, session: { ...leaf.session, ...patch } } : leaf
+            ),
+          }));
+        }
+        return saved;
       },
-      // A collection just imported opens in a quick API tab.
-      onOpenCollection: (target) =>
-        openSessionInNewTab({
-          id: uid("quick"),
-          label: target.name,
-          group: "",
-          protocol: "api",
-          host: "",
-          port: 0,
-          username: "",
-          authType: "none",
-          term: "xterm-256color",
-          keepAliveSecs: 0,
-          api: target.collectionId ? { collectionId: target.collectionId } : { folder: target.folder },
-        }),
     },
     commandWatches,
     onToggleCommandWatch: toggleCommandWatch,
@@ -3070,10 +3065,12 @@ export const App: React.FC = () => {
   };
 
   const handleDuplicateSession = (session: SessionConfig) => {
+    const id = uid("sess");
     const copy: SessionConfig = {
       ...session,
-      id: uid("sess"),
+      id,
       label: `${session.label} (${t("sidebar.copySuffix")})`,
+      ...(session.protocol === "api" ? { api: {} } : {}),
     };
     persistSessions([...sessions, copy]);
   };

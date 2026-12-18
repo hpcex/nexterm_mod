@@ -1,11 +1,17 @@
 // Pure helpers of API workbench sessions (protocol "api", Issue #34).
 import type { ApiConfig, SessionConfig } from "../types/domain";
 
-/** Where an API session's collection is: "drafts", "managed" (data folder) or "folder". */
+/** A saved session always has private storage, even before its first open. */
 export function apiLocation(cfg: ApiConfig | null | undefined): "drafts" | "managed" | "folder" {
   if (cfg?.folder?.trim()) return "folder";
-  if (cfg?.collectionId?.trim()) return "managed";
-  return "drafts";
+  return cfg?.drafts ? "drafts" : "managed";
+}
+
+/** The backend also resolves directory aliases when writing the profiles. */
+export function apiFolderOwner(sessions: SessionConfig[], id: string, folder: string): SessionConfig | undefined {
+  const key = (path: string) => path.trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  const wanted = key(folder);
+  return sessions.find((s) => s.protocol === "api" && s.id !== id && s.api?.folder && key(s.api.folder) === wanted);
 }
 
 /** Last path segment of a folder ("D:\\repo\\api" → "api"). */
@@ -20,7 +26,7 @@ export function apiTargetSummary(s: Pick<SessionConfig, "api">): string {
     case "folder":
       return `API · ${s.api?.folder?.trim() ?? ""}`;
     case "managed":
-      return `API · ${s.api?.environment?.trim() || "Nexterm"}`;
+      return "API · Nexterm";
     default:
       return "API";
   }

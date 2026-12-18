@@ -446,13 +446,6 @@ export interface ApiRouteStatus {
   error?: string;
 }
 
-export interface ApiManagedCollection {
-  /** Empty for a collection created in a folder. */
-  id: string;
-  name: string;
-  root: string;
-}
-
 /** Live events while a response arrives (`apiBackend.send`'s `onEvent`; `src-tauri/src/api/live.rs`). */
 export type ApiSendEvent =
   | { type: "start"; status: number; headers: [string, string][]; sse: boolean }

@@ -61,7 +61,7 @@ export function draftSession(id: string, d: ApiDraft, base: SessionConfig, via?:
     protocol: "api",
     host: "",
     port: 0,
-    api: {},
+    api: { drafts: true },
     via: via?.id,
     node: undefined,
     proxy: null,

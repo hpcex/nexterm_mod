@@ -1,18 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { apiLocation, apiTargetSummary, folderName, methodClass, needsProtectedConfirm } from "../utils/apiSession";
+import { apiFolderOwner, apiLocation, apiTargetSummary, folderName, methodClass, needsProtectedConfirm } from "../utils/apiSession";
 import { categoryOf, kindsOf } from "../utils/sessionKinds";
 import { isTerminalSession } from "../types/domain";
 import { takesVia } from "../utils/viaSession";
 
 describe("api sessions", () => {
-  it("locates the collection", () => {
-    expect(apiLocation(undefined)).toBe("drafts");
-    expect(apiLocation({ collectionId: "abc" })).toBe("managed");
-    expect(apiLocation({ collectionId: "abc", folder: "D:\\repo\\api" })).toBe("folder");
-    expect(apiLocation({ folder: "  " })).toBe("drafts");
+  it("defaults to session storage and reserves drafts for quick requests", () => {
+    expect(apiLocation(undefined)).toBe("managed");
+    expect(apiLocation({ drafts: true })).toBe("drafts");
+    expect(apiLocation({})).toBe("managed");
+    expect(apiLocation({ folder: "D:\\repo\\api" })).toBe("folder");
+    expect(apiLocation({ folder: "  " })).toBe("managed");
     expect(folderName("D:\\repo\\api\\")).toBe("api");
     expect(apiTargetSummary({ api: { folder: "D:\\repo\\api" } })).toBe("API · D:\\repo\\api");
-    expect(apiTargetSummary({ api: null })).toBe("API");
+    expect(apiTargetSummary({ api: {} })).toBe("API · Nexterm");
+    expect(apiTargetSummary({ api: { drafts: true } })).toBe("API");
+  });
+
+  it("allows a route edit but rejects reusing the folder in another session", () => {
+    const saved = [{ protocol: "api", id: "a", api: { folder: "D:\\repo\\Api" } }] as import("../types/domain").SessionConfig[];
+    expect(apiFolderOwner(saved, "a", "D:/repo/api/")).toBeUndefined();
+    expect(apiFolderOwner(saved, "b", "D:/repo/api/")).toBe(saved[0]);
+    expect(apiFolderOwner(saved, "b", "D:/repo/other")).toBeUndefined();
   });
 
   it("asks before changing data in protected environments", () => {

@@ -93,7 +93,6 @@ export const RunnerTab: React.FC<{ visible: boolean; folder?: string }> = ({ vis
   const include = useMemo(() => parseTags(opts.include), [opts.include]);
   const exclude = useMemo(() => parseTags(opts.exclude), [opts.exclude]);
   const planned = useMemo(() => runnableRequests(pane.snapshot.tree, folder, include, exclude), [pane.snapshot.tree, folder, include, exclude]);
-  const hasStreams = planned.some((n) => n.kind === "grpc" || n.kind === "websocket");
   const stats = useMemo(() => runnerStats(items), [items]);
   const shown = useMemo(() => filterRunnerItems(items, only), [items, only]);
   const indexOf = useMemo(() => new Map(items.map((it, i) => [it, i])), [items]);
@@ -268,7 +267,6 @@ export const RunnerTab: React.FC<{ visible: boolean; folder?: string }> = ({ vis
           />
           <span className="api-muted">{t("api.runner.streamMs")}</span>
         </div>
-        {hasStreams && <div className="api-hint">{t("api.runner.streamHint")}</div>}
         <div className="api-form-row">
           <span className="api-form-label" />
           <label className="checkbox-row">

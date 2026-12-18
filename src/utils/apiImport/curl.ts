@@ -305,7 +305,7 @@ export const curlToBrunoItem = (text: string, warnings: string[] = [], options: 
       }
       case "-k":
       case "--insecure":
-        warnings.push("curl 使用了 -k（忽略证书错误），需要在集合设置中单独开启。");
+        warnings.push("curl 使用了 -k（忽略证书错误），需要在请求默认设置中单独开启。");
         break;
       case "-x":
       case "--proxy":
@@ -316,7 +316,7 @@ export const curlToBrunoItem = (text: string, warnings: string[] = [], options: 
       case "--cert":
       case "--key":
         next();
-        warnings.push("curl 指定的客户端证书未导入，请在集合设置中配置。");
+        warnings.push("curl 指定的客户端证书未导入，请在请求默认设置中配置。");
         break;
       default:
         if (a.startsWith("-") && a.length > 1) {

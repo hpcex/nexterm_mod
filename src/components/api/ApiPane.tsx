@@ -43,6 +43,7 @@ import { allRequests, findNode, isInside, parentPath, remapPath } from "../../ut
 import { draftName, draftRequestJson, forwardLocalUrl } from "../../utils/apiPaneOps";
 import type { Json } from "../../utils/apiJson";
 import {
+  activeAfterClose,
   draftChanged,
   draftsOf,
   layoutPref,
@@ -61,6 +62,7 @@ import {
 import { requestProxyOf } from "../../utils/apiProxy";
 import { ApiPaneContext, type ApiPaneContextValue, type ApiPaneHost, type ApiTabRequest, type SaveRequestAsk, type TabActions } from "./context";
 import { ApiTree } from "./ApiTree";
+import { ApiTabStrip } from "./ApiTabStrip";
 import { editorFor } from "./editors";
 import { EnvironmentsTab } from "./EnvironmentsTab";
 import { GlobalsTab } from "./GlobalsTab";
@@ -214,7 +216,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
         setInfo(i);
         setSnapshot(i.snapshot);
         const stored = readJson<Record<string, string>>(ENV_KEY, {})[i.key];
-        const wanted = stored ?? leaf.session.api?.environment ?? "";
+        const wanted = stored ?? "";
         setEnvironmentState(i.snapshot.environments.some((e) => e.name === wanted) ? wanted : "");
         // A route chosen before a reconnect stays; the status says what the route is.
         const status = await apiBackend.setRoute(paneId, routeRef.current).catch(() => null);
@@ -237,7 +239,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
     if (sessionJson === firstSession.current) return;
     const before = JSON.parse(firstSession.current) as typeof session;
     firstSession.current = sessionJson;
-    if ((before.api?.folder ?? "") !== (session.api?.folder ?? "") || (before.api?.collectionId ?? "") !== (session.api?.collectionId ?? "")) onReconnectPane(paneId);
+    if ((before.api?.folder ?? "") !== (session.api?.folder ?? "") || Boolean(before.api?.drafts) !== Boolean(session.api?.drafts)) onReconnectPane(paneId);
     else
       void apiBackend
         .updateSession(paneId, session)
@@ -328,7 +330,10 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
     if (!host) return;
     const patch = routePatch(route, session);
     if (!patch) return;
-    if (await host.onSaveSession(session.id, patch)) extras.onToast(t("api.route.saved"));
+    if (await host.onSaveSession(session.id, patch, paneId)) {
+      await changeRoute({ kind: "session" });
+      extras.onToast(t("api.route.saved"));
+    }
   };
 
   // ---- tabs
@@ -419,18 +424,19 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
     changedDrafts.current.add(d.id);
     scheduleFlush();
   };
+  const draftSetters = useRef(new Map<string, (doc: Json) => void>());
   const discardDraft = useCallback(
-    (id: string) => {
+    (id: string, flush = true) => {
       if (!drafts.current.delete(id)) return;
       openDrafts.delete(id);
       unkept.current.delete(id);
       changedDrafts.current.delete(id);
       droppedDrafts.current.add(id);
-      flushDrafts();
+      draftSetters.current.delete(id);
+      if (flush) flushDrafts();
     },
     [flushDrafts]
   );
-  const draftSetters = useRef(new Map<string, (doc: Json) => void>());
   const draftChangeFor = (id: string) => {
     let f = draftSetters.current.get(id);
     if (!f) {
@@ -471,29 +477,33 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [openTab, t]
   );
-  /** Takes the tab away (an unsaved request in it is dropped). */
-  const dropTab = useCallback(
-    (id: string) => {
-      const tab = tabsRef.current.find((x) => x.id === id);
-      setTabs((list) => {
-        const i = list.findIndex((x) => x.id === id);
-        const next = list.filter((x) => x.id !== id);
-        if (activeRef.current === id) setActive(next[Math.min(i, next.length - 1)]?.id ?? "");
-        return next;
-      });
-      setDirty((d) => {
-        const { [id]: _, ...rest } = d;
-        void _;
-        return rest;
-      });
-      if (tab?.kind === "request" && tab.draft) discardDraft(tab.draft);
-    },
-    [discardDraft]
-  );
+  const dirtySetters = useRef(new Map<string, (v: boolean) => void>());
+  // Both ordinary and forced closes discard only the affected local edits. Saved files stay intact.
+  const dropTabs = useCallback((ids: string[]) => {
+    const closing = new Set(ids);
+    const current = tabsRef.current;
+    const next = current.filter((tab) => !closing.has(tab.id));
+    if (next.length === current.length) return;
+    for (const tab of current) {
+      if (!closing.has(tab.id)) continue;
+      dirtySetters.current.delete(tab.id);
+      if (tab.kind === "request" && tab.draft) discardDraft(tab.draft, false);
+    }
+    if (droppedDrafts.current.size) flushDrafts();
+    // A series of ordinary closes can finish before React commits the first removal.
+    tabsRef.current = next;
+    setTabs((list) => list.filter((tab) => !closing.has(tab.id)));
+    setActive((id) => activeAfterClose(current, id, closing));
+    setDirty((old) => {
+      const kept = { ...old };
+      for (const id of closing) delete kept[id];
+      return kept;
+    });
+  }, [discardDraft, flushDrafts]);
 
   /** Closes a tab, asking first when it has edits; resolves to whether it was closed. */
   const closeTab = async (id: string): Promise<boolean> => {
-    const tab = tabs.find((x) => x.id === id);
+    const tab = tabsRef.current.find((x) => x.id === id);
     if (!tab) return true;
     const draft = tab.kind === "request" && tab.draft ? drafts.current.get(tab.draft) : undefined;
     const changed = draft ? draftChanged(draft) : Boolean(dirty[id]);
@@ -514,11 +524,10 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
         if (!a.ok) return false;
       }
     }
-    dropTab(id);
+    dropTabs([id]);
     return true;
   };
 
-  const dirtySetters = useRef(new Map<string, (v: boolean) => void>());
   const dirtyFor = (id: string) => {
     let f = dirtySetters.current.get(id);
     if (!f) {
@@ -603,7 +612,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
       extras.onToast(t("apiUx.save.saved", { path: done.path }));
     } else {
       // Saved into another collection: an unsaved request is done here; a saved one stays (unless it left the drafts).
-      if (tab && draftId) dropTab(tab.id);
+      if (tab && draftId) dropTabs([tab.id]);
       else if (done.removedSource) onDeleted(dlg.path);
       extras.onToast(t(done.removedSource ? "api.more.copy.moved" : "api.more.copy.done", { name: done.name, path: done.path }));
     }
@@ -863,7 +872,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
     e.preventDefault();
     const move = (ev: MouseEvent) => {
       const r = containerRef.current?.getBoundingClientRect();
-      if (r) setTreeWidth(Math.min(600, Math.max(170, ev.clientX - r.left)));
+      if (r) setTreeWidth(Math.min(600, Math.max(210, ev.clientX - r.left)));
     };
     const up = () => {
       window.removeEventListener("mousemove", move);
@@ -884,7 +893,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
             root: info.root,
             collectionKey: info.key,
             managed: info.managed,
-            snapshot,
+            snapshot: !info.drafts && session.label ? { ...snapshot, name: session.label } : snapshot,
             settings,
             environment,
             readOnly: snapshot.readOnly,
@@ -913,7 +922,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
           }
         : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [info, snapshot, settings, environment, diskVersion, ask, refresh, openTab, routeLabel, layout, trust, openInBrowser, copyCommand, runInTerminalLabel, forwardRuleBlocked, saveRequest, createDraft, updateDraft, registerTab]
+    [info, snapshot, session.label, settings, environment, diskVersion, ask, refresh, openTab, routeLabel, layout, trust, openInBrowser, copyCommand, runInTerminalLabel, forwardRuleBlocked, saveRequest, createDraft, updateDraft, registerTab]
   );
 
   const tabTitle = (tab: ApiTabRequest): string => {
@@ -971,7 +980,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
   // An unsaved request is not in the tree.
   const activePath = activeTab?.kind === "request" && !activeTab.draft ? activeTab.path : null;
 
-  /** The tab's menu: save, save as, close. */
+  /** Forced closes bypass the normal save prompt and share the same tab cleanup. */
   const tabMenu = (e: React.MouseEvent, tab: PaneTab) => {
     e.preventDefault();
     e.stopPropagation();
@@ -985,8 +994,18 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
     if (actions?.saveAs) items.push({ label: t("apiUx.save.saveAs"), shortcut: "Ctrl+Shift+S", onClick: () => actions.saveAs?.() });
     if (tab.kind === "request" && !tab.draft) items.push({ label: t("api.tree.copyPath"), onClick: () => void backend.writeClipboard(tab.path) });
     if (items.length) items.push({ type: "separator" });
-    items.push({ label: t("apiUx.tabs.close"), onClick: () => void closeTab(tab.id) });
-    if (tabs.length > 1) items.push({ label: t("apiUx.tabs.closeOthers"), onClick: () => void closeMany(tabs.filter((x) => x.id !== tab.id).map((x) => x.id)) });
+    const others = tabs.filter((x) => x.id !== tab.id).map((x) => x.id);
+    const all = tabs.map((x) => x.id);
+    const forceTitle = t("apiUx.tabs.discardHint");
+    items.push(
+      { label: t("apiUx.tabs.close"), onClick: () => void closeTab(tab.id) },
+      { label: t("apiUx.tabs.closeOthers"), disabled: !others.length, onClick: () => void closeMany(others) },
+      { label: t("apiUx.tabs.closeAll"), onClick: () => void closeMany(all) },
+      { type: "separator" },
+      { label: t("apiUx.tabs.forceClose"), danger: true, title: forceTitle, onClick: () => dropTabs([tab.id]) },
+      { label: t("apiUx.tabs.forceCloseOthers"), disabled: !others.length, danger: true, title: forceTitle, onClick: () => dropTabs(others) },
+      { label: t("apiUx.tabs.forceCloseAll"), danger: true, title: forceTitle, onClick: () => dropTabs(all) },
+    );
     openMenu(e, items);
   };
   /** Closes tabs one by one (each asks about its own edits; a cancel stops). */
@@ -1027,7 +1046,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
                 <MissingFolderActions
                   session={session}
                   canSave={Boolean(host) && extras.isSavedSession(session.id)}
-                  onSaveSession={(patch) => (host ? host.onSaveSession(session.id, patch) : Promise.resolve(false))}
+                  onSaveSession={(patch) => (host ? host.onSaveSession(session.id, patch, paneId) : Promise.resolve(false))}
                   onReconnect={() => onReconnectPane(paneId)}
                   toast={extras.onToast}
                 />
@@ -1042,86 +1061,92 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
       ) : (
         <ApiPaneContext.Provider value={ctx}>
           <div className="api-toolbar">
-            <button type="button" className="btn-ghost btn-xs" title={treeHidden ? t("api.toolbar.showTree") : t("api.toolbar.hideTree")} onClick={() => setTreeHidden((h) => !h)}>
-              {treeHidden ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
-            </button>
-            <span className="api-coll-name" title={`${snapshot!.name}\n${info!.root}`}>
-              {snapshot!.name}
-            </span>
-            {info!.drafts && <span className="api-badge">{t("api.toolbar.drafts")}</span>}
-            {snapshot!.readOnly && <span className="db-ro-badge">{t("api.toolbar.readOnly")}</span>}
-            <span className="api-toolbar-sep" />
-            <select
-              className={`text-input api-env-select ${protectedEnvs.has(environment) ? "protected" : ""}`}
-              value={environment}
-              title={`${environment || t("api.toolbar.noEnvironment")}\n${protectedEnvs.has(environment) ? t("api.env.protectedHint") : t("api.toolbar.environment")}`}
-              style={envColor ? { borderLeft: `3px solid ${envColor}` } : undefined}
-              onChange={(e) => setEnvironment(e.target.value)}
-            >
-              <option value="">{t("api.toolbar.noEnvironment")}</option>
-              {snapshot!.environments.map((e) => (
-                <option key={e.path} value={e.name} className={protectedEnvs.has(e.name) ? "api-danger" : ""}>
-                  {protectedEnvs.has(e.name) ? `⚠ ${e.name}` : e.name}
-                </option>
-              ))}
-            </select>
-            <RoutePicker
-              session={session}
-              sessions={host?.sessions ?? []}
-              openSessionIds={host?.openSessionIds ?? []}
-              sshPanes={sshPanes}
-              route={route}
-              status={routeStatus}
-              onChange={(r) => void changeRoute(r)}
-              onSave={host && extras.isSavedSession(session.id) ? () => void saveRoute() : undefined}
-            />
-            <span className="api-spacer" />
-            <ForwardsMenu
-              forwards={forwards}
-              onChanged={loadForwards}
-              toast={extras.onToast}
-              onSaveRule={(f) => void saveForwardRule(f.target)}
-              saveRuleBlocked={forwardRuleBlocked}
-            />
-            <button type="button" className="btn-ghost btn-xs" title={t("api.toolbar.runnerHint")} onClick={() => openTab({ kind: "runner" })}>
-              <Play size={13} /> <span className="api-toolbar-label">{t("api.toolbar.runner")}</span>
-            </button>
-            <button type="button" className="btn-ghost btn-xs" title={t("api.toolbar.historyHint")} onClick={() => openTab({ kind: "history" })}>
-              <History size={13} />
-            </button>
-            <button type="button" className="btn-ghost btn-xs" title={t("api.toolbar.import")} onClick={() => setImportAt("")}>
-              <Upload size={13} />
-            </button>
-            <button type="button" className="btn-ghost btn-xs" title={t("api.toolbar.export")} onClick={() => setExporting(true)}>
-              <Download size={13} />
-            </button>
-            <span className="api-toolbar-sep" />
-            <button type="button" className="btn-ghost btn-xs" title={t("api.toolbar.environments")} onClick={() => openTab({ kind: "environments", env: environment || undefined })}>
-              <Layers size={13} /> <span className="api-toolbar-label">{t("api.toolbar.environments")}</span>
-            </button>
-            <button type="button" className="btn-ghost btn-xs" title={t("api.toolbar.variablesHint")} onClick={() => openTab({ kind: "globals" })}>
-              <Variable size={13} /> <span className="api-toolbar-label">{t("api.toolbar.variables")}</span>
-            </button>
-            <button type="button" className="btn-ghost btn-xs" title={t("api.toolbar.cookies")} onClick={() => openTab({ kind: "cookies" })}>
-              <Cookie size={13} /> <span className="api-toolbar-label">{t("api.toolbar.cookies")}</span>
-            </button>
-            <button type="button" className="btn-ghost btn-xs" title={t("api.toolbar.collectionSettings")} onClick={() => openTab({ kind: "collection" })}>
-              <Settings2 size={13} />
-            </button>
-            <button
-              type="button"
-              className="btn-ghost btn-xs"
-              title={`${layout === "vertical" ? t("api.toolbar.layoutSide") : t("api.toolbar.layoutStack")}\n${t("apiUx.layout.narrow")}`}
-              onClick={() =>
-                setLayout((l) => {
-                  const next = l === "vertical" ? "horizontal" : "vertical";
-                  localStorage.setItem(LAYOUT_KEY, next);
-                  return next;
-                })
-              }
-            >
-              {layout === "vertical" ? <Columns2 size={13} /> : <Rows2 size={13} />}
-            </button>
+            <div className="api-toolbar-context">
+              <button type="button" className="btn-ghost btn-xs" title={treeHidden ? t("api.toolbar.showTree") : t("api.toolbar.hideTree")} onClick={() => setTreeHidden((h) => !h)}>
+                {treeHidden ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
+              </button>
+              <span className="api-coll-name" title={info!.root}>
+                {session.label || snapshot!.name}
+              </span>
+              {info!.drafts && <span className="api-badge">{t("api.toolbar.drafts")}</span>}
+              {snapshot!.readOnly && <span className="db-ro-badge">{t("api.toolbar.readOnly")}</span>}
+              <span className="api-toolbar-sep" />
+              <select
+                className={`text-input api-env-select ${protectedEnvs.has(environment) ? "protected" : ""}`}
+                value={environment}
+                title={`${environment || t("api.toolbar.noEnvironment")}\n${protectedEnvs.has(environment) ? t("api.env.protectedHint") : t("api.toolbar.environment")}`}
+                style={envColor ? { borderLeft: `3px solid ${envColor}` } : undefined}
+                onChange={(e) => setEnvironment(e.target.value)}
+              >
+                <option value="">{t("api.toolbar.noEnvironment")}</option>
+                {snapshot!.environments.map((e) => (
+                  <option key={e.path} value={e.name} className={protectedEnvs.has(e.name) ? "api-danger" : ""}>
+                    {protectedEnvs.has(e.name) ? `⚠ ${e.name}` : e.name}
+                  </option>
+                ))}
+              </select>
+              <RoutePicker
+                session={session}
+                sessions={host?.sessions ?? []}
+                openSessionIds={host?.openSessionIds ?? []}
+                sshPanes={sshPanes}
+                route={route}
+                status={routeStatus}
+                onChange={(r) => void changeRoute(r)}
+                onSave={host && extras.isSavedSession(session.id) ? () => void saveRoute() : undefined}
+              />
+            </div>
+            <div className="api-toolbar-actions">
+              <div className="api-toolbar-group api-toolbar-request-actions">
+                <ForwardsMenu
+                  forwards={forwards}
+                  onChanged={loadForwards}
+                  toast={extras.onToast}
+                  onSaveRule={(f) => void saveForwardRule(f.target)}
+                  saveRuleBlocked={forwardRuleBlocked}
+                />
+                <button type="button" className="btn-ghost btn-xs" title={t("api.toolbar.runnerHint")} onClick={() => openTab({ kind: "runner" })}>
+                  <Play size={13} /> <span className="api-toolbar-label">{t("api.toolbar.runner")}</span>
+                </button>
+                <button type="button" className="btn-ghost btn-xs" title={t("api.toolbar.historyHint")} onClick={() => openTab({ kind: "history" })}>
+                  <History size={13} />
+                </button>
+                <button type="button" className="btn-ghost btn-xs" title={t("api.toolbar.import")} disabled={snapshot!.readOnly} onClick={() => setImportAt("")}>
+                  <Download size={13} />
+                </button>
+                <button type="button" className="btn-ghost btn-xs" title={t("api.toolbar.export")} onClick={() => setExporting(true)}>
+                  <Upload size={13} />
+                </button>
+              </div>
+              <div className="api-toolbar-group api-toolbar-data-actions">
+                <button type="button" className="btn-ghost btn-xs" title={t("api.toolbar.environments")} onClick={() => openTab({ kind: "environments", env: environment || undefined })}>
+                  <Layers size={13} /> <span className="api-toolbar-label">{t("api.toolbar.environments")}</span>
+                </button>
+                <button type="button" className="btn-ghost btn-xs" title={t("api.toolbar.variablesHint")} onClick={() => openTab({ kind: "globals" })}>
+                  <Variable size={13} /> <span className="api-toolbar-label">{t("api.toolbar.variables")}</span>
+                </button>
+                <button type="button" className="btn-ghost btn-xs" title={t("api.toolbar.cookies")} onClick={() => openTab({ kind: "cookies" })}>
+                  <Cookie size={13} /> <span className="api-toolbar-label">{t("api.toolbar.cookies")}</span>
+                </button>
+                <button type="button" className="btn-ghost btn-xs" title={t("api.toolbar.collectionSettings")} onClick={() => openTab({ kind: "collection" })}>
+                  <Settings2 size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost btn-xs"
+                  title={`${layout === "vertical" ? t("api.toolbar.layoutSide") : t("api.toolbar.layoutStack")}\n${t("apiUx.layout.narrow")}`}
+                  onClick={() =>
+                    setLayout((l) => {
+                      const next = l === "vertical" ? "horizontal" : "vertical";
+                      localStorage.setItem(LAYOUT_KEY, next);
+                      return next;
+                    })
+                  }
+                >
+                  {layout === "vertical" ? <Columns2 size={13} /> : <Rows2 size={13} />}
+                </button>
+              </div>
+            </div>
           </div>
           {trust && <TrustBanner trust={trust} onTrust={() => void trustCollection()} />}
           {snapshot!.error && (
@@ -1140,40 +1165,35 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
               </>
             )}
             <div className="db-main">
-              <div className="db-tabs">
+              <ApiTabStrip active={active} onNew={snapshot!.readOnly ? undefined : newRequest}>
                 {tabs.map((tab) => {
                   const unsaved = tab.kind === "request" && Boolean(tab.draft);
                   return (
-                  <div
-                    key={tab.id}
-                    className={`db-tab ${tab.id === active ? "active" : ""} ${unsaved ? "api-tab-unsaved" : ""}`}
-                    onClick={() => setActive(tab.id)}
-                    onAuxClick={(e) => e.button === 1 && void closeTab(tab.id)}
-                    onContextMenu={(e) => tabMenu(e, tab)}
-                    title={
-                      unsaved
-                        ? `${tabTitle(tab)}\n${t("apiUx.unsaved.tabHint")}`
-                        : tab.kind === "request" || tab.kind === "folder"
-                          ? `${tabTitle(tab)}\n${tab.path}`
-                          : tabTitle(tab)
-                    }
-                  >
-                    {tabIcon(tab)}
-                    <span className="db-tab-title">{tabTitle(tab)}</span>
-                    {unsaved && !dirty[tab.id] && <span className="api-tab-new">{t("apiUx.unsaved.badge")}</span>}
-                    {dirty[tab.id] && <span className="db-tab-dirty">●</span>}
-                    <button type="button" className="db-tab-close" title={t("apiUx.tabs.close")} onClick={(e) => (e.stopPropagation(), void closeTab(tab.id))}>
-                      <X size={11} />
-                    </button>
-                  </div>
+                    <div
+                      key={tab.id}
+                      className={`db-tab ${tab.id === active ? "active" : ""} ${unsaved ? "api-tab-unsaved" : ""}`}
+                      onClick={() => setActive(tab.id)}
+                      onAuxClick={(e) => e.button === 1 && void closeTab(tab.id)}
+                      onContextMenu={(e) => tabMenu(e, tab)}
+                      title={
+                        unsaved
+                          ? `${tabTitle(tab)}\n${t("apiUx.unsaved.tabHint")}`
+                          : tab.kind === "request" || tab.kind === "folder"
+                            ? `${tabTitle(tab)}\n${tab.path}`
+                            : tabTitle(tab)
+                      }
+                    >
+                      {tabIcon(tab)}
+                      <span className="db-tab-title">{tabTitle(tab)}</span>
+                      {unsaved && !dirty[tab.id] && <span className="api-tab-new">{t("apiUx.unsaved.badge")}</span>}
+                      {dirty[tab.id] && <span className="db-tab-dirty">●</span>}
+                      <button type="button" className="db-tab-close" title={t("apiUx.tabs.close")} onClick={(e) => (e.stopPropagation(), void closeTab(tab.id))}>
+                        <X size={11} />
+                      </button>
+                    </div>
                   );
                 })}
-                {!snapshot!.readOnly && (
-                  <button type="button" className="btn-ghost btn-xs db-tab-new" title={t("api.tree.newHttp")} onClick={() => newRequest()}>
-                    <Plus size={13} />
-                  </button>
-                )}
-              </div>
+              </ApiTabStrip>
               <div className="db-tab-body">
                 {tabs.length === 0 && (
                   <div className="db-placeholder api-placeholder">
@@ -1234,7 +1254,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
           </div>
           <ApiConsole store={consoleStore} />
           {code && <CodeDialog path={code.path} item={code.item} onClose={() => setCode(null)} />}
-          {importAt !== null && <ImportDialog parent={importAt} onClose={() => setImportAt(null)} onOpenCollection={host?.onOpenCollection} />}
+          {importAt !== null && <ImportDialog parent={importAt} onClose={() => setImportAt(null)} />}
           {exporting && <ExportDialog onClose={() => setExporting(false)} />}
           {saveDlg && (
             <SaveRequestDialog
@@ -1247,7 +1267,8 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
               defaultName={saveDlg.defaultName}
               defaultParent={saveDlg.defaultParent}
               drafts={info!.drafts}
-              onOpenCollection={host?.onOpenCollection}
+              sessionName={info!.drafts ? t("api.toolbar.drafts") : session.label || snapshot!.name}
+              destinations={(host?.sessions ?? []).filter((s) => s.protocol === "api" && s.id !== session.id)}
               onDone={(done) => finishSave(saveDlg, done)}
             />
           )}

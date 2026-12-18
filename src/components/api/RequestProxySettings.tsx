@@ -174,14 +174,14 @@ export const RequestProxySettings: React.FC<{ path: string; readOnly?: boolean; 
               <AlertTriangle size={12} />
               <span>{t("apiProxy.passwordNote", { example: VAR_EXAMPLE })}</span>
             </div>
-          ) : (
+          ) : form.authOn ? (
             <div className="api-proxy-help">{t("apiProxy.varsHint", { example: VAR_EXAMPLE })}</div>
-          )}
+          ) : null}
           {form.protocol === "https" && <div className="api-proxy-help">{t("apiProxy.httpsNote")}</div>}
           <div className="api-proxy-help">{t("apiProxy.customHint", { route: routeName(route) })}</div>
         </>
       )}
-      <div className="api-proxy-help">{draft ? t("apiUx.unsaved.ownSettings") : t("apiProxy.hint")}</div>
+      {draft && <div className="api-proxy-help">{t("apiUx.unsaved.ownSettings")}</div>}
     </section>
   );
 };

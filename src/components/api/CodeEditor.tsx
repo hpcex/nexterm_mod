@@ -1,5 +1,5 @@
 // CodeMirror 6 for request bodies (JSON / XML / text), scripts (JavaScript) and docs, coloured
-// like the database editor. Bodies also get `{{variable}}` highlighting, hover and completion.
+// like the API response viewer. Bodies also get `{{variable}}` highlighting, hover and completion.
 // Part of the API pane's lazily loaded chunk.
 import React, { useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
@@ -31,13 +31,15 @@ import { VarCard } from "./VarInput";
 export type CodeLanguage = "json" | "javascript" | "xml" | "text" | "markdown" | "graphql";
 
 const highlight = HighlightStyle.define([
-  { tag: tags.keyword, color: "var(--term-blue, #4e8cff)", fontWeight: "600" },
-  { tag: [tags.string, tags.special(tags.string)], color: "var(--success, #3fa66b)" },
-  { tag: [tags.number, tags.bool, tags.null], color: "var(--term-magenta, #c678dd)" },
-  { tag: [tags.comment, tags.lineComment, tags.blockComment], color: "var(--fg-muted)", fontStyle: "italic" },
-  { tag: [tags.typeName, tags.className], color: "var(--warning, #d19a66)" },
-  { tag: tags.propertyName, color: "var(--fg-strong)" },
-  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: "var(--term-cyan, #56b6c2)" },
+  { tag: tags.keyword, color: "var(--api-syntax-keyword)", fontWeight: "600" },
+  { tag: [tags.string, tags.special(tags.string)], color: "var(--api-syntax-string)" },
+  { tag: tags.number, color: "var(--api-syntax-number)" },
+  { tag: tags.bool, color: "var(--api-syntax-keyword)" },
+  { tag: tags.null, color: "var(--api-syntax-null)" },
+  { tag: tags.comment, color: "var(--api-syntax-comment)", fontStyle: "italic" },
+  { tag: [tags.typeName, tags.className], color: "var(--api-syntax-keyword)" },
+  { tag: tags.propertyName, color: "var(--api-syntax-key)" },
+  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: "var(--api-syntax-function)" },
 ]);
 
 const theme = EditorView.theme({

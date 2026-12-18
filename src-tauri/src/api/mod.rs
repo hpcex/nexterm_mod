@@ -38,7 +38,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::app_paths::data_dir;
 use crate::manager::TerminalSink;
-use crate::models::SessionConfig;
+use crate::models::{ProtocolType, SessionConfig};
 
 pub use route::{Route, RouteDesc};
 
@@ -228,21 +228,67 @@ pub fn folder_key(path: &Path) -> String {
     format!("path:{}", canonical(path).to_string_lossy().to_lowercase())
 }
 
-/// Where a session's collection is, its store key, and whether it is managed.
-pub fn locate(session: &SessionConfig) -> Result<(PathBuf, String, bool)> {
-    let cfg = session.api.clone().unwrap_or_default();
-    if let Some(folder) = cfg.folder.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
-        let path = PathBuf::from(folder);
-        if !path.is_dir() {
-            bail!("folder_missing: 集合目录不存在：{folder}，请在会话设置里重新选择");
+/// Prevent a local folder from aliasing managed data (including another session or drafts).
+fn local_root(folder: &str, managed: &Path) -> Result<PathBuf> {
+    let path = canonical(Path::new(folder));
+    let root = canonical(managed).to_string_lossy().to_lowercase();
+    if path.ancestors().any(|p| p.to_string_lossy().to_lowercase() == root) {
+        bail!("请选择 Nexterm 管理目录以外的文件夹");
+    }
+    Ok(path)
+}
+
+/// Check every save path, including duplicate, import and the missing-folder picker.
+pub(crate) fn validate_sessions(sessions: &[SessionConfig], managed: &Path) -> Result<()> {
+    let mut ids = std::collections::HashSet::new();
+    let mut folders = HashMap::new();
+    for session in sessions.iter().filter(|s| s.protocol == ProtocolType::Api) {
+        if !sync::valid_id(&session.id) || !ids.insert(session.id.to_ascii_lowercase()) {
+            bail!("API 会话 ID 无效或重复：{}", session.id);
         }
-        return Ok((canonical(&path), folder_key(&path), false));
+        let Some(cfg) = &session.api else { continue };
+        if cfg.drafts || cfg.pane.is_some() {
+            bail!("临时调试设置不能保存到 API 会话");
+        }
+        if let Some(folder) = cfg.folder.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
+            let path = local_root(folder, managed)?;
+            if let Some(owner) = folders.insert(path.to_string_lossy().to_lowercase(), &session.label) {
+                bail!("API 会话“{owner}”已使用此目录，请在原会话中切换经由");
+            }
+        }
     }
-    let id = cfg.collection_id.as_deref().map(str::trim).filter(|i| !i.is_empty()).unwrap_or(DRAFTS_ID).to_string();
-    if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-        bail!("无效的集合 ID：{id}");
+    Ok(())
+}
+
+/// Session identity alone determines managed storage. Route changes never select another root.
+pub fn locate(session: &SessionConfig) -> Result<(PathBuf, String, bool)> {
+    let cfg = session.api.as_ref();
+    if let Some(folder) = cfg.and_then(|c| c.folder.as_deref()).map(str::trim).filter(|f| !f.is_empty()) {
+        let path = local_root(folder, &managed_root())?;
+        if !path.is_dir() {
+            bail!("folder_missing: 请求目录不存在：{folder}，请在会话设置里重新选择");
+        }
+        let key = folder_key(&path);
+        return Ok((path, key, false));
     }
-    Ok((managed_root().join(&id), format!("id:{id}"), true))
+    let id = if cfg.is_some_and(|c| c.drafts) {
+        DRAFTS_ID
+    } else {
+        if !sync::valid_id(&session.id) {
+            bail!("无效的 API 会话 ID：{}", session.id);
+        }
+        &session.id
+    };
+    Ok((managed_root().join(id), format!("id:{id}"), true))
+}
+
+/// Saved profiles may receive a request before the user first opens them.
+fn ensure_managed(root: &Path, label: &str, drafts: bool) -> Result<()> {
+    if !root.join(nexterm_api::collection::ROOT_FILE).exists() {
+        let name = if drafts { "草稿" } else if label.trim().is_empty() { "API" } else { label.trim() };
+        Collection::create(root, name)?;
+    }
+    Ok(())
 }
 
 /// A cheap signature of a collection directory (names, sizes and modification times).
@@ -289,9 +335,8 @@ impl ApiManager {
     pub fn open(&self, instance_id: &str, session: SessionConfig) -> Result<OpenInfo> {
         let (root, key, managed) = locate(&session)?;
         let drafts = key == format!("id:{DRAFTS_ID}");
-        if managed && !root.join(nexterm_api::collection::ROOT_FILE).exists() {
-            let name = if drafts { "草稿".to_string() } else if session.label.trim().is_empty() { "API".into() } else { session.label.trim().to_string() };
-            Collection::create(&root, &name)?;
+        if managed {
+            ensure_managed(&root, &session.label, drafts)?;
         }
         let state = self.collection(&root, &key)?;
         let snapshot = state.collection.snapshot()?;
@@ -615,4 +660,54 @@ pub fn watch(app: tauri::AppHandle) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+    use crate::models::ApiConfig;
+
+    fn session(id: &str) -> SessionConfig {
+        SessionConfig { protocol: ProtocolType::Api, id: id.into(), label: "Orders".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn managed_storage_follows_session_identity_only() {
+        let mut a = session("a");
+        let storage = locate(&a).unwrap();
+        assert_eq!(storage, (managed_root().join("a"), "id:a".into(), true));
+        a.via = Some("bastion".into());
+        a.label = "Renamed".into();
+        assert_eq!(locate(&a).unwrap(), storage);
+        assert_ne!(locate(&session("b")).unwrap(), storage);
+        for id in ["", "../oops", "_drafts", "_DRAFTS"] {
+            assert!(locate(&session(id)).is_err());
+        }
+    }
+
+    #[test]
+    fn drafts_are_only_for_quick_requests() {
+        let mut quick = session("quick");
+        quick.api = Some(ApiConfig { drafts: true, ..Default::default() });
+        assert_eq!(locate(&quick).unwrap().1, "id:_drafts");
+        assert!(validate_sessions(&[quick], &managed_root()).is_err());
+    }
+
+    #[test]
+    fn each_saved_profile_has_its_own_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let managed = temp.path().join("api");
+        let local = temp.path().join("orders");
+        std::fs::create_dir_all(&local).unwrap();
+        let mut a = session("a");
+        let mut b = session("b");
+        let folder = |p: &Path| Some(ApiConfig { folder: Some(p.to_string_lossy().into_owned()), ..Default::default() });
+        a.api = folder(&local);
+        assert!(validate_sessions(&[a.clone(), b.clone()], &managed).is_ok());
+        b.api = folder(&local.join("..").join("orders"));
+        assert!(validate_sessions(&[a, b.clone()], &managed).is_err());
+        b.api = folder(&managed.join("a"));
+        assert!(validate_sessions(&[b], &managed).is_err());
+        assert!(validate_sessions(&[session("same"), session("SAME")], &managed).is_err());
+    }
 }

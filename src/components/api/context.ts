@@ -170,9 +170,7 @@ export interface ApiPaneHost {
   /** The app's modal question. */
   ask: (req: ConfirmRequest) => Promise<ConfirmAnswer>;
   /** Updates fields of a saved session ("save route to session"); resolves to whether it was saved. */
-  onSaveSession: (sessionId: string, patch: Partial<import("../../types/domain").SessionConfig>) => Promise<boolean>;
-  /** Opens a collection (just imported) in a new API tab. */
-  onOpenCollection?: (target: { collectionId?: string; folder?: string; name: string }) => void;
+  onSaveSession: (sessionId: string, patch: Partial<import("../../types/domain").SessionConfig>, paneId?: string) => Promise<boolean>;
   /** Connected SSH panes of this window, saved sessions or not (routes through a pane, "run in terminal"). */
   sshPanes?: import("../../utils/apiRoute").SshPaneRef[];
   /** Opens a terminal session in a new tab; `reuseFrom`: the SSH pane whose connection it opens a shell on. */

@@ -39,7 +39,7 @@ describe("request proxy settings", () => {
     await i18n.changeLanguage("zh-CN");
     const zh = render(custom, "a.yml", { trusted: false });
     expect(zh).toContain("自定义");
-    expect(zh).toContain("集合未受信任");
+    expect(zh).toContain("请求目录未受信任");
   });
 
   it("explains inherit and no proxy", async () => {
@@ -48,8 +48,8 @@ describe("request proxy settings", () => {
     expect(render({}, "b.yml")).toContain("Currently:");
     const direct = render({ requestProxies: { "b.yml": { mode: "direct" } } }, "b.yml");
     expect(direct).toContain('<option value="direct" selected="">No proxy</option>');
-    expect(direct).toContain("The collection proxy is not used");
-    expect(direct).toContain("kept in the collection&#x27;s nexterm.json");
+    expect(direct).toContain("The default proxy is not used");
+    expect(direct).not.toContain("nexterm.json");
   });
 
   it("edits an unsaved request's own proxy, kept with its draft", async () => {
@@ -61,7 +61,7 @@ describe("request proxy settings", () => {
     expect(inherit).toContain('<option value="inherit" selected="">Inherit</option>');
     expect(inherit).toContain("Currently:");
     expect(inherit).not.toMatch(/<select[^>]*disabled=""/);
-    expect(inherit).toContain("Kept with this unsaved request");
+    expect(inherit).toContain("Saved with the draft");
     expect(inherit).not.toContain("Save the request");
     const own = withDraftProxy(draft, custom.requestProxies!["a.yml"]);
     const html = render(taken, draft.path, { trusted: false }, own);
@@ -72,7 +72,7 @@ describe("request proxy settings", () => {
     // Read-only collections keep it read-only.
     expect(render({}, draft.path, { readOnly: true }, own)).toMatch(/<select[^>]*disabled=""/);
     await i18n.changeLanguage("zh-CN");
-    expect(render({}, draft.path, {}, draft)).toContain("随这个未保存的请求保留在本机");
+    expect(render({}, draft.path, {}, draft)).toContain("随草稿保存");
   });
 
   it("marks requests that have a setting of their own", async () => {

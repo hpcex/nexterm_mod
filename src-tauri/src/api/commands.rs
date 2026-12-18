@@ -239,58 +239,40 @@ pub fn api_route_set(ctx: State<'_, AppContext>, instance_id: String, route: Rou
     ctx.apis.set_route(&instance_id, route).map_err(err)
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ManagedCollection {
-    pub id: String,
-    pub name: String,
-    pub root: String,
+/// Validate before creating files or opening a new tab, including for "connect only".
+#[tauri::command]
+pub fn api_prepare_folder(ctx: State<'_, AppContext>, session_id: String, name: String, folder: String, initialize: bool) -> Result<(), String> {
+    let sessions = ctx.storage.lock().map_err(|e| e.to_string())?.load_sessions().map_err(err)?;
+    let managed = super::managed_root();
+    if let Some(root) = prepare_folder(&sessions, &managed, &session_id, &name, &folder, initialize).map_err(err)? {
+        // Only a new or empty folder is ours. Existing files need the normal trust prompt.
+        super::trust::set(&super::folder_key(&root), true);
+    }
+    Ok(())
 }
 
-/// Collections in Nexterm's data folder (for the session editor).
-#[tauri::command]
-pub fn api_collections() -> Vec<ManagedCollection> {
-    let Ok(rd) = std::fs::read_dir(super::managed_root()) else { return Vec::new() };
-    let mut out: Vec<ManagedCollection> = rd
-        .flatten()
-        .filter(|e| e.path().join(nexterm_api::collection::ROOT_FILE).is_file())
-        .map(|e| {
-            let id = e.file_name().to_string_lossy().into_owned();
-            let name = nexterm_api::collection::Collection::open(e.path())
-                .ok()
-                .and_then(|c| c.read(nexterm_api::collection::ROOT_FILE).ok())
-                .and_then(|f| f.node.at(&["info", "name"]).and_then(|n| n.as_str().map(str::to_string)))
-                .unwrap_or_else(|| id.clone());
-            ManagedCollection { id, name, root: e.path().to_string_lossy().into_owned() }
-        })
-        .filter(|c| c.id != super::DRAFTS_ID)
-        .collect();
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    out
-}
-
-/// A new collection: in Nexterm's data folder (no `folder`), or in an (empty or new) folder.
-#[tauri::command]
-pub fn api_collection_create(name: String, folder: Option<String>) -> Result<ManagedCollection, String> {
-    let name = name.trim().to_string();
-    if name.is_empty() {
-        return Err("名称不能为空".into());
+fn prepare_folder(sessions: &[SessionConfig], managed: &Path, id: &str, name: &str, folder: &str, initialize: bool) -> anyhow::Result<Option<std::path::PathBuf>> {
+    if name.trim().is_empty() || folder.trim().is_empty() {
+        anyhow::bail!("名称和请求目录不能为空");
     }
-    match folder.map(|f| f.trim().to_string()).filter(|f| !f.is_empty()) {
-        Some(f) => {
-            let root = std::path::PathBuf::from(&f);
-            nexterm_api::collection::Collection::create(&root, &name).map_err(err)?;
-            // The user's own collection.
-            super::trust::set(&super::folder_key(&root), true);
-            Ok(ManagedCollection { id: String::new(), name, root: f })
-        }
-        None => {
-            let id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
-            let root = super::managed_root().join(&id);
-            nexterm_api::collection::Collection::create(&root, &name).map_err(err)?;
-            Ok(ManagedCollection { id, name, root: root.to_string_lossy().into_owned() })
+    let root = super::local_root(folder.trim(), managed)?;
+    let key = super::folder_key(&root);
+    for s in sessions.iter().filter(|s| s.protocol == crate::models::ProtocolType::Api && s.id != id) {
+        if let Some(other) = s.api.as_ref().and_then(|c| c.folder.as_deref()) {
+            if super::folder_key(Path::new(other.trim())) == key {
+                anyhow::bail!("API 会话“{}”已使用此目录，请在原会话中切换经由", s.label);
+            }
         }
     }
+    let kind = api_folder_kind(root.to_string_lossy().into_owned());
+    match kind.as_str() {
+        "opencollection" => return Ok(None),
+        "bru" => anyhow::bail!("请在会话内导入 Bruno 旧格式（.bru）文件"),
+        "other" if !initialize => anyhow::bail!("目录非空，请先初始化或选择其他目录"),
+        _ => {}
+    }
+    nexterm_api::collection::Collection::create(&root, name.trim())?;
+    Ok((kind == "empty" || kind == "missing").then_some(root))
 }
 
 /// Whether a folder holds a collection (`opencollection.yml`), a Bruno `.bru` one, or nothing.
@@ -907,22 +889,9 @@ fn merge_protobuf(c: &nexterm_api::collection::Collection, imported: &Value) -> 
     Ok(())
 }
 
-/// Where an import goes: a new collection in the data folder, a new collection in a folder, or
-/// a new folder inside an open collection.
-#[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum ImportTarget {
-    Managed,
-    Folder { folder: String },
-    Into { root: String, parent: String },
-}
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportDone {
-    pub root: String,
-    /// New collection in the data folder: its id (for the session).
-    pub collection_id: Option<String>,
     /// Imported into an open collection: the new folder's path.
     pub folder: Option<String>,
     pub requests: usize,
@@ -982,95 +951,51 @@ fn unique_name(dir: &Path, stem: &str, ext: &str) -> String {
     (2..1000).map(|n| format!("{stem} ({n}){ext}")).find(|c| !taken(c)).unwrap_or(first)
 }
 
-/// Writes an imported collection (from the frontend importers) as OpenCollection files.
+/// Import requests into a new subfolder of the active session. Environments join the same session.
 #[tauri::command]
-pub fn api_import(ctx: State<'_, AppContext>, target: ImportTarget, collection: ImportedCollection) -> Result<ImportDone, String> {
-    use nexterm_api::collection::{Collection, ROOT_FILE};
+pub fn api_import(ctx: State<'_, AppContext>, root: String, parent: String, collection: ImportedCollection) -> Result<ImportDone, String> {
+    let s = ctx.apis.by_root(&root).map_err(err)?;
+    let done = write_import(&s.collection, &s.key, &parent, collection)?;
+    ctx.apis.touch(&s);
+    Ok(done)
+}
+
+fn write_import(c: &nexterm_api::collection::Collection, key: &str, parent: &str, collection: ImportedCollection) -> Result<ImportDone, String> {
     let mut count = 0usize;
     let name = if collection.name.trim().is_empty() { "Imported".to_string() } else { collection.name.trim().to_string() };
-    // Environments written, by the name they had in the import.
-    let mut env_names: Vec<(String, String)> = Vec::new();
-    let into = matches!(target, ImportTarget::Into { .. });
-    let (c, collection_id, folder, key) = match target {
-        ImportTarget::Into { root, parent } => {
-            let s = ctx.apis.by_root(&root).map_err(err)?;
-            let c = Collection::open(s.collection.root()).map_err(err)?;
-            c.ensure_writable().map_err(err)?;
-            write_import_files(&c, &collection.files).map_err(err)?;
-            merge_protobuf(&c, &collection.root).map_err(err)?;
-            // Environments only (a Postman environment file): no folder.
-            let rel = if collection.environments_only && collection.items.is_empty() {
-                None
-            } else {
-                let dir = s.collection.resolve(&parent).map_err(err)?;
-                let folder_name = unique_name(&dir, &nexterm_api::collection::sanitize_name(&name), "");
-                let rel = nexterm_api::collection::join_rel(&parent, &folder_name);
-                // The collection's own defaults become the new folder's.
-                let mut f = serde_json::json!({ "info": { "name": name, "type": "folder" } });
-                if let Some(req) = collection.root.get("request").filter(|r| r.is_object()) {
-                    f["request"] = req.clone();
-                } else {
-                    f["request"] = serde_json::json!({ "auth": "inherit" });
-                }
-                if let Some(docs) = collection.root.get("docs") {
-                    f["docs"] = docs.clone();
-                }
-                std::fs::create_dir_all(c.resolve(&rel).map_err(err)?).map_err(|e| e.to_string())?;
-                c.write(&format!("{rel}/{}", nexterm_api::collection::FOLDER_FILE), &f, None).map_err(err)?;
-                write_items(&c, &rel, &collection.items, &mut count).map_err(err)?;
-                Some(rel)
-            };
-            // The environments join the collection's (a name already there gets a suffix).
-            env_names = write_import_environments(&c, &collection.environments).map_err(err)?;
-            let key = s.key.clone();
-            ctx.apis.touch(&s);
-            (c, None, rel, key)
+    c.ensure_writable().map_err(err)?;
+    write_import_files(c, &collection.files).map_err(err)?;
+    merge_protobuf(c, &collection.root).map_err(err)?;
+    // Environments only (a Postman environment file): no folder.
+    let rel = if collection.environments_only && collection.items.is_empty() {
+        None
+    } else {
+        let dir = c.resolve(parent).map_err(err)?;
+        let folder_name = unique_name(&dir, &nexterm_api::collection::sanitize_name(&name), "");
+        let rel = nexterm_api::collection::join_rel(parent, &folder_name);
+        // The collection's own defaults become the new folder's.
+        let mut f = serde_json::json!({ "info": { "name": name, "type": "folder" } });
+        if let Some(req) = collection.root.get("request").filter(|r| r.is_object()) {
+            f["request"] = req.clone();
+        } else {
+            f["request"] = serde_json::json!({ "auth": "inherit" });
         }
-        ImportTarget::Managed => {
-            let id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
-            let c = Collection::create(super::managed_root().join(&id), &name).map_err(err)?;
-            (c, Some(id.clone()), None, format!("id:{id}"))
+        if let Some(docs) = collection.root.get("docs") {
+            f["docs"] = docs.clone();
         }
-        ImportTarget::Folder { folder } => {
-            let path = std::path::PathBuf::from(folder.trim());
-            if path.join(ROOT_FILE).exists() {
-                return Err("目标目录里已经有集合".into());
-            }
-            let c = Collection::create(&path, &name).map_err(err)?;
-            let key = super::folder_key(&path);
-            // What the user imported is trusted, like collections in the data folder.
-            super::trust::set(&key, true);
-            (c, None, None, key)
-        }
+        std::fs::create_dir_all(c.resolve(&rel).map_err(err)?).map_err(|e| e.to_string())?;
+        c.write(&format!("{rel}/{}", nexterm_api::collection::FOLDER_FILE), &f, None).map_err(err)?;
+        write_items(c, &rel, &collection.items, &mut count).map_err(err)?;
+        Some(rel)
     };
-    if !into {
-        // opencollection.yml: what the importer made, with our version and the name.
-        let mut root = collection.root.clone();
-        if !root.is_object() {
-            root = serde_json::json!({});
-        }
-        root["opencollection"] = Value::String("1.0.0".into());
-        if !root.get("info").is_some_and(Value::is_object) {
-            root["info"] = serde_json::json!({});
-        }
-        root["info"]["name"] = Value::String(name.clone());
-        let mut existing = c.read(ROOT_FILE).map(|f| f.node.to_json()).unwrap_or(Value::Null);
-        if let (Some(e), Some(r)) = (existing.as_object_mut(), root.as_object()) {
-            for (k, v) in r {
-                e.insert(k.clone(), v.clone());
-            }
-        }
-        c.write(ROOT_FILE, &existing, None).map_err(err)?;
-        write_import_files(&c, &collection.files).map_err(err)?;
-        write_items(&c, "", &collection.items, &mut count).map_err(err)?;
-        env_names = write_import_environments(&c, &collection.environments).map_err(err)?;
-    }
+    // The environments join the collection's (a name already there gets a suffix).
+    let env_names = write_import_environments(c, &collection.environments).map_err(err)?;
     // Secret values go with their environment, under the name it was written with; one that
     // was not written (no such environment in the import) is dropped rather than attached to an
     // unrelated environment of the collection.
-    for s in &collection.secrets {
-        if let Some((_, written)) = env_names.iter().find(|(from, _)| from == &s.environment) {
-            store::set_secret(&key, written, &s.name, Some(&s.value)).map_err(err)?;
+    for secret in &collection.secrets {
+        if let Some((_, written)) = env_names.iter().find(|(from, _)| from == &secret.environment) {
+            store::set_secret(key, written, &secret.name, Some(&secret.value)).map_err(err)?;
         }
     }
     if !collection.globals.is_empty() {
@@ -1083,7 +1008,7 @@ pub fn api_import(ctx: State<'_, AppContext>, target: ImportTarget, collection: 
         store::set_globals(&globals).map_err(err)?;
     }
     let environments = env_names.into_iter().map(|(_, n)| n).collect();
-    Ok(ImportDone { root: c.root().to_string_lossy().into_owned(), collection_id, folder, requests: count, environments })
+    Ok(ImportDone { folder: rel, requests: count, environments })
 }
 
 /// Reads a folder for the multi-file importers (`.bru` collections, Postman v3, `.http` files):
@@ -1268,4 +1193,52 @@ pub fn api_runner_report(instance_id: String, format: String, path: String) -> R
         _ => serde_json::to_string_pretty(r).unwrap_or_default(),
     };
     std::fs::write(&path, text).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+    use nexterm_api::collection::Collection;
+    use serde_json::json;
+
+    #[test]
+    fn local_storage_is_initialized_once_and_cannot_be_reused() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("local");
+        let managed = temp.path().join("api");
+        let path = root.to_str().unwrap();
+        std::fs::create_dir(&root).unwrap();
+        assert!(prepare_folder(&[], &managed, "a", "Orders", path, false).unwrap().is_some());
+        let a = SessionConfig {
+            id: "a".into(),
+            protocol: crate::models::ProtocolType::Api,
+            api: Some(crate::models::ApiConfig { folder: Some(path.to_string()), ..Default::default() }),
+            ..Default::default()
+        };
+        let saved = [a];
+        assert!(prepare_folder(&saved, &managed, "a", "Edited", path, false).unwrap().is_none());
+        assert!(prepare_folder(&saved, &managed, "b", "Copy", path, false).is_err());
+        assert_eq!(Collection::open(&root).unwrap().snapshot().unwrap().name, "Orders");
+    }
+
+    #[test]
+    fn imports_stay_under_the_selected_session_and_preserve_existing_requests() {
+        let temp = tempfile::tempdir().unwrap();
+        let session = Collection::create(temp.path(), "Orders").unwrap();
+        let parent = session.create_folder("", "v1").unwrap();
+        let data = json!({
+            "name": "Imported",
+            "root": { "request": { "auth": "inherit" } },
+            "items": [{ "kind": "request", "name": "List", "json": { "http": { "method": "GET", "url": "https://example.test/" } } }],
+            "environments": [{ "name": "Dev", "json": { "variables": [] } }]
+        });
+        for suffix in ["", " (2)"] {
+            let done = write_import(&session, "id:a", &parent, serde_json::from_value(data.clone()).unwrap()).unwrap();
+            assert_eq!(done.requests, 1);
+            assert_eq!(done.folder.unwrap(), format!("v1/Imported{suffix}"));
+            assert!(session.read(&format!("v1/Imported{suffix}/List.yml")).is_ok());
+            assert_eq!(done.environments, vec![format!("Dev{suffix}")]);
+        }
+        assert_eq!(session.snapshot().unwrap().name, "Orders");
+    }
 }

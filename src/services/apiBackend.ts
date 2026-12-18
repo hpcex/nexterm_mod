@@ -21,7 +21,6 @@ import type {
   ApiWsConnectInfo,
   ApiWsEvent,
   ApiJson,
-  ApiManagedCollection,
   ApiNextermSettings,
   ApiRequestSettings,
   ApiOpenInfo,
@@ -104,8 +103,8 @@ export const apiBackend = {
   clearCookies: (root: string, domain?: string) => call<void>("api_cookies_clear", { root, domain: domain ?? null }),
   deleteCookie: (root: string, domain: string, path: string, name: string) => call<void>("api_cookie_delete", { root, domain, path, name }),
   setRoute: (instanceId: string, route: ApiRoute) => call<ApiRouteStatus>("api_route_set", { instanceId, route }),
-  collections: () => call<ApiManagedCollection[]>("api_collections"),
-  createCollection: (name: string, folder?: string) => call<ApiManagedCollection>("api_collection_create", { name, folder: folder ?? null }),
+  prepareFolder: (sessionId: string, name: string, folder: string, initialize = false) =>
+    call<void>("api_prepare_folder", { sessionId, name, folder, initialize }),
   folderKind: (folder: string) => call<ApiFolderKind>("api_folder_kind", { folder }),
   /** Runs a request; `onEvent` gets the status and headers when they arrive, server-sent events and progress. */
   send: (instanceId: string, args: ApiSendArgs, onEvent?: (e: ApiSendEvent) => void) =>
@@ -187,14 +186,9 @@ export const apiBackend = {
   historyDelete: (id: string) => call<void>("api_history_delete", { id }),
   historyClear: (collection?: string) => call<void>("api_history_clear", { collection: collection ?? null }),
   // ---- import
-  /**
-   * Writes an imported collection (`utils/apiImport`): a new collection in the data folder or a
-   * folder, or a new folder inside an open collection.
-   */
-  importCollection: (
-    target: { kind: "managed" } | { kind: "folder"; folder: string } | { kind: "into"; root: string; parent: string },
-    collection: ImportedCollection
-  ) => call<{ root: string; collectionId?: string; folder?: string; requests: number; environments: string[] }>("api_import", { target, collection }),
+  /** Import requests and environments into the current session. */
+  importCollection: (root: string, parent: string, collection: ImportedCollection) =>
+    call<{ folder?: string; requests: number; environments: string[] }>("api_import", { root, parent, collection }),
   /** Text files of a folder (`.bru` collections, Postman v3, `.http`), for the importers. */
   readFolder: (folder: string) => call<ImportFile[]>("api_read_folder", { folder }),
   /** Services, methods and example messages of `.proto` files (compiled by the backend). */
@@ -208,14 +202,14 @@ export const apiBackend = {
     root: string,
     path: string,
     item: ApiJson | undefined,
-    target: { collectionId?: string; folder?: string },
+    targetSessionId: string,
     parent: string,
     keepFolders: boolean,
     name?: string,
     settings?: ApiRequestSettings
-  ) => call<{ root: string; path: string }>("api_copy_request", { root, path, item: item ?? null, settings: settings ?? null, target, parent, keepFolders, name: name ?? null }),
+  ) => call<{ root: string; path: string }>("api_copy_request", { root, path, item: item ?? null, settings: settings ?? null, targetSessionId, parent, keepFolders, name: name ?? null }),
   /** Folders of a collection that is not open (copy target). */
-  collectionFolders: (target: { collectionId?: string; folder?: string }) => call<string[]>("api_collection_folders", { target }),
+  sessionFolders: (targetSessionId: string) => call<string[]>("api_collection_folders", { targetSessionId }),
   /** A GraphQL schema cached on this computer: `{ data, savedAt }` (`data`: introspection or `{ sdl }`). */
   gqlSchemaCacheGet: (key: string) => call<{ data: unknown; savedAt: number } | null>("api_gql_schema_cache_get", { key }),
   gqlSchemaCachePut: (key: string, data: unknown) => call<void>("api_gql_schema_cache_put", { key, data }),

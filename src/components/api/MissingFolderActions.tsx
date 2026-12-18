@@ -37,18 +37,14 @@ export const MissingFolderActions: React.FC<MissingFolderActionsProps> = ({ sess
     run(async () => {
       const dir = await backend.pickDirectory(t("api.more.missing.pick"));
       if (!dir) return;
-      const kind = await apiBackend.folderKind(dir);
-      if (kind === "bru") throw new Error(t("api.open.bru_format"));
-      if (kind === "other") throw new Error(t("api.more.missing.notCollection", { folder: dir }));
-      // An empty or new folder gets a collection.
-      if (kind !== "opencollection") await apiBackend.createCollection(session.label.trim() || "API", dir);
+      await apiBackend.prepareFolder(session.id, session.label.trim() || "API", dir);
       // The session now points there; saving it reopens the pane (`ApiPane` watches the folder).
-      if (!(await onSaveSession({ api: { ...(session.api ?? {}), folder: dir, collectionId: undefined } }))) throw new Error(t("api.more.missing.notSaved"));
+      if (!(await onSaveSession({ api: { folder: dir } }))) throw new Error(t("api.more.missing.notSaved"));
     });
 
   const create = () =>
     run(async () => {
-      await apiBackend.createCollection(session.label.trim() || "API", folder);
+      await apiBackend.prepareFolder(session.id, session.label.trim() || "API", folder);
       toast(t("api.more.missing.created", { folder }));
       onReconnect();
     });

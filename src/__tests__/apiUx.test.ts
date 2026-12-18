@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { apiUxResources } from "../i18n.apiUx";
 import type { ApiTreeNode } from "../types/api";
 import {
+  activeAfterClose,
   clampSplit,
   cleanRequestSettings,
   draftChanged,
@@ -201,5 +202,20 @@ describe("request / response layout", () => {
 describe("strings", () => {
   it("keeps Chinese and English in step", () => {
     expect(keys(apiUxResources["en-US"]).sort()).toEqual(keys(apiUxResources["zh-CN"]).sort());
+  });
+});
+
+describe("closing API tabs", () => {
+  const tabs = ["a", "b", "c", "d"].map((id) => ({ id }));
+
+  it("keeps the current tab when closing other tabs", () => {
+    expect(activeAfterClose(tabs, "b", new Set(["a", "c", "d"]))).toBe("b");
+    expect(activeAfterClose(tabs, "d", new Set(["b"]))).toBe("d");
+  });
+
+  it("selects the next available neighbor or clears the active tab", () => {
+    expect(activeAfterClose(tabs, "b", new Set(["b", "c"]))).toBe("d");
+    expect(activeAfterClose(tabs, "d", new Set(["d"]))).toBe("c");
+    expect(activeAfterClose(tabs, "b", new Set(["a", "b", "c", "d"]))).toBe("");
   });
 });

@@ -1,11 +1,9 @@
 // Import into the API workbench: pasted text (curl / grpcurl / websocat, or a file's contents),
 // picked or dropped files, or a folder (Bruno .bru collections, Postman v3, .http files). The
-// importers (`utils/apiImport`, loaded on first use) turn them into a collection, which the
-// backend writes (`api_import`) as a new collection in Nexterm's data folder or a folder of the
-// user's, or as a new folder inside the open collection.
+// resulting requests go in a folder of this session. Environment-only files need no folder.
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, ClipboardPaste, FileUp, FolderOpen, Loader2, Upload, X } from "lucide-react";
+import { AlertTriangle, ClipboardPaste, Download, FileUp, FolderOpen, Loader2, X } from "lucide-react";
 import { apiBackend } from "../../services/apiBackend";
 import { backend } from "../../services/backend";
 import type { ImportedCollection, ImportedItem, ImportFile, ImportFormat } from "../../utils/apiImport";
@@ -13,10 +11,9 @@ import { detectImportFormat, detectTextFormat, importFiles, importText } from ".
 import { folderPaths } from "../../utils/apiPaneOps";
 import { useApiPane } from "./context";
 
-const FORMATS: ImportFormat[] = ["postman", "postman-v3", "openapi", "insomnia", "bruno", "opencollection", "har", "http", "graphql", "proto", "curl", "grpcurl", "websocat"];
+const FORMATS: ImportFormat[] = ["postman", "postman-v3", "reqable", "openapi", "insomnia", "bruno", "opencollection", "har", "http", "graphql", "proto", "curl", "grpcurl", "websocat"];
 
 type Source = "paste" | "files" | "folder";
-type Target = "into" | "managed" | "folder";
 
 function countItems(items: ImportedItem[]): { folders: number; requests: number } {
   let folders = 0;
@@ -36,11 +33,9 @@ export interface ImportDialogProps {
   /** Folder of the open collection to import into ("" for its root). */
   parent?: string;
   onClose: () => void;
-  /** Opens a new collection (after importing as one). */
-  onOpenCollection?: (target: { collectionId?: string; folder?: string; name: string }) => void;
 }
 
-export const ImportDialog: React.FC<ImportDialogProps> = ({ parent, onClose, onOpenCollection }) => {
+export const ImportDialog: React.FC<ImportDialogProps> = ({ parent, onClose }) => {
   const { t } = useTranslation();
   const pane = useApiPane();
   const [source, setSource] = useState<Source>("paste");
@@ -56,9 +51,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({ parent, onClose, onO
   const [preview, setPreview] = useState<{ collection: ImportedCollection; format: ImportFormat } | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [target, setTarget] = useState<Target>(pane.readOnly ? "managed" : "into");
   const [into, setInto] = useState(parent ?? "");
-  const [targetFolder, setTargetFolder] = useState("");
   const [dragOver, setDragOver] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const folders = useMemo(() => folderPaths(pane.snapshot.tree), [pane.snapshot.tree]);
@@ -144,29 +137,11 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({ parent, onClose, onO
     try {
       const p = preview ?? (await run());
       if (!p) return;
-      const dest =
-        target === "into"
-          ? ({ kind: "into", root: pane.root, parent: into } as const)
-          : target === "folder"
-            ? ({ kind: "folder", folder: targetFolder } as const)
-            : ({ kind: "managed" } as const);
-      if (target === "folder" && !targetFolder) {
-        setError(t("api.import.needFolder"));
-        return;
-      }
-      const done = await apiBackend.importCollection(dest, p.collection);
-      if (target === "into") {
-        await pane.refresh();
-        apiBackend.notifyChanged(pane.root);
-        pane.toast(
-          done.folder
-            ? t("api.import.doneInto", { count: done.requests, folder: done.folder }) + (done.environments.length ? ` · ${t("api.more.import.envsAdded", { names: done.environments.join(", ") })}` : "")
-            : t("api.more.import.envsAdded", { names: done.environments.join(", ") || "—" })
-        );
-      } else {
-        pane.toast(t("api.import.doneNew", { count: done.requests, name: p.collection.name }));
-        onOpenCollection?.({ collectionId: done.collectionId, folder: target === "folder" ? done.root : undefined, name: p.collection.name });
-      }
+      const done = await apiBackend.importCollection(pane.root, into, p.collection);
+      await pane.refresh();
+      apiBackend.notifyChanged(pane.root);
+      const added = done.environments.length ? t("api.more.import.envsAdded", { names: done.environments.join(", ") }) : "";
+      pane.toast([done.folder && t("api.import.doneInto", { count: done.requests, folder: done.folder }), added].filter(Boolean).join(" · "));
       onClose();
     } catch (e) {
       setError(String(e));
@@ -248,10 +223,12 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({ parent, onClose, onO
               ))}
             </select>
           </div>
-          <div className="api-form-row">
-            <span className="api-form-label">{t("api.import.name")}</span>
-            <input className="text-input" value={name} placeholder={t("api.import.namePlaceholder")} onChange={(e) => setName(e.target.value)} />
-          </div>
+          {!preview?.collection.environmentsOnly && (
+            <label className="api-form-row">
+              <span className="api-form-label">{t("api.import.name")}</span>
+              <input className="text-input" value={name} placeholder={t("api.import.namePlaceholder")} onChange={(e) => setName(e.target.value)} />
+            </label>
+          )}
           {effective === "openapi" && (
             <div className="api-form-row">
               <span className="api-form-label">{t("api.import.groupBy")}</span>
@@ -284,12 +261,10 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({ parent, onClose, onO
               <input className="text-input" value={graphqlUrl} placeholder="https://api.example.com/graphql" onChange={(e) => setGraphqlUrl(e.target.value)} />
             </div>
           )}
-          <div className="api-section-title">{t("api.import.target")}</div>
-          {!pane.readOnly && (
-            <label className="radio-row api-import-target">
-              <input type="radio" checked={target === "into"} onChange={() => setTarget("into")} />
-              <span>{t("api.import.into", { name: pane.snapshot.name })}</span>
-              <select className="text-input" value={into} disabled={target !== "into"} onChange={(e) => setInto(e.target.value)}>
+          {!preview?.collection.environmentsOnly && (
+            <label className="api-form-row">
+              <span className="api-form-label">{t("api.import.target")}</span>
+              <select className="text-input" value={into} onChange={(e) => setInto(e.target.value)}>
                 <option value="">{t("api.import.rootFolder")}</option>
                 {folders.map((f) => (
                   <option key={f.path} value={f.path}>
@@ -300,27 +275,6 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({ parent, onClose, onO
               </select>
             </label>
           )}
-          <label className="radio-row api-import-target">
-            <input type="radio" checked={target === "managed"} onChange={() => setTarget("managed")} />
-            <span>{t("api.import.managed")}</span>
-          </label>
-          <label className="radio-row api-import-target">
-            <input type="radio" checked={target === "folder"} onChange={() => setTarget("folder")} />
-            <span>{t("api.import.newFolder")}</span>
-            <input className="text-input" readOnly value={targetFolder} placeholder={t("api.import.pickTarget")} disabled={target !== "folder"} />
-            <button
-              type="button"
-              className="btn-ghost btn-xs"
-              disabled={target !== "folder"}
-              onClick={() =>
-                void backend.pickDirectory(t("api.import.pickTarget")).then((d) => {
-                  if (d) setTargetFolder(d);
-                })
-              }
-            >
-              <FolderOpen size={12} />
-            </button>
-          </label>
           {preview && counts && (
             <div className="api-import-preview">
               <div>
@@ -352,8 +306,8 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({ parent, onClose, onO
           <button type="button" className="btn-ghost btn-sm" onClick={onClose} disabled={busy}>
             {t("api.import.cancel")}
           </button>
-          <button type="button" className="btn-primary btn-sm" disabled={!ready || busy || !effective} onClick={() => void doImport()}>
-            {busy ? <Loader2 size={12} className="spin" /> : <Upload size={12} />} {t("api.import.import")}
+          <button type="button" className="btn-primary btn-sm" disabled={!ready || busy || !effective || pane.readOnly} onClick={() => void doImport()}>
+            {busy ? <Loader2 size={12} className="spin" /> : <Download size={12} />} {t("api.import.import")}
           </button>
         </div>
       </div>

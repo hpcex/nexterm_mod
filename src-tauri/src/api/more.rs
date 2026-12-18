@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use nexterm_api::collection::{join_rel, Collection, RequestSettings, FOLDER_FILE};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Emitter, State};
 
@@ -25,16 +25,6 @@ pub fn api_proto_describe(files: Vec<nexterm_api::grpc::proto_import::ProtoSourc
 
 // ---- copy a request into another collection ----
 
-/// The collection a request is copied into: one in Nexterm's data folder or a folder on disk.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CopyTarget {
-    #[serde(default)]
-    pub collection_id: Option<String>,
-    #[serde(default)]
-    pub folder: Option<String>,
-}
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CopyDone {
@@ -42,15 +32,19 @@ pub struct CopyDone {
     pub path: String,
 }
 
-fn target_root(t: &CopyTarget) -> anyhow::Result<PathBuf> {
-    if let Some(f) = t.folder.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
-        return Ok(PathBuf::from(f));
+/// Resolve the destination from the saved profile, never from a caller-supplied path.
+fn copy_target(ctx: &AppContext, session_id: &str, create: bool) -> anyhow::Result<Option<Collection>> {
+    let sessions = ctx.storage.lock().map_err(|e| anyhow::anyhow!("{e}"))?.load_sessions()?;
+    let target = sessions.iter().find(|s| s.id == session_id && s.protocol == crate::models::ProtocolType::Api)
+        .ok_or_else(|| anyhow::anyhow!("找不到目标 API 会话"))?;
+    let (root, _, managed) = super::locate(target)?;
+    if managed {
+        if !create && !root.join(nexterm_api::collection::ROOT_FILE).exists() {
+            return Ok(None);
+        }
+        super::ensure_managed(&root, &target.label, false)?;
     }
-    let id = t.collection_id.as_deref().map(str::trim).filter(|i| !i.is_empty()).ok_or_else(|| anyhow::anyhow!("没有选择集合"))?;
-    if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-        anyhow::bail!("无效的集合 ID：{id}");
-    }
-    Ok(super::managed_root().join(id))
+    Ok(Some(Collection::open(root)?))
 }
 
 /// Creates the folders of `folders` (relative path, with the source's `folder.yml` names) in
@@ -121,17 +115,16 @@ pub fn api_copy_request(
     path: String,
     item: Option<Value>,
     settings: Option<RequestSettings>,
-    target: CopyTarget,
+    target_session_id: String,
     parent: String,
     keep_folders: bool,
     name: Option<String>,
 ) -> Result<CopyDone, String> {
     let s = ctx.apis.by_root(&root).map_err(err)?;
-    let target_root = target_root(&target).map_err(err)?;
-    if super::canonical(&target_root) == super::canonical(s.collection.root()) {
-        return Err("不能复制到同一个集合".into());
+    let dest = copy_target(&ctx, &target_session_id, true).map_err(err)?.ok_or("找不到目标 API 会话")?;
+    if super::folder_key(dest.root()) == super::folder_key(s.collection.root()) {
+        return Err("不能复制到同一个会话".into());
     }
-    let dest = Collection::open(&target_root).map_err(err)?;
     let rel = copy_request(&s.collection, &path, item, settings.as_ref(), &dest, &parent, keep_folders, name.as_deref()).map_err(err)?;
     let root_text = dest.root().to_string_lossy().into_owned();
     // Panes showing the target collection reload it.
@@ -157,9 +150,8 @@ pub fn api_create_with(ctx: State<'_, AppContext>, root: String, parent: String,
 
 /// The folders of a collection that is not open (for the copy target picker).
 #[tauri::command]
-pub fn api_collection_folders(target: CopyTarget) -> Result<Vec<String>, String> {
-    let root = target_root(&target).map_err(err)?;
-    let c = Collection::open(&root).map_err(err)?;
+pub fn api_collection_folders(ctx: State<'_, AppContext>, target_session_id: String) -> Result<Vec<String>, String> {
+    let Some(c) = copy_target(&ctx, &target_session_id, false).map_err(err)? else { return Ok(Vec::new()) };
     let snap = c.snapshot().map_err(err)?;
     if snap.read_only {
         return Err(snap.error.unwrap_or_else(|| "集合只读".into()));

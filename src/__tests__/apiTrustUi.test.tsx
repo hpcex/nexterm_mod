@@ -19,10 +19,10 @@ describe("collection trust UI", () => {
   it("says what trusting turns on", async () => {
     await i18n.changeLanguage("en-US");
     const html = renderToStaticMarkup(<TrustBanner trust={state({})} onTrust={vi.fn()} />);
-    expect(html).toContain("Collection proxy p.corp:3128");
+    expect(html).toContain("Default proxy p.corp:3128");
     expect(html).toContain("Ignore certificate errors");
     expect(html).toContain("environment variables HOME");
-    expect(html).toContain("Trust this collection");
+    expect(html).toContain("Trust this request folder");
     expect(renderToStaticMarkup(<TrustBanner trust={state({ trusted: true })} onTrust={vi.fn()} />)).toBe("");
     expect(renderToStaticMarkup(<TrustBanner trust={state({ managed: true })} onTrust={vi.fn()} />)).toBe("");
     expect(renderToStaticMarkup(<TrustBanner trust={state({ needsTrust: false })} onTrust={vi.fn()} />)).toBe("");
@@ -45,7 +45,7 @@ describe("collection trust UI", () => {
       timings: { sendMs: 0, waitMs: 0, downloadMs: 0, totalMs: 1 },
     };
     const html = renderToStaticMarkup(<TimelineView timeline={[ex]} />);
-    expect(html).toContain("Collection not trusted; not applied: Ignore certificate errors, Client certificates");
+    expect(html).toContain("These settings are disabled until you trust this folder — Ignore certificate errors, Client certificates");
   });
 
   it("offers the Windows logon for NTLM", async () => {

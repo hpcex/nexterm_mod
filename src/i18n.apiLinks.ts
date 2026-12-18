@@ -11,9 +11,9 @@ const ZH = {
     viaPane: "{{name}}（复用窗格“{{pane}}”的连接）",
     viaBackground: "{{name}}（后台登录）",
     pane: "SSH 窗格 {{name}}",
-    collectionProxy: "集合代理 {{host}}",
+    collectionProxy: "默认代理 {{host}}",
     openPanes: "已打开的 SSH 窗格（未保存的会话）",
-    paneHint: "经这个窗格的连接发送请求。窗格的会话没有保存，这个路由不能保存到会话。",
+    paneHint: "临时连接，不能保存为默认路线。",
     paneGone: "（已关闭的窗格）",
   },
   state: {
@@ -71,9 +71,9 @@ const EN: typeof ZH = {
     viaPane: "{{name}} (reusing the connection of pane “{{pane}}”)",
     viaBackground: "{{name}} (background login)",
     pane: "SSH pane {{name}}",
-    collectionProxy: "Collection proxy {{host}}",
+    collectionProxy: "Default proxy {{host}}",
     openPanes: "Open SSH panes (unsaved sessions)",
-    paneHint: "Requests go through this pane's connection. Its session isn't saved, so this route can't be saved to the session.",
+    paneHint: "Temporary connection. Cannot be saved as the default route.",
     paneGone: "(closed pane)",
   },
   state: {

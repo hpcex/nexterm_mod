@@ -100,7 +100,7 @@ export function apiDraftSession(t: TFunction, id: string, draft: ApiDraft, via?:
   const pane = isPaneRef(via) ? via : null;
   const saved = via && !isPaneRef(via) ? via : undefined;
   const session = draftSession(id, draft, quickBase(id, ""), saved);
-  return { ...session, label: apiTabLabel(t, draft, via), ...(pane ? { api: { pane: pane.paneId } } : {}), ...(node && !via ? { node } : {}) };
+  return { ...session, label: apiTabLabel(t, draft, via), ...(pane ? { api: { drafts: true, pane: pane.paneId } } : {}), ...(node && !via ? { node } : {}) };
 }
 
 /** A new API session (to save from the session editor) going through the saved SSH session `via`, in its group. */

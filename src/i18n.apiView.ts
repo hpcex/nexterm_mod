@@ -28,7 +28,7 @@ const ZH = {
     },
     sse: {
       autoReconnect: "断线自动重连",
-      autoReconnectHint: "事件流结束或断开后按服务器的 retry 间隔（默认 3 秒）重新连接，并带上 Last-Event-ID；连续失败时逐渐延长间隔",
+      autoReconnectHint: "断开后自动重连，尝试从上次事件继续。",
       reconnectIn: "{{seconds}} 秒后第 {{attempt}} 次重连",
       reconnectNow: "立即重连",
       cancelReconnect: "停止重连",
@@ -106,7 +106,7 @@ const EN: typeof ZH = {
     },
     sse: {
       autoReconnect: "Reconnect automatically",
-      autoReconnectHint: "When the event stream ends or drops, connect again after the server's retry time (3 seconds by default) with Last-Event-ID; the wait grows after failed attempts",
+      autoReconnectHint: "Reconnect and try to resume from the last event.",
       reconnectIn: "Reconnecting in {{seconds}} s (attempt {{attempt}})",
       reconnectNow: "Reconnect now",
       cancelReconnect: "Stop reconnecting",

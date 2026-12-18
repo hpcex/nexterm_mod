@@ -170,7 +170,10 @@ export const SessionManager: React.FC<SessionManagerProps> = ({ sessions, onChan
 
   const duplicate = (list: SessionConfig[]) => {
     const suffix = t("sidebar.copySuffix");
-    const copies = list.map((s) => ({ ...s, id: uid(), label: `${s.label} (${suffix})` }));
+    const copies = list.map((s) => {
+      const id = uid();
+      return { ...s, id, label: `${s.label} (${suffix})`, ...(s.protocol === "api" ? { api: {} } : {}) };
+    });
     persist([...sessions, ...copies], t("manager.duplicated", { count: copies.length }));
     setSelected(new Set(copies.map((c) => c.id)));
   };

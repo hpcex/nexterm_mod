@@ -554,9 +554,9 @@ fn run_folder(app: &AppHandle, ctx: &crate::AppContext, pane: &str, state: &Arc<
 
 pub fn call(app: &AppHandle, name: &str, pane: &str, args: &Value) -> Result<String, String> {
     let ctx = app.try_state::<crate::AppContext>().ok_or("Nexterm 尚未初始化")?;
-    let (state, session) = state_of(&ctx, pane)?;
+    let (state, _) = state_of(&ctx, pane)?;
     let env_arg = args.get("environment").and_then(Value::as_str).map(str::trim).filter(|e| !e.is_empty()).map(str::to_string);
-    let environment = env_arg.or_else(|| session.api.as_ref().and_then(|a| a.environment.clone()).filter(|e| !e.is_empty()));
+    let environment = env_arg;
     match name {
         "api_list_requests" => {
             let snap = state.collection.snapshot().map_err(|e| format!("{e:#}"))?;

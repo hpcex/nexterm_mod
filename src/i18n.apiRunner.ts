@@ -13,7 +13,7 @@ const ZH = {
     streamMaxUnit: "条或",
     streamMs: "秒后结束",
     streamHint:
-      "WebSocket、gRPC、GraphQL 订阅和 SSE 连接后发送保存的消息，收到设置的条数或到时间后结束，再执行断言和脚本。条数默认：gRPC 直到调用结束，WebSocket 与发送的条数相同，SSE 和订阅 1 条。",
+      "达到条数或时长后结束接收，再执行断言和脚本。",
     assertions: "断言 {{passed}}/{{total}}",
     skippedCount: "{{count}} 跳过",
     skipped: "已跳过（bru.runner.skipRequest）",
@@ -41,7 +41,7 @@ const EN: typeof ZH = {
     streamMaxUnit: "messages or",
     streamMs: "seconds",
     streamHint:
-      "WebSocket, gRPC, GraphQL subscriptions and SSE connect, send the saved messages and end after this many messages or this long, then run assertions and scripts. Default count: gRPC until the call ends, WebSocket as many as it sent, SSE and subscriptions 1.",
+      "Run assertions and scripts when the message or time limit is reached.",
     assertions: "assertions {{passed}}/{{total}}",
     skippedCount: "{{count}} skipped",
     skipped: "Skipped (bru.runner.skipRequest)",

@@ -257,6 +257,15 @@ export function requestDisplayName(tree: ApiTreeNode | null | undefined, path: s
   return own || path.split("/").pop()?.replace(/\.yml$/, "") || path;
 }
 
+/** Pick the nearest remaining tab on the right, falling back to the last one on the left. */
+export function activeAfterClose(tabs: readonly { id: string }[], active: string, closing: ReadonlySet<string>): string {
+  if (!closing.has(active)) return active;
+  const index = tabs.findIndex((tab) => tab.id === active);
+  for (let i = index + 1; i < tabs.length; i++) if (!closing.has(tabs[i].id)) return tabs[i].id;
+  for (let i = index - 1; i >= 0; i--) if (!closing.has(tabs[i].id)) return tabs[i].id;
+  return "";
+}
+
 // ---- keyboard shortcuts
 
 export type PaneShortcut = "send" | "save" | "saveAs";

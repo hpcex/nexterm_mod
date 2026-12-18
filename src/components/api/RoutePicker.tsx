@@ -86,11 +86,11 @@ export const RoutePicker: React.FC<RoutePickerProps> = ({ session, sessions, ope
   const stateText = routeStateText(t, status, openSessionIds);
   const failed = status?.state === "failed" ? status.error || stateText : "";
   const busy = status?.state === "connecting";
-  const title = [label, stateText, failed !== stateText ? failed : ""].filter(Boolean).join("\n");
+  const title = [t("api.route.session") + " · " + ownText, label, stateText, failed !== stateText ? failed : ""].filter(Boolean).join("\n");
 
   return (
     <>
-      <button ref={button} type="button" className={`api-route-btn ${failed ? "failed" : ""} ${status?.state === "connected" ? "connected" : ""}`} title={title} onClick={() => setOpen((o) => !o)}>
+      <button ref={button} type="button" aria-expanded={open} className={`api-route-btn ${failed ? "failed" : ""} ${status?.state === "connected" ? "connected" : ""}`} title={title} onClick={() => setOpen((o) => !o)}>
         {busy ? <Loader2 size={12} className="spin" /> : <RouteIcon size={12} />}
         <span className="api-route-label">{label}</span>
         {(busy || failed) && <span className="api-route-state">{stateText}</span>}
@@ -99,7 +99,7 @@ export const RoutePicker: React.FC<RoutePickerProps> = ({ session, sessions, ope
       {open &&
         r &&
         createPortal(
-          <div ref={pop} className="api-route-pop" style={{ left: Math.min(r.left, window.innerWidth - 340), top: r.bottom + 4 }}>
+          <div ref={pop} className="api-route-pop" style={{ left: Math.max(4, Math.min(r.left, window.innerWidth - 340)), top: r.bottom + 4 }}>
             <div className={`api-route-item ${isOn({ kind: "session" }) ? "on" : ""}`} onClick={() => pick({ kind: "session" })}>
               <span className="api-route-check">{isOn({ kind: "session" }) && <Check size={12} />}</span>
               <span>

@@ -351,7 +351,7 @@ describe("grpcurl and websocat", () => {
         auth: "inherit",
       },
     });
-    expect(warnings).toEqual(["请在集合设置中添加 .proto 文件和导入路径（-proto / -import-path）。"]);
+    expect(warnings).toEqual(["请在请求默认设置中添加 .proto 文件和导入路径（-proto / -import-path）。"]);
   });
 
   it("reads TLS, dotted methods and stdin messages", () => {

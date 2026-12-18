@@ -200,26 +200,23 @@ impl AdbConfig {
     }
 }
 
-/// File manager session options (`SessionConfig::files`). The server is `host` / `port`, the
-/// login `username` / `password` (S3: access key ID / secret access key) or `credential_id`;
-/// The collection of an API session: one kept in Nexterm's data folder (`collection_id`, synced
-/// with the `api` category) or a folder on disk (`folder`, usually a git repository).
+/// Requests belong to the session ID, unless the user chooses a local folder.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiConfig {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub collection_id: Option<String>,
+    /// Quick debugging only. Saved sessions never point at the shared drafts directory.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub drafts: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
-    /// Environment selected when the session opens.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub environment: Option<String>,
     /// A quick draft opened from an SSH pane whose session is not saved: the pane (instance id)
     /// its requests go through at first (the frontend sets the pane's route to it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pane: Option<String>,
 }
 
+/// File manager session options (`SessionConfig::files`). The server is `host` / `port`, the
+/// login `username` / `password` (S3: access key ID / secret access key).
 /// SFTP / SCP also use `auth_type` and the key. `backend` stays a string like `DbConfig::engine`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]

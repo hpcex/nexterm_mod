@@ -51,7 +51,7 @@ describe("session builders", () => {
 
   it("builds an API draft session through a session or a node", () => {
     const s = apiDraftSession(t, "api-1", { url: "http://localhost:8080/" }, via);
-    expect(s).toMatchObject({ id: "api-1", protocol: "api", api: {}, via: "s1", host: "", port: 0, group: "Quick Connect" });
+    expect(s).toMatchObject({ id: "api-1", protocol: "api", api: { drafts: true }, via: "s1", host: "", port: 0, group: "Quick Connect" });
     expect(s.node).toBeUndefined();
     const n = apiDraftSession(t, "api-2", { url: "http://10.0.0.5/" }, null, "1234567890");
     expect(n.node).toBe("1234567890");
@@ -60,7 +60,7 @@ describe("session builders", () => {
 
   it("builds an API draft session through an open SSH pane of a quick connection", () => {
     const s = apiDraftSession(t, "api-3", { url: "http://localhost:3000/" }, { paneId: "pane-9", name: "root@10.0.0.9" }, "1234567890");
-    expect(s).toMatchObject({ id: "api-3", protocol: "api", api: { pane: "pane-9" }, label: "API · localhost:3000 (via root@10.0.0.9)" });
+    expect(s).toMatchObject({ id: "api-3", protocol: "api", api: { drafts: true, pane: "pane-9" }, label: "API · localhost:3000 (via root@10.0.0.9)" });
     expect(s.via).toBeUndefined();
     expect(s.node).toBeUndefined();
   });

@@ -102,10 +102,10 @@ export const grpcurlToBrunoItem = (text: string, warnings: string[] = []): BItem
   if (flag("reflect-header").length) warnings.push("-reflect-header 只用于服务器反射，未导入。");
   const protos = flag("proto");
   const importPaths = flag("import-path");
-  if (protos.length > 1 || importPaths.length) warnings.push("请在集合设置中添加 .proto 文件和导入路径（-proto / -import-path）。");
+  if (protos.length > 1 || importPaths.length) warnings.push("请在请求默认设置中添加 .proto 文件和导入路径（-proto / -import-path）。");
   if (flag("protoset").length) warnings.push("不支持 -protoset，请改用服务器反射或 .proto 文件。");
-  if (flags.some((f) => f.name === "insecure")) warnings.push("grpcurl 使用了 -insecure（忽略证书错误），需要在集合设置中单独开启。");
-  if (flag("cert").length || flag("key").length) warnings.push("客户端证书未导入，请在集合设置中配置。");
+  if (flags.some((f) => f.name === "insecure")) warnings.push("grpcurl 使用了 -insecure（忽略证书错误），需要在请求默认设置中单独开启。");
+  if (flag("cert").length || flag("key").length) warnings.push("客户端证书未导入，请在请求默认设置中配置。");
   let data = flag("d")[0];
   if (data === "@") {
     data = pipedInput(found.commands, "grpcurl") ?? "";
@@ -147,7 +147,7 @@ export const websocatToBrunoItem = (text: string, warnings: string[] = []): BIte
   const auth = basic
     ? { mode: "basic", basic: { username: basic.split(":")[0], password: basic.split(":").slice(1).join(":") } }
     : emptyAuth("inherit");
-  if (flags.some((f) => f.name === "k" || f.name === "insecure")) warnings.push("websocat 使用了 -k（忽略证书错误），需要在集合设置中单独开启。");
+  if (flags.some((f) => f.name === "k" || f.name === "insecure")) warnings.push("websocat 使用了 -k（忽略证书错误），需要在请求默认设置中单独开启。");
   const binary = flags.some((f) => f.name === "b" || f.name === "binary");
   const piped = pipedInput(found.commands, "websocat");
   const messages = piped ? piped.split(/\n/).filter((m) => m.trim()) : [];

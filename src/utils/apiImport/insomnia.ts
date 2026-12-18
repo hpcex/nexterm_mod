@@ -175,7 +175,7 @@ const requestItem = (r: Obj, name: string, where: string, inherit: boolean, warn
     const method = str(r.protoMethodName);
     let grpcUrl = url;
     if (grpcUrl && !/^[a-z]+:\/\//i.test(grpcUrl) && !grpcUrl.startsWith("{{")) grpcUrl = `grpc://${grpcUrl}`;
-    warnings.push(`${where}：gRPC 请求的 proto 文件需要在集合设置中重新指定。`);
+    warnings.push(`${where}：gRPC 请求的 proto 文件需要在请求默认设置中重新指定。`);
     return {
       type: "grpc-request",
       name,

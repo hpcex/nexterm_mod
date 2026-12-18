@@ -16,24 +16,6 @@
 .api-pane-error {
   color: var(--danger, #e5534b);
 }
-.api-session-fields .seg-row {
-  display: flex;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-.api-session-fields .radio-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.api-folder-state {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.proto-badge.proto-api {
-  color: #e0823d;
-}
 
 /* ---------- shared bits ---------- */
 .api-pane {
@@ -321,13 +303,37 @@ select.api-num,
 .api-toolbar {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
+  gap: 8px;
+  padding: 4px 8px;
   min-height: 32px;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-surface);
   flex-wrap: wrap;
-  row-gap: 3px;
+  row-gap: 5px;
+}
+.api-toolbar-context,
+.api-toolbar-actions,
+.api-toolbar-group {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.api-toolbar-context {
+  flex: 1 1 auto;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.api-toolbar-actions {
+  flex: 0 0 auto;
+  gap: 8px;
+  margin-left: auto;
+}
+.api-toolbar-group {
+  gap: 2px;
+}
+.api-toolbar-group + .api-toolbar-group {
+  padding-left: 8px;
+  border-left: 1px solid var(--border-subtle);
 }
 .api-toolbar .btn-xs {
   display: inline-flex;
@@ -468,9 +474,24 @@ select.api-num,
 .api-route-foot .api-muted {
   flex: 1;
 }
-@container (max-width: 760px) {
+@container (max-width: 1000px) {
+  .api-toolbar {
+    align-items: flex-start;
+  }
+  .api-toolbar-actions {
+    flex-basis: 100%;
+    justify-content: flex-end;
+    margin-left: 0;
+    padding-top: 3px;
+    border-top: 1px solid var(--border-subtle);
+  }
+}
+@container (max-width: 640px) {
   .api-toolbar-label {
     display: none;
+  }
+  .api-toolbar-actions {
+    justify-content: space-between;
   }
 }
 .api-pane {
@@ -478,6 +499,58 @@ select.api-num,
 }
 
 /* ---------- tabs ---------- */
+.api-pane .db-tabs.api-tab-strip {
+  overflow: hidden;
+  align-items: stretch;
+  min-width: 0;
+}
+.api-tab-area {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+.api-tab-area.overflowing {
+  flex: 1 1 0;
+}
+.api-tab-viewport {
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+}
+.api-tab-viewport::-webkit-scrollbar {
+  display: none;
+}
+.api-tab-track {
+  display: flex;
+  align-items: stretch;
+  width: max-content;
+  height: 100%;
+}
+.api-tab-track .db-tab {
+  flex: none;
+}
+.api-tab-track .db-tab-title {
+  min-width: 0;
+}
+.api-tab-strip .api-tab-arrow {
+  align-self: center;
+  flex: 0 0 22px;
+  height: 22px;
+  margin: 0 2px;
+  padding: 0;
+  color: var(--fg-primary);
+}
+.api-tab-strip .api-tab-arrow:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.api-tab-strip .db-tab-new {
+  flex: none;
+  align-self: center;
+}
 .api-tab-method {
   font-family: var(--font-mono);
   font-size: 10px;
@@ -489,7 +562,7 @@ select.api-num,
 
 /* ---------- tree ---------- */
 .api-side {
-  min-width: 170px;
+  min-width: 210px;
 }
 .api-tree {
   flex: 1;
@@ -502,6 +575,8 @@ select.api-num,
   align-items: center;
   gap: 2px;
   padding: 4px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--bg-surface) 65%, transparent);
 }
 .api-tree-search {
   flex: 1;
@@ -542,6 +617,7 @@ select.api-num,
 .api-tree-row.active {
   background: var(--bg-selected);
   color: var(--fg-strong);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 .api-tree-row.unsupported {
   opacity: 0.5;
@@ -819,21 +895,21 @@ select.api-num,
   border-radius: 3px;
 }
 .api-var-defined {
-  color: var(--success, #3fa66b);
-  background: color-mix(in srgb, var(--success, #3fa66b) 12%, transparent);
+  color: var(--api-syntax-string);
+  background: color-mix(in srgb, var(--api-syntax-string) 12%, transparent);
 }
 .api-var-secret {
-  color: var(--term-magenta, #c678dd);
-  background: color-mix(in srgb, var(--term-magenta, #c678dd) 12%, transparent);
+  color: var(--api-syntax-number);
+  background: color-mix(in srgb, var(--api-syntax-number) 12%, transparent);
 }
 .api-var-dynamic,
 .api-var-process {
-  color: var(--term-blue, #4e8cff);
-  background: color-mix(in srgb, var(--term-blue, #4e8cff) 12%, transparent);
+  color: var(--api-syntax-key);
+  background: color-mix(in srgb, var(--api-syntax-key) 12%, transparent);
 }
 .api-var-unknown {
-  color: var(--danger, #e5534b);
-  background: color-mix(in srgb, var(--danger, #e5534b) 12%, transparent);
+  color: var(--api-syntax-null);
+  background: color-mix(in srgb, var(--api-syntax-null) 12%, transparent);
 }
 .api-var-pop,
 .api-var-complete {
@@ -1286,6 +1362,21 @@ select.api-kv-input {
   height: 24px;
   font-family: var(--font-mono);
   flex: none;
+}
+/* Match CodeMirror without changing the database grid that shares these JSON components. */
+.api-pane .db-json {
+  --db-k-key: var(--api-syntax-key);
+  --db-k-json: var(--api-syntax-string);
+  --db-k-number: var(--api-syntax-number);
+  --db-k-bool: var(--api-syntax-keyword);
+  --db-k-time: var(--api-syntax-number);
+  --db-k-objectid: var(--api-syntax-function);
+  --db-k-binary: var(--api-syntax-comment);
+  color: var(--fg-primary);
+}
+.api-pane .db-json .j-null {
+  color: var(--api-syntax-null);
+  font-style: normal;
 }
 .api-json-tree {
   padding: 4px 10px 16px;
@@ -2133,19 +2224,6 @@ select.api-kv-input {
 .api-export-dialog .api-form-row {
   --api-label-w: 110px;
 }
-.api-import-target {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-  margin: 5px 0;
-  font-size: 12.5px;
-}
-.api-import-target .text-input {
-  height: 24px;
-  flex: 1 1 180px;
-  min-width: 0;
-}
 .api-import-preview {
   margin-top: 10px;
   padding: 8px 10px;
@@ -2497,9 +2575,6 @@ tr:hover .api-variant-add,
   max-height: 72vh;
   overflow: auto;
 }
-.api-save-note {
-  line-height: 1.5;
-}
 .api-save-field {
   display: flex;
   flex-wrap: wrap;
@@ -2513,18 +2588,6 @@ tr:hover .api-variant-add,
 }
 .api-save-field > .text-input {
   flex: 1 1 220px;
-  min-width: 0;
-  height: 28px;
-}
-.api-save-target {
-  flex: 1 1 220px;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.api-save-target > select.text-input {
-  flex: 1;
   min-width: 0;
   height: 28px;
 }

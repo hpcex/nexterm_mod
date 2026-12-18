@@ -24,8 +24,8 @@ fn api_dir(base: &Path) -> PathBuf {
     base.join("api")
 }
 
-fn valid_id(id: &str) -> bool {
-    !id.is_empty() && id != super::DRAFTS_ID && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+pub(super) fn valid_id(id: &str) -> bool {
+    !id.is_empty() && !id.eq_ignore_ascii_case(super::DRAFTS_ID) && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// A relative path inside a collection that is safe to write.

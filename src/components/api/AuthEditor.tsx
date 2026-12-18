@@ -98,7 +98,6 @@ export const AuthEditor: React.FC<AuthEditorProps> = ({ auth, onChange, allowInh
             : t("api.auth.inheritHint")}
         </div>
       )}
-      {kind === "none" && <div className="api-hint">{t("api.auth.noneHint")}</div>}
       {kind === "ntlm" && (
         <div className="api-form-row">
           <span className="api-form-label" />

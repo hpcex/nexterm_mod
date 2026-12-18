@@ -5,15 +5,6 @@
 
 import { isObject, type Json } from "./apiJson";
 
-// ---- copy a request into another collection ----
-
-export type CopyTargetChoice = { kind: "managed"; id: string; name: string } | { kind: "folder"; folder: string; name: string };
-
-/** The `target` of `api_copy_request` / `api_collection_folders`. */
-export function copyTargetOf(c: CopyTargetChoice): { collectionId?: string; folder?: string } {
-  return c.kind === "managed" ? { collectionId: c.id } : { folder: c.folder };
-}
-
 /** Folder paths as a tree list: sorted so children follow their parent, with depth and name. */
 export function folderOptions(paths: string[]): { path: string; name: string; depth: number }[] {
   return [...paths]

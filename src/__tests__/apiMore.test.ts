@@ -3,7 +3,6 @@ import { buildSchema } from "graphql";
 import i18n from "../i18n";
 import {
   addValueVariant,
-  copyTargetOf,
   credentialFields,
   folderOptions,
   gqlSchemaKey,
@@ -27,10 +26,8 @@ import { parseTransport, protocolOf, startMessage, stopMessages, subscriptionIte
 import { hoverText, schemaFromCached } from "../utils/apiGraphql";
 import { typedValue, withTypedValue } from "../utils/apiDoc";
 
-describe("copy to another collection", () => {
-  it("targets and folders", () => {
-    expect(copyTargetOf({ kind: "managed", id: "abc", name: "A" })).toEqual({ collectionId: "abc" });
-    expect(copyTargetOf({ kind: "folder", folder: "D:\\c", name: "c" })).toEqual({ folder: "D:\\c" });
+describe("copy to another API session", () => {
+  it("orders the destination folders", () => {
     expect(folderOptions(["users/admin", "Users", "orders"]).map((f) => [f.path, f.name, f.depth])).toEqual([
       ["orders", "orders", 0],
       ["Users", "Users", 0],
