@@ -23,6 +23,8 @@ function targetKey(s: SessionConfig): string {
       return `${s.protocol}://${(s.username || "").trim()}@${s.host.trim().toLowerCase()}:${s.port}`;
     case "serial":
       return `serial://${s.host.trim()}`;
+    case "api":
+      return `api://${s.api?.folder?.trim().toLowerCase() || (s.api?.drafts ? "_drafts" : s.id)}`;
     case "files":
       return `files://${s.files?.backend ?? ""}/${(s.username || "").trim()}@${s.host.trim().toLowerCase()}:${s.port}`;
     case "database":

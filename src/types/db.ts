@@ -85,6 +85,8 @@ export interface DbInfo {
   readOnly: boolean;
   schemas: boolean;
   editable: boolean;
+  /** The saved SSH session gone through (`SessionConfig.via`) and how it was reached (`utils/apiRoute.ts` `viaRouteText`). */
+  route?: import("./domain").ViaRoute;
 }
 
 export interface BrowseRequest {

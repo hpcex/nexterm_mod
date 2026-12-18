@@ -1,7 +1,7 @@
 // Connection errors of database sessions: the driver's text tidied, and what it most likely means.
 
 /** Why a connection failed, as far as the message tells; the card shows `db.connErr.<reason>`. */
-export type ConnReason = "unreachable" | "refused" | "timeout" | "dns" | "auth" | "tls" | "database" | "replicaSet" | "other";
+export type ConnReason = "unreachable" | "refused" | "timeout" | "dns" | "auth" | "tls" | "database" | "replicaSet" | "via" | "other";
 
 /** The driver's message without its debugging tail (labels, raw server reply, "Kind:" prefix). */
 export function tidyConnError(text: string): string {
@@ -15,6 +15,9 @@ export function tidyConnError(text: string): string {
 /** The likely reason of a failed connection, from the error text. */
 export function connReason(text: string): ConnReason {
   const t = text.toLowerCase();
+  // The saved SSH session gone through (Rust `via.rs`) is missing or its login failed: not this
+  // server's login (no login prompt for it).
+  if (/经由的?会话/.test(t)) return "via";
   if (/authentication failed|auth(entication)? error|access denied|password authentication|login failed|wrong password|invalid password|noauth|wrongpass|scram|unauthorized|invalidaccesskeyid|signaturedoesnotmatch|用户名或密码错误|身份验证失败|认证失败|登录失败/.test(t)) return "auth";
   if (/unknown database|database .* does not exist|cannot open database|no such database/.test(t)) return "database";
   if (/certificate|tls|ssl|handshake/.test(t)) return "tls";

@@ -193,6 +193,9 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
         return columns.map((c) => (c.name in ins ? ins[c.name] : null));
       }
       const row = page!.rows[r];
+      // The common read-only path can reuse the backend row directly. Mapping every
+      // cell during a scroll is needlessly expensive when there are no pending edits.
+      if (!edits.updates.has(r)) return row;
       return columns.map((c, i) => shownCell(edits, r, c.name, row[i]));
     },
     [page, columns, edits, loaded]

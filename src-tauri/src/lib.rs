@@ -1,6 +1,7 @@
 pub mod adb;
 pub mod adb_conn;
 pub mod agent;
+pub mod api;
 mod agent_reader;
 pub mod anti_idle;
 pub mod app_paths;
@@ -33,6 +34,7 @@ pub mod manager;
 pub mod mcp;
 pub mod mcp_files;
 pub mod mcp_db;
+pub mod mcp_api;
 pub mod mcp_desktop;
 pub mod models;
 pub mod node_manager;
@@ -64,6 +66,7 @@ pub mod telnet_conn;
 pub mod term_capture;
 pub mod transfer;
 pub mod update;
+pub mod via;
 pub mod node_upgrade;
 pub mod window_at;
 pub mod window_opacity;
@@ -102,6 +105,8 @@ pub struct AppContext {
     pub databases: db::DbManager,
     /// File manager panes (SFTP / SCP / FTP / WebDAV / S3).
     pub files: files::FileManager,
+    /// API workbench panes (`api/`).
+    pub apis: api::ApiManager,
     /// Remote nodes: saved entries and one live link per node (`node_manager.rs`).
     pub nodes: Arc<node_manager::NodeManager>,
     /// Mirrors AppSettings.askBeforeCloseWindow: confirm quitting while sessions are open.
@@ -111,6 +116,11 @@ pub struct AppContext {
 }
 
 impl AppContext {
+    /// A value of `settings.extra` (newer settings live there).
+    pub fn settings_extra(&self, key: &str) -> Option<serde_json::Value> {
+        self.settings().extra.get(key).cloned()
+    }
+
     fn settings(&self) -> AppSettings {
         self.storage
             .lock()
@@ -144,6 +154,8 @@ impl AppContext {
         session: &mut SessionConfig,
         sink: &dyn crate::manager::TerminalSink,
     ) -> Result<(), String> {
+        // A session through a saved SSH session uses only that route.
+        via::normalize(session);
         if let Err(e) = crate::node_manager::check_supported(session) {
             sink.emit_state(instance_id, "error", Some(e.clone()));
             return Err(e);
@@ -160,6 +172,33 @@ impl AppContext {
             sink.emit_state(instance_id, "error", Some(e.clone()));
         }
         result
+    }
+}
+
+/// Saved sessions and SSH panes for sessions that go through a saved SSH session (`via.rs`).
+struct ViaSessions(AppHandle);
+
+impl via::Env for ViaSessions {
+    fn saved(&self, id: &str) -> Result<SessionConfig, String> {
+        let ctx = self.0.state::<AppContext>();
+        let storage = ctx.storage.lock().map_err(|e| e.to_string())?;
+        let sessions = storage.load_sessions().map_err(|e| format!("{e:#}"))?;
+        let mut session = via::pick(&sessions, id)?;
+        if credentials::needed(&session) {
+            let list = storage.load_credentials().map_err(|e| format!("{e:#}"))?;
+            credentials::apply(&mut session, &list)?;
+        }
+        Ok(session)
+    }
+
+    fn pane(&self, id: &str) -> Option<(String, crate::ssh_conn::SshLink)> {
+        self.0.state::<AppContext>().connections.ssh_of_session(id)
+    }
+
+    fn pane_by_instance(&self, instance_id: &str) -> Option<(String, crate::ssh_conn::SshLink)> {
+        let ctx = self.0.state::<AppContext>();
+        let link = ctx.ssh_link(instance_id).ok().filter(|l| !l.is_closed())?;
+        Some((ctx.connections.pane_label(instance_id).unwrap_or_default(), link))
     }
 }
 
@@ -2008,6 +2047,7 @@ fn disconnect_terminal(
     ctx.desktops.disconnect(&instance_id);
     ctx.databases.disconnect(&instance_id);
     ctx.files.disconnect(&instance_id);
+    ctx.apis.close(&instance_id);
     crate::adb::logcat::stop(&instance_id);
     mcp::forget(&instance_id);
     crate::sftp::forget_instance(&app, &instance_id);
@@ -2322,9 +2362,11 @@ pub fn run() {
                 desktops: desktop::DesktopManager::default(),
                 databases: db::DbManager::default(),
                 files: files::FileManager::default(),
+                apis: api::ApiManager::default(),
                 ask_before_quit: AtomicBool::new(extra_bool(&settings, "askBeforeCloseWindow", true)),
                 quit_confirmed: AtomicBool::new(false),
             });
+            via::init(Box::new(ViaSessions(app.handle().clone())));
             let lookup_app = app.handle().clone();
             crate::adb::route::set_lookup(Box::new(move |pane| lookup_app.state::<AppContext>().connections.ssh_link(pane)));
             let xs_app = app.handle().clone();
@@ -2337,6 +2379,8 @@ pub fn run() {
             );
             agent::start(app.handle().clone());
             mcp::start(app.handle().clone());
+            api::clean_spill_dir();
+            api::watch(app.handle().clone());
             crate::remote::init(app.handle().clone(), remote_config(&settings));
             crate::share::init(app.handle().clone());
             crate::transfer::init(app.handle().clone());
@@ -2702,6 +2746,79 @@ pub fn run() {
             sftp_edit_retry,
             sftp_edit_list,
             files_connect,
+            api::commands::api_open,
+            api::commands::api_close,
+            api::commands::api_update_session,
+            api::commands::api_snapshot,
+            api::commands::api_read,
+            api::commands::api_write,
+            api::commands::api_create,
+            api::commands::api_rename,
+            api::commands::api_move,
+            api::commands::api_delete,
+            api::commands::api_duplicate,
+            api::commands::api_env_create,
+            api::commands::api_env_rename,
+            api::commands::api_env_delete,
+            api::commands::api_settings_save,
+            api::commands::api_secrets_get,
+            api::commands::api_secret_set,
+            api::commands::api_globals_get,
+            api::commands::api_globals_set,
+            api::commands::api_runtime_vars,
+            api::commands::api_runtime_vars_set,
+            api::commands::api_cookies,
+            api::commands::api_cookies_clear,
+            api::commands::api_cookie_delete,
+            api::commands::api_route_set,
+            api::commands::api_prepare_folder,
+            api::commands::api_folder_kind,
+            api::commands::api_send,
+            api::commands::api_cancel,
+            api::commands::api_response_body,
+            api::commands::api_response_save,
+            api::commands::api_prepare,
+            api::commands::api_variables,
+            api::commands::api_oauth2,
+            api::commands::api_oauth2_list,
+            api::commands::api_graphql_schema,
+            api::commands::api_import,
+            api::commands::api_trust_get,
+            api::commands::api_trust_set,
+            api::commands::api_runner_start,
+            api::commands::api_runner_report,
+            api::commands::api_read_folder,
+            api::commands::api_history_list,
+            api::commands::api_history_get,
+            api::commands::api_history_delete,
+            api::commands::api_history_clear,
+            api::more::api_proto_describe,
+            api::more::api_copy_request,
+            api::more::api_create_with,
+            api::more::api_collection_folders,
+            api::more::api_gql_schema_cache_get,
+            api::more::api_gql_schema_cache_put,
+            api::more::api_secret_refs_get,
+            api::more::api_secret_ref_set,
+            api::streams::api_grpc_describe,
+            api::streams::api_grpc_template,
+            api::streams::api_grpc_start,
+            api::streams::api_grpc_send,
+            api::streams::api_grpc_end,
+            api::streams::api_grpc_cancel,
+            api::streams::api_ws_connect,
+            api::streams::api_ws_send,
+            api::streams::api_ws_ping,
+            api::streams::api_ws_close,
+            api::streams::api_forward_start,
+            api::streams::api_forward_list,
+            api::streams::api_forward_stop,
+            api::streams::api_forward_list_ssh,
+            api::links::api_prepare_command,
+            api::links::api_mask_secrets,
+            api::links::api_route_status,
+            api::proxy::api_proxy_inherit,
+            api::flow::api_stream_ack,
             files_disconnect,
             transfer_enqueue,
             transfer_list,

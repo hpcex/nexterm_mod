@@ -1,0 +1,18 @@
+{
+  "info": {
+    "name": "Legacy v2.0",
+    "schema": "https://schema.getpostman.com/json/collection/v2.0.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Login",
+      "request": {
+        "url": "https://example.com/login?next=/home",
+        "method": "POST",
+        "header": "Content-Type: application/json\nX-Trace: abc",
+        "body": { "mode": "raw", "raw": "{\"user\":\"a\"}" },
+        "auth": { "type": "basic", "basic": { "username": "u", "password": "p" } }
+      }
+    }
+  ]
+}

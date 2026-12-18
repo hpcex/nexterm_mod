@@ -5,7 +5,7 @@
 <h1 align="center">Nexterm</h1>
 
 <p align="center">
-  A high-performance Windows terminal and remote client. Work with SSH, local shells, serial devices, databases, remote files and remote desktops in one app.
+  A high-performance Windows terminal and remote client. Work with SSH, local shells, serial devices, databases, APIs, remote files and remote desktops in one app.
 </p>
 
 <p align="center">
@@ -33,10 +33,15 @@
 
 - **Terminals and remote desktops**. SSH, WSL, PowerShell, CMD, serial, Telnet, raw TCP, ADB, RDP and VNC in the same workspace, with nested panes, session search, quick commands and port forwarding.
 - **Database work**. SQL editing, table browsing and editing, visual filters, import/export, Redis keys, MongoDB documents, TLS, proxies and SSH jump hosts.
+- **[Test APIs](https://rty813.github.io/nexterm/en/guide/api)** over HTTP, GraphQL, WebSocket and gRPC. Switch environments, reach private endpoints through SSH and exchange requests with Reqable.
 - **Remote files**. SFTP, SCP, FTP, FTPS, WebDAV and S3 with an Explorer-style file manager, previews, concurrent transfers and local editing with automatic upload on save.
 - **Agents and MCP**. Find Claude Code, Codex, Antigravity CLI and OpenCode conversations by project, and review tasks across windows. The built-in MCP server provides approval-based access to terminals, files, databases and remote desktops. See the [guide](https://rty813.github.io/nexterm/en/guide/mcp#agent-workbench).
 - **Remote access**. Remote Nodes, a self-hosted relay, end-to-end encrypted browser and phone access, and one-off session sharing.
 - **History and extensions**. Full scrollback with whole-history search, migration from other terminal clients, themes, synchronized settings and experimental plugins.
+
+<p align="center">
+  <a href="https://rty813.github.io/nexterm/en/guide/api"><img src="website/public/media/api/workspace-en.png" alt="API session showing a JSON order request sent through SSH to staging and its 201 Created response side by side" width="920" /></a>
+</p>
 
 ## Start here
 
@@ -60,19 +65,10 @@ wsl
 ssh user@example.com
 ssh user@example.com:2222
 rdp://desktop.example.com
+https://example.com/
 ```
 
 Use the welcome screen's **Import** action to bring in sessions from WindTerm, Xshell, MobaXterm, SecureCRT, FinalShell and `~/.ssh/config`.
-
-## Arrange sidebars
-
-The two buttons in the top left toggle the entire left and right sidebars and preserve their groups. **Ctrl+Shift+B** toggles the left sidebar by default. Click a lit icon or **×** in its header to hide a group. Other groups fill the space. Click the icon again to restore the group at its previous position and height. Hiding the last group closes the sidebar.
-
-**Double-click the title** to temporarily fill that sidebar. Double-click again or use the restore button to bring back the other groups. Each sidebar can be maximized independently. Maximization is not saved across restarts.
-
-Use the activity bars on either side to open the file browser, server resources, port forwarding, sender, command history, Agent workbench and tmux sessions. Drag an icon or panel title to the opposite side to move it. Drop it on the top or bottom edge of a panel to create a group, or in the middle to join that group. Drag icons to reorder them within a group. Drag a divider to resize, or double-click a horizontal divider to give the adjacent groups equal height. Press Esc to cancel a panel drag.
-
-Use **…** on the right of a panel header to arrange groups or to open the session and credential managers from the sessions panel. Right-click an activity icon to hide it. Use **…** at the bottom of either activity bar to restore hidden icons or reset the layout. The main window remembers your layout. File transfers, screen recordings and sender jobs continue when you switch or hide panels. Dots on the icons indicate active jobs or alerts. Stop a job in its panel.
 
 ## Build from source
 

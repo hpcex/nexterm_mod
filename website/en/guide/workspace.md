@@ -8,6 +8,20 @@ Split two sessions side by side to compare logs. Save a command you run often in
 - Use the split controls above a pane to arrange sessions horizontally or vertically. Split again to nest panes, or drag a tab out to create a window.
 - Press `F11` for focus mode. You can also keep the window on top, lock the workspace or minimize to the tray on close.
 
+## Arrange sidebars {#sidebars}
+
+Use the two buttons in the upper left to toggle either sidebar. By default, `Ctrl+Shift+B` toggles the left sidebar. The main window remembers your groups and their positions.
+
+- **Show or hide a group.** Click its highlighted activity bar icon or the **×** in its header. Other groups fill the space. Click the icon again to restore the group at its previous position and height. Hiding the last group closes the sidebar.
+- **Maximize a panel.** Double-click its title to fill that sidebar. Double-click again or use the restore button to bring back the other groups. Each side works independently. Restarting restores the original layout.
+- **Move and group panels.** Drag an icon or panel title to the opposite sidebar. Drop it on the top or bottom edge of a panel to create a group, or in the middle to join that group. Drag icons within a group to reorder them. Press `Esc` to cancel a drag.
+- **Resize panels.** Drag a divider to adjust the width or height. Double-click a horizontal divider to give adjacent groups equal height.
+- **Restore icons or reset the layout.** Right-click an activity bar icon to hide it. Use **…** at the bottom of the activity bar to restore hidden icons or reset the layout.
+
+Use **…** in a panel header to arrange groups and change their positions. In the sessions panel, this menu also opens the session and credential managers.
+
+File transfers, recordings and sender jobs keep running when you switch or hide panels. Dots on activity bar icons indicate active jobs or alerts. Open the corresponding panel to stop a job.
+
 ## Add parameters to a quick command
 
 Save this example as a quick command. When you select it, enter the line count and file name and check the preview before sending.

@@ -1,0 +1,326 @@
+/* API workbench: the Performance view (PerfView.tsx), the response bar's pills and the headers
+   view (HeadersView.tsx). Labels wrap instead of being cut off; long values break. */
+
+/* ---------- response bar pills ---------- */
+.api-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 4px;
+  border: none;
+  font: inherit;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--fg-primary);
+  background: var(--bg-elevated);
+}
+button.api-pill {
+  cursor: pointer;
+}
+button.api-pill:hover {
+  background: var(--bg-hover);
+}
+.api-pill-time {
+  color: var(--term-blue, #4e8cff);
+  background: color-mix(in srgb, var(--term-blue, #4e8cff) 12%, transparent);
+}
+.api-pill-size {
+  color: var(--term-magenta, #a77bdb);
+  background: color-mix(in srgb, var(--term-magenta, #a77bdb) 12%, transparent);
+}
+.api-pill .api-muted {
+  font-size: 11px;
+}
+
+/* ---------- performance ---------- */
+.api-perf {
+  padding: 8px 10px 16px;
+  font-size: 12px;
+  user-select: text;
+  min-width: 0;
+}
+.api-perf .api-warn-strip {
+  margin: 0 0 8px;
+}
+.api-perf-info {
+  display: grid;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+  gap: 4px 12px;
+  align-items: baseline;
+}
+.api-perf-key {
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+.api-perf-id {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+.api-perf-id .mono {
+  min-width: 0;
+}
+.api-perf-id .btn-xs {
+  flex: none;
+  padding: 0 4px;
+}
+.api-perf-hops {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 10px 0 2px;
+}
+.api-perf-hops .btn-xs {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+.api-perf-hops .btn-xs.active {
+  background: var(--bg-selected);
+  color: var(--fg-strong);
+  border-color: var(--accent);
+}
+.api-perf-hops .api-status {
+  font-size: 10.5px;
+  padding: 0 4px;
+}
+.api-perf-section {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  margin: 14px 0 6px;
+  padding-bottom: 3px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+.api-perf-section-total {
+  font-weight: 400;
+  font-family: var(--font-mono);
+  color: var(--fg-primary);
+}
+
+/* The waterfall: label | track | duration, columns shared by every row. */
+.api-perf-wf {
+  display: grid;
+  grid-template-columns: fit-content(42%) minmax(48px, 1fr) auto;
+  gap: 5px 10px;
+  align-items: center;
+}
+.api-perf-row {
+  display: contents;
+}
+.api-perf-label {
+  overflow-wrap: anywhere;
+  color: var(--fg-primary);
+}
+.api-perf-track {
+  position: relative;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--bg-elevated);
+  overflow: hidden;
+}
+.api-perf-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 2px;
+  background: var(--success, #22c55e);
+}
+.api-perf-bar-other {
+  background: color-mix(in srgb, var(--fg-muted) 55%, transparent);
+}
+.api-perf-ms {
+  font-family: var(--font-mono);
+  text-align: right;
+  white-space: nowrap;
+}
+.api-perf-total .api-perf-label,
+.api-perf-total .api-perf-ms {
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+.api-perf-sep {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--border-subtle);
+}
+.api-perf-group {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+  margin-top: 4px;
+  color: var(--fg-muted);
+  min-width: 0;
+}
+.api-perf-group .mono {
+  min-width: 0;
+  font-size: 11px;
+}
+.api-perf-note {
+  grid-column: 1 / -1;
+  color: var(--fg-muted);
+  font-style: italic;
+}
+
+/* Traffic: label | size, the parts indented under their total. */
+.api-perf-traffic {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 12px;
+  max-width: 420px;
+}
+.api-perf-trow {
+  display: contents;
+}
+.api-perf-trow > .api-perf-label {
+  font-weight: 600;
+}
+.api-perf-sub > .api-perf-label {
+  font-weight: 400;
+  padding-left: 14px;
+  color: var(--fg-muted);
+}
+.api-perf-size {
+  font-family: var(--font-mono);
+  text-align: right;
+  white-space: nowrap;
+}
+.api-perf-hint {
+  margin-top: 8px;
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+/* The connection waterfall of WebSocket / gRPC calls. */
+.api-perf-connect {
+  margin: 8px 0 4px;
+  font-size: 12px;
+}
+.api-perf-connect .api-perf-section {
+  margin-top: 8px;
+}
+
+/* ---------- headers ---------- */
+.api-hdr {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.api-hdr-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  padding: 5px 8px;
+}
+.api-hdr-compact .api-hdr-tools {
+  padding: 2px 0 4px;
+}
+.api-hdr-tools > .btn-xs {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.api-hdr-filter {
+  flex: 1 1 120px;
+  min-width: 80px;
+  height: 22px;
+  font-size: 12px;
+}
+.api-hdr-tool-label {
+  font-size: 11px;
+}
+.api-hdr-grid {
+  display: grid;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr) auto;
+  font-size: 12px;
+}
+.api-hdr-row {
+  display: contents;
+}
+.api-hdr-row > span {
+  padding: 3px 8px 3px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 60%, transparent);
+  min-width: 0;
+  user-select: text;
+}
+.api-hdr-row > span:first-child {
+  padding-left: 10px;
+}
+.api-hdr-compact .api-hdr-row > span:first-child {
+  padding-left: 0;
+}
+.api-hdr-row:not(.api-hdr-head):hover > span {
+  background: var(--bg-hover);
+}
+.api-hdr-head > span {
+  padding-top: 1px;
+  padding-bottom: 1px;
+  border-bottom-color: var(--border-subtle);
+}
+.api-hdr-name {
+  font-family: var(--font-mono);
+  color: var(--fg-strong);
+  overflow-wrap: anywhere;
+}
+.api-hdr-value {
+  word-break: break-all;
+  overflow-wrap: anywhere;
+}
+.api-hdr-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: -4px;
+  padding: 1px 4px;
+  border: none;
+  border-radius: 3px;
+  background: none;
+  font: inherit;
+  font-weight: 500;
+  color: var(--fg-muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.api-hdr-sort:hover,
+.api-hdr-sort.active {
+  color: var(--fg-strong);
+  background: var(--bg-hover);
+}
+.api-hdr-sort-idle {
+  opacity: 0.45;
+}
+.api-hdr-row > .api-hdr-act {
+  padding: 1px 4px;
+  text-align: right;
+}
+.api-hdr-copy {
+  padding: 1px 3px;
+  opacity: 0;
+}
+.api-hdr-row:hover .api-hdr-copy,
+.api-hdr-copy:focus-visible {
+  opacity: 1;
+}
+.api-hdr-text {
+  padding-top: 4px;
+}
+.api-hdr-compact .api-hdr-text {
+  padding: 2px 0;
+}
+.api-hdr-none {
+  padding: 6px 10px;
+}
+.api-hdr-compact .api-hdr-none {
+  padding: 2px 0;
+}

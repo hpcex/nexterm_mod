@@ -1,0 +1,1975 @@
+[
+ {
+  "name": "str0",
+  "value": {
+   "a": "plain"
+  }
+ },
+ {
+  "name": "str1",
+  "value": {
+   "a": "yes"
+  }
+ },
+ {
+  "name": "str2",
+  "value": {
+   "a": "on"
+  }
+ },
+ {
+  "name": "str3",
+  "value": {
+   "a": "No"
+  }
+ },
+ {
+  "name": "str4",
+  "value": {
+   "a": "1_000"
+  }
+ },
+ {
+  "name": "str5",
+  "value": {
+   "a": "0b11"
+  }
+ },
+ {
+  "name": "str6",
+  "value": {
+   "a": "1e3"
+  }
+ },
+ {
+  "name": "str7",
+  "value": {
+   "a": "1E3"
+  }
+ },
+ {
+  "name": "str8",
+  "value": {
+   "a": ".5"
+  }
+ },
+ {
+  "name": "str9",
+  "value": {
+   "a": "5."
+  }
+ },
+ {
+  "name": "str10",
+  "value": {
+   "a": "+1"
+  }
+ },
+ {
+  "name": "str11",
+  "value": {
+   "a": "-1"
+  }
+ },
+ {
+  "name": "str12",
+  "value": {
+   "a": "007"
+  }
+ },
+ {
+  "name": "str13",
+  "value": {
+   "a": "0o17"
+  }
+ },
+ {
+  "name": "str14",
+  "value": {
+   "a": "0x1F"
+  }
+ },
+ {
+  "name": "str15",
+  "value": {
+   "a": "0xZZ"
+  }
+ },
+ {
+  "name": "str16",
+  "value": {
+   "a": ".inf"
+  }
+ },
+ {
+  "name": "str17",
+  "value": {
+   "a": "-.Inf"
+  }
+ },
+ {
+  "name": "str18",
+  "value": {
+   "a": ".NaN"
+  }
+ },
+ {
+  "name": "str19",
+  "value": {
+   "a": "null"
+  }
+ },
+ {
+  "name": "str20",
+  "value": {
+   "a": "Null"
+  }
+ },
+ {
+  "name": "str21",
+  "value": {
+   "a": "~"
+  }
+ },
+ {
+  "name": "str22",
+  "value": {
+   "a": ""
+  }
+ },
+ {
+  "name": "str23",
+  "value": {
+   "a": "true"
+  }
+ },
+ {
+  "name": "str24",
+  "value": {
+   "a": "False"
+  }
+ },
+ {
+  "name": "str25",
+  "value": {
+   "a": "2024-01-01"
+  }
+ },
+ {
+  "name": "str26",
+  "value": {
+   "a": "x: y"
+  }
+ },
+ {
+  "name": "str27",
+  "value": {
+   "a": "x:y"
+  }
+ },
+ {
+  "name": "str28",
+  "value": {
+   "a": "x:"
+  }
+ },
+ {
+  "name": "str29",
+  "value": {
+   "a": "a #b"
+  }
+ },
+ {
+  "name": "str30",
+  "value": {
+   "a": "a#b"
+  }
+ },
+ {
+  "name": "str31",
+  "value": {
+   "a": "#a"
+  }
+ },
+ {
+  "name": "str32",
+  "value": {
+   "a": "- x"
+  }
+ },
+ {
+  "name": "str33",
+  "value": {
+   "a": "-x"
+  }
+ },
+ {
+  "name": "str34",
+  "value": {
+   "a": "-"
+  }
+ },
+ {
+  "name": "str35",
+  "value": {
+   "a": "?"
+  }
+ },
+ {
+  "name": "str36",
+  "value": {
+   "a": "? x"
+  }
+ },
+ {
+  "name": "str37",
+  "value": {
+   "a": "?x"
+  }
+ },
+ {
+  "name": "str38",
+  "value": {
+   "a": ":x"
+  }
+ },
+ {
+  "name": "str39",
+  "value": {
+   "a": " lead"
+  }
+ },
+ {
+  "name": "str40",
+  "value": {
+   "a": "trail "
+  }
+ },
+ {
+  "name": "str41",
+  "value": {
+   "a": "tab\there"
+  }
+ },
+ {
+  "name": "str42",
+  "value": {
+   "a": "{{baseUrl}}/users"
+  }
+ },
+ {
+  "name": "str43",
+  "value": {
+   "a": "[a]"
+  }
+ },
+ {
+  "name": "str44",
+  "value": {
+   "a": "a,b"
+  }
+ },
+ {
+  "name": "str45",
+  "value": {
+   "a": "a, b"
+  }
+ },
+ {
+  "name": "str46",
+  "value": {
+   "a": "*ref"
+  }
+ },
+ {
+  "name": "str47",
+  "value": {
+   "a": "&anchor"
+  }
+ },
+ {
+  "name": "str48",
+  "value": {
+   "a": "!tag"
+  }
+ },
+ {
+  "name": "str49",
+  "value": {
+   "a": "|pipe"
+  }
+ },
+ {
+  "name": "str50",
+  "value": {
+   "a": ">gt"
+  }
+ },
+ {
+  "name": "str51",
+  "value": {
+   "a": "'q"
+  }
+ },
+ {
+  "name": "str52",
+  "value": {
+   "a": "\"q"
+  }
+ },
+ {
+  "name": "str53",
+  "value": {
+   "a": "%p"
+  }
+ },
+ {
+  "name": "str54",
+  "value": {
+   "a": "@at"
+  }
+ },
+ {
+  "name": "str55",
+  "value": {
+   "a": "`bt"
+  }
+ },
+ {
+  "name": "str56",
+  "value": {
+   "a": "say \"hi\""
+  }
+ },
+ {
+  "name": "str57",
+  "value": {
+   "a": "it's"
+  }
+ },
+ {
+  "name": "str58",
+  "value": {
+   "a": "both ' and \""
+  }
+ },
+ {
+  "name": "str59",
+  "value": {
+   "a": "\u0007bell"
+  }
+ },
+ {
+  "name": "str60",
+  "value": {
+   "a": "\u0000nul"
+  }
+ },
+ {
+  "name": "str61",
+  "value": {
+   "a": "\u001besc"
+  }
+ },
+ {
+  "name": "str62",
+  "value": {
+   "a": "nel"
+  }
+ },
+ {
+  "name": "str63",
+  "value": {
+   "a": " nbsp"
+  }
+ },
+ {
+  "name": "str64",
+  "value": {
+   "a": "del"
+  }
+ },
+ {
+  "name": "str65",
+  "value": {
+   "a": "中文"
+  }
+ },
+ {
+  "name": "str66",
+  "value": {
+   "a": "emoji 😀"
+  }
+ },
+ {
+  "name": "str67",
+  "value": {
+   "a": "a\\b"
+  }
+ },
+ {
+  "name": "str68",
+  "value": {
+   "a": "line\nbreak"
+  }
+ },
+ {
+  "name": "str69",
+  "value": {
+   "a": "line\nbreak\n"
+  }
+ },
+ {
+  "name": "str70",
+  "value": {
+   "a": "a\n\nb\n\n"
+  }
+ },
+ {
+  "name": "str71",
+  "value": {
+   "a": "\nlead nl"
+  }
+ },
+ {
+  "name": "str72",
+  "value": {
+   "a": "  indented\nx"
+  }
+ },
+ {
+  "name": "str73",
+  "value": {
+   "a": " \nx"
+  }
+ },
+ {
+  "name": "str74",
+  "value": {
+   "a": "x\n "
+  }
+ },
+ {
+  "name": "str75",
+  "value": {
+   "a": "a \nb"
+  }
+ },
+ {
+  "name": "str76",
+  "value": {
+   "a": "a\n b"
+  }
+ },
+ {
+  "name": "str77",
+  "value": {
+   "a": "---"
+  }
+ },
+ {
+  "name": "str78",
+  "value": {
+   "a": "--- x"
+  }
+ },
+ {
+  "name": "str79",
+  "value": {
+   "a": "x\n---\ny"
+  }
+ },
+ {
+  "name": "str80",
+  "value": {
+   "a": "..."
+  }
+ },
+ {
+  "name": "str81",
+  "value": {
+   "a": "%YAML"
+  }
+ },
+ {
+  "name": "str82",
+  "value": {
+   "a": "a: b\nc"
+  }
+ },
+ {
+  "name": "str83",
+  "value": {
+   "a": "trailing nl only\n"
+  }
+ },
+ {
+  "name": "str84",
+  "value": {
+   "a": "\n"
+  }
+ },
+ {
+  "name": "str85",
+  "value": {
+   "a": "\n\n"
+  }
+ },
+ {
+  "name": "str86",
+  "value": {
+   "a": "short\u0001\nq"
+  }
+ },
+ {
+  "name": "str87",
+  "value": {
+   "a": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0001\nyyyyyyyyyy"
+  }
+ },
+ {
+  "name": "str88",
+  "value": {
+   "a": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0001\n\n\nyyy"
+  }
+ },
+ {
+  "name": "str89",
+  "value": {
+   "a": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0001\n \u0002"
+  }
+ },
+ {
+  "name": "str90",
+  "value": {
+   "a": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx \n\u0001y"
+  }
+ },
+ {
+  "name": "str91",
+  "value": {
+   "a": " ls"
+  }
+ },
+ {
+  "name": "key0",
+  "value": {
+   "plain": 1
+  }
+ },
+ {
+  "name": "key1",
+  "value": {
+   "yes": 1
+  }
+ },
+ {
+  "name": "key2",
+  "value": {
+   "on": 1
+  }
+ },
+ {
+  "name": "key3",
+  "value": {
+   "No": 1
+  }
+ },
+ {
+  "name": "key4",
+  "value": {
+   "1_000": 1
+  }
+ },
+ {
+  "name": "key5",
+  "value": {
+   "0b11": 1
+  }
+ },
+ {
+  "name": "key6",
+  "value": {
+   "1e3": 1
+  }
+ },
+ {
+  "name": "key7",
+  "value": {
+   "1E3": 1
+  }
+ },
+ {
+  "name": "key8",
+  "value": {
+   ".5": 1
+  }
+ },
+ {
+  "name": "key9",
+  "value": {
+   "5.": 1
+  }
+ },
+ {
+  "name": "key10",
+  "value": {
+   "+1": 1
+  }
+ },
+ {
+  "name": "key11",
+  "value": {
+   "-1": 1
+  }
+ },
+ {
+  "name": "key12",
+  "value": {
+   "007": 1
+  }
+ },
+ {
+  "name": "key13",
+  "value": {
+   "0o17": 1
+  }
+ },
+ {
+  "name": "key14",
+  "value": {
+   "0x1F": 1
+  }
+ },
+ {
+  "name": "key15",
+  "value": {
+   "0xZZ": 1
+  }
+ },
+ {
+  "name": "key16",
+  "value": {
+   ".inf": 1
+  }
+ },
+ {
+  "name": "key17",
+  "value": {
+   "-.Inf": 1
+  }
+ },
+ {
+  "name": "key18",
+  "value": {
+   ".NaN": 1
+  }
+ },
+ {
+  "name": "key19",
+  "value": {
+   "null": 1
+  }
+ },
+ {
+  "name": "key20",
+  "value": {
+   "Null": 1
+  }
+ },
+ {
+  "name": "key21",
+  "value": {
+   "~": 1
+  }
+ },
+ {
+  "name": "key22",
+  "value": {
+   "": 1
+  }
+ },
+ {
+  "name": "key23",
+  "value": {
+   "true": 1
+  }
+ },
+ {
+  "name": "key24",
+  "value": {
+   "False": 1
+  }
+ },
+ {
+  "name": "key25",
+  "value": {
+   "2024-01-01": 1
+  }
+ },
+ {
+  "name": "key26",
+  "value": {
+   "x: y": 1
+  }
+ },
+ {
+  "name": "key27",
+  "value": {
+   "x:y": 1
+  }
+ },
+ {
+  "name": "key28",
+  "value": {
+   "x:": 1
+  }
+ },
+ {
+  "name": "key29",
+  "value": {
+   "a #b": 1
+  }
+ },
+ {
+  "name": "key30",
+  "value": {
+   "a#b": 1
+  }
+ },
+ {
+  "name": "key31",
+  "value": {
+   "#a": 1
+  }
+ },
+ {
+  "name": "key32",
+  "value": {
+   "- x": 1
+  }
+ },
+ {
+  "name": "key33",
+  "value": {
+   "-x": 1
+  }
+ },
+ {
+  "name": "key34",
+  "value": {
+   "-": 1
+  }
+ },
+ {
+  "name": "key35",
+  "value": {
+   "?": 1
+  }
+ },
+ {
+  "name": "key36",
+  "value": {
+   "? x": 1
+  }
+ },
+ {
+  "name": "key37",
+  "value": {
+   "?x": 1
+  }
+ },
+ {
+  "name": "key38",
+  "value": {
+   ":x": 1
+  }
+ },
+ {
+  "name": "key39",
+  "value": {
+   " lead": 1
+  }
+ },
+ {
+  "name": "key40",
+  "value": {
+   "trail ": 1
+  }
+ },
+ {
+  "name": "key41",
+  "value": {
+   "tab\there": 1
+  }
+ },
+ {
+  "name": "key42",
+  "value": {
+   "{{baseUrl}}/users": 1
+  }
+ },
+ {
+  "name": "key43",
+  "value": {
+   "[a]": 1
+  }
+ },
+ {
+  "name": "key44",
+  "value": {
+   "a,b": 1
+  }
+ },
+ {
+  "name": "key45",
+  "value": {
+   "a, b": 1
+  }
+ },
+ {
+  "name": "key46",
+  "value": {
+   "*ref": 1
+  }
+ },
+ {
+  "name": "key47",
+  "value": {
+   "&anchor": 1
+  }
+ },
+ {
+  "name": "key48",
+  "value": {
+   "!tag": 1
+  }
+ },
+ {
+  "name": "key49",
+  "value": {
+   "|pipe": 1
+  }
+ },
+ {
+  "name": "key50",
+  "value": {
+   ">gt": 1
+  }
+ },
+ {
+  "name": "key51",
+  "value": {
+   "'q": 1
+  }
+ },
+ {
+  "name": "key52",
+  "value": {
+   "\"q": 1
+  }
+ },
+ {
+  "name": "key53",
+  "value": {
+   "%p": 1
+  }
+ },
+ {
+  "name": "key54",
+  "value": {
+   "@at": 1
+  }
+ },
+ {
+  "name": "key55",
+  "value": {
+   "`bt": 1
+  }
+ },
+ {
+  "name": "key56",
+  "value": {
+   "say \"hi\"": 1
+  }
+ },
+ {
+  "name": "key57",
+  "value": {
+   "it's": 1
+  }
+ },
+ {
+  "name": "key58",
+  "value": {
+   "both ' and \"": 1
+  }
+ },
+ {
+  "name": "key59",
+  "value": {
+   "\u0007bell": 1
+  }
+ },
+ {
+  "name": "key60",
+  "value": {
+   "\u0000nul": 1
+  }
+ },
+ {
+  "name": "key61",
+  "value": {
+   "\u001besc": 1
+  }
+ },
+ {
+  "name": "key62",
+  "value": {
+   "nel": 1
+  }
+ },
+ {
+  "name": "key63",
+  "value": {
+   " nbsp": 1
+  }
+ },
+ {
+  "name": "key64",
+  "value": {
+   "del": 1
+  }
+ },
+ {
+  "name": "key65",
+  "value": {
+   "中文": 1
+  }
+ },
+ {
+  "name": "key66",
+  "value": {
+   "emoji 😀": 1
+  }
+ },
+ {
+  "name": "key67",
+  "value": {
+   "a\\b": 1
+  }
+ },
+ {
+  "name": "key68",
+  "value": {
+   "line\nbreak": 1
+  }
+ },
+ {
+  "name": "key69",
+  "value": {
+   "line\nbreak\n": 1
+  }
+ },
+ {
+  "name": "key70",
+  "value": {
+   "a\n\nb\n\n": 1
+  }
+ },
+ {
+  "name": "key71",
+  "value": {
+   "\nlead nl": 1
+  }
+ },
+ {
+  "name": "key72",
+  "value": {
+   "  indented\nx": 1
+  }
+ },
+ {
+  "name": "key73",
+  "value": {
+   " \nx": 1
+  }
+ },
+ {
+  "name": "key74",
+  "value": {
+   "x\n ": 1
+  }
+ },
+ {
+  "name": "key75",
+  "value": {
+   "a \nb": 1
+  }
+ },
+ {
+  "name": "key76",
+  "value": {
+   "a\n b": 1
+  }
+ },
+ {
+  "name": "key77",
+  "value": {
+   "---": 1
+  }
+ },
+ {
+  "name": "key78",
+  "value": {
+   "--- x": 1
+  }
+ },
+ {
+  "name": "key79",
+  "value": {
+   "x\n---\ny": 1
+  }
+ },
+ {
+  "name": "key80",
+  "value": {
+   "...": 1
+  }
+ },
+ {
+  "name": "key81",
+  "value": {
+   "%YAML": 1
+  }
+ },
+ {
+  "name": "key82",
+  "value": {
+   "a: b\nc": 1
+  }
+ },
+ {
+  "name": "key83",
+  "value": {
+   "trailing nl only\n": 1
+  }
+ },
+ {
+  "name": "key84",
+  "value": {
+   "\n": 1
+  }
+ },
+ {
+  "name": "key85",
+  "value": {
+   "\n\n": 1
+  }
+ },
+ {
+  "name": "key86",
+  "value": {
+   "short\u0001\nq": 1
+  }
+ },
+ {
+  "name": "key87",
+  "value": {
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0001\nyyyyyyyyyy": 1
+  }
+ },
+ {
+  "name": "key88",
+  "value": {
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0001\n\n\nyyy": 1
+  }
+ },
+ {
+  "name": "key89",
+  "value": {
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0001\n \u0002": 1
+  }
+ },
+ {
+  "name": "key90",
+  "value": {
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx \n\u0001y": 1
+  }
+ },
+ {
+  "name": "key91",
+  "value": {
+   " ls": 1
+  }
+ },
+ {
+  "name": "seq0",
+  "value": {
+   "a": [
+    "plain"
+   ]
+  }
+ },
+ {
+  "name": "seq1",
+  "value": {
+   "a": [
+    "yes"
+   ]
+  }
+ },
+ {
+  "name": "seq2",
+  "value": {
+   "a": [
+    "on"
+   ]
+  }
+ },
+ {
+  "name": "seq3",
+  "value": {
+   "a": [
+    "No"
+   ]
+  }
+ },
+ {
+  "name": "seq4",
+  "value": {
+   "a": [
+    "1_000"
+   ]
+  }
+ },
+ {
+  "name": "seq5",
+  "value": {
+   "a": [
+    "0b11"
+   ]
+  }
+ },
+ {
+  "name": "seq6",
+  "value": {
+   "a": [
+    "1e3"
+   ]
+  }
+ },
+ {
+  "name": "seq7",
+  "value": {
+   "a": [
+    "1E3"
+   ]
+  }
+ },
+ {
+  "name": "seq8",
+  "value": {
+   "a": [
+    ".5"
+   ]
+  }
+ },
+ {
+  "name": "seq9",
+  "value": {
+   "a": [
+    "5."
+   ]
+  }
+ },
+ {
+  "name": "seq10",
+  "value": {
+   "a": [
+    "+1"
+   ]
+  }
+ },
+ {
+  "name": "seq11",
+  "value": {
+   "a": [
+    "-1"
+   ]
+  }
+ },
+ {
+  "name": "seq12",
+  "value": {
+   "a": [
+    "007"
+   ]
+  }
+ },
+ {
+  "name": "seq13",
+  "value": {
+   "a": [
+    "0o17"
+   ]
+  }
+ },
+ {
+  "name": "seq14",
+  "value": {
+   "a": [
+    "0x1F"
+   ]
+  }
+ },
+ {
+  "name": "seq15",
+  "value": {
+   "a": [
+    "0xZZ"
+   ]
+  }
+ },
+ {
+  "name": "seq16",
+  "value": {
+   "a": [
+    ".inf"
+   ]
+  }
+ },
+ {
+  "name": "seq17",
+  "value": {
+   "a": [
+    "-.Inf"
+   ]
+  }
+ },
+ {
+  "name": "seq18",
+  "value": {
+   "a": [
+    ".NaN"
+   ]
+  }
+ },
+ {
+  "name": "seq19",
+  "value": {
+   "a": [
+    "null"
+   ]
+  }
+ },
+ {
+  "name": "seq20",
+  "value": {
+   "a": [
+    "Null"
+   ]
+  }
+ },
+ {
+  "name": "seq21",
+  "value": {
+   "a": [
+    "~"
+   ]
+  }
+ },
+ {
+  "name": "seq22",
+  "value": {
+   "a": [
+    ""
+   ]
+  }
+ },
+ {
+  "name": "seq23",
+  "value": {
+   "a": [
+    "true"
+   ]
+  }
+ },
+ {
+  "name": "seq24",
+  "value": {
+   "a": [
+    "False"
+   ]
+  }
+ },
+ {
+  "name": "seq25",
+  "value": {
+   "a": [
+    "2024-01-01"
+   ]
+  }
+ },
+ {
+  "name": "seq26",
+  "value": {
+   "a": [
+    "x: y"
+   ]
+  }
+ },
+ {
+  "name": "seq27",
+  "value": {
+   "a": [
+    "x:y"
+   ]
+  }
+ },
+ {
+  "name": "seq28",
+  "value": {
+   "a": [
+    "x:"
+   ]
+  }
+ },
+ {
+  "name": "seq29",
+  "value": {
+   "a": [
+    "a #b"
+   ]
+  }
+ },
+ {
+  "name": "seq30",
+  "value": {
+   "a": [
+    "a#b"
+   ]
+  }
+ },
+ {
+  "name": "seq31",
+  "value": {
+   "a": [
+    "#a"
+   ]
+  }
+ },
+ {
+  "name": "seq32",
+  "value": {
+   "a": [
+    "- x"
+   ]
+  }
+ },
+ {
+  "name": "seq33",
+  "value": {
+   "a": [
+    "-x"
+   ]
+  }
+ },
+ {
+  "name": "seq34",
+  "value": {
+   "a": [
+    "-"
+   ]
+  }
+ },
+ {
+  "name": "seq35",
+  "value": {
+   "a": [
+    "?"
+   ]
+  }
+ },
+ {
+  "name": "seq36",
+  "value": {
+   "a": [
+    "? x"
+   ]
+  }
+ },
+ {
+  "name": "seq37",
+  "value": {
+   "a": [
+    "?x"
+   ]
+  }
+ },
+ {
+  "name": "seq38",
+  "value": {
+   "a": [
+    ":x"
+   ]
+  }
+ },
+ {
+  "name": "seq39",
+  "value": {
+   "a": [
+    " lead"
+   ]
+  }
+ },
+ {
+  "name": "seq40",
+  "value": {
+   "a": [
+    "trail "
+   ]
+  }
+ },
+ {
+  "name": "seq41",
+  "value": {
+   "a": [
+    "tab\there"
+   ]
+  }
+ },
+ {
+  "name": "seq42",
+  "value": {
+   "a": [
+    "{{baseUrl}}/users"
+   ]
+  }
+ },
+ {
+  "name": "seq43",
+  "value": {
+   "a": [
+    "[a]"
+   ]
+  }
+ },
+ {
+  "name": "seq44",
+  "value": {
+   "a": [
+    "a,b"
+   ]
+  }
+ },
+ {
+  "name": "seq45",
+  "value": {
+   "a": [
+    "a, b"
+   ]
+  }
+ },
+ {
+  "name": "seq46",
+  "value": {
+   "a": [
+    "*ref"
+   ]
+  }
+ },
+ {
+  "name": "seq47",
+  "value": {
+   "a": [
+    "&anchor"
+   ]
+  }
+ },
+ {
+  "name": "seq48",
+  "value": {
+   "a": [
+    "!tag"
+   ]
+  }
+ },
+ {
+  "name": "seq49",
+  "value": {
+   "a": [
+    "|pipe"
+   ]
+  }
+ },
+ {
+  "name": "seq50",
+  "value": {
+   "a": [
+    ">gt"
+   ]
+  }
+ },
+ {
+  "name": "seq51",
+  "value": {
+   "a": [
+    "'q"
+   ]
+  }
+ },
+ {
+  "name": "seq52",
+  "value": {
+   "a": [
+    "\"q"
+   ]
+  }
+ },
+ {
+  "name": "seq53",
+  "value": {
+   "a": [
+    "%p"
+   ]
+  }
+ },
+ {
+  "name": "seq54",
+  "value": {
+   "a": [
+    "@at"
+   ]
+  }
+ },
+ {
+  "name": "seq55",
+  "value": {
+   "a": [
+    "`bt"
+   ]
+  }
+ },
+ {
+  "name": "seq56",
+  "value": {
+   "a": [
+    "say \"hi\""
+   ]
+  }
+ },
+ {
+  "name": "seq57",
+  "value": {
+   "a": [
+    "it's"
+   ]
+  }
+ },
+ {
+  "name": "seq58",
+  "value": {
+   "a": [
+    "both ' and \""
+   ]
+  }
+ },
+ {
+  "name": "seq59",
+  "value": {
+   "a": [
+    "\u0007bell"
+   ]
+  }
+ },
+ {
+  "name": "seq60",
+  "value": {
+   "a": [
+    "\u0000nul"
+   ]
+  }
+ },
+ {
+  "name": "seq61",
+  "value": {
+   "a": [
+    "\u001besc"
+   ]
+  }
+ },
+ {
+  "name": "seq62",
+  "value": {
+   "a": [
+    "nel"
+   ]
+  }
+ },
+ {
+  "name": "seq63",
+  "value": {
+   "a": [
+    " nbsp"
+   ]
+  }
+ },
+ {
+  "name": "seq64",
+  "value": {
+   "a": [
+    "del"
+   ]
+  }
+ },
+ {
+  "name": "seq65",
+  "value": {
+   "a": [
+    "中文"
+   ]
+  }
+ },
+ {
+  "name": "seq66",
+  "value": {
+   "a": [
+    "emoji 😀"
+   ]
+  }
+ },
+ {
+  "name": "seq67",
+  "value": {
+   "a": [
+    "a\\b"
+   ]
+  }
+ },
+ {
+  "name": "seq68",
+  "value": {
+   "a": [
+    "line\nbreak"
+   ]
+  }
+ },
+ {
+  "name": "seq69",
+  "value": {
+   "a": [
+    "line\nbreak\n"
+   ]
+  }
+ },
+ {
+  "name": "seq70",
+  "value": {
+   "a": [
+    "a\n\nb\n\n"
+   ]
+  }
+ },
+ {
+  "name": "seq71",
+  "value": {
+   "a": [
+    "\nlead nl"
+   ]
+  }
+ },
+ {
+  "name": "seq72",
+  "value": {
+   "a": [
+    "  indented\nx"
+   ]
+  }
+ },
+ {
+  "name": "seq73",
+  "value": {
+   "a": [
+    " \nx"
+   ]
+  }
+ },
+ {
+  "name": "seq74",
+  "value": {
+   "a": [
+    "x\n "
+   ]
+  }
+ },
+ {
+  "name": "seq75",
+  "value": {
+   "a": [
+    "a \nb"
+   ]
+  }
+ },
+ {
+  "name": "seq76",
+  "value": {
+   "a": [
+    "a\n b"
+   ]
+  }
+ },
+ {
+  "name": "seq77",
+  "value": {
+   "a": [
+    "---"
+   ]
+  }
+ },
+ {
+  "name": "seq78",
+  "value": {
+   "a": [
+    "--- x"
+   ]
+  }
+ },
+ {
+  "name": "seq79",
+  "value": {
+   "a": [
+    "x\n---\ny"
+   ]
+  }
+ },
+ {
+  "name": "seq80",
+  "value": {
+   "a": [
+    "..."
+   ]
+  }
+ },
+ {
+  "name": "seq81",
+  "value": {
+   "a": [
+    "%YAML"
+   ]
+  }
+ },
+ {
+  "name": "seq82",
+  "value": {
+   "a": [
+    "a: b\nc"
+   ]
+  }
+ },
+ {
+  "name": "seq83",
+  "value": {
+   "a": [
+    "trailing nl only\n"
+   ]
+  }
+ },
+ {
+  "name": "seq84",
+  "value": {
+   "a": [
+    "\n"
+   ]
+  }
+ },
+ {
+  "name": "seq85",
+  "value": {
+   "a": [
+    "\n\n"
+   ]
+  }
+ },
+ {
+  "name": "seq86",
+  "value": {
+   "a": [
+    "short\u0001\nq"
+   ]
+  }
+ },
+ {
+  "name": "seq87",
+  "value": {
+   "a": [
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0001\nyyyyyyyyyy"
+   ]
+  }
+ },
+ {
+  "name": "seq88",
+  "value": {
+   "a": [
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0001\n\n\nyyy"
+   ]
+  }
+ },
+ {
+  "name": "seq89",
+  "value": {
+   "a": [
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0001\n \u0002"
+   ]
+  }
+ },
+ {
+  "name": "seq90",
+  "value": {
+   "a": [
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx \n\u0001y"
+   ]
+  }
+ },
+ {
+  "name": "seq91",
+  "value": {
+   "a": [
+    " ls"
+   ]
+  }
+ },
+ {
+  "name": "nested",
+  "value": {
+   "a": [
+    {
+     "b": 1,
+     "c": [
+      1,
+      2
+     ]
+    },
+    [
+     3,
+     4
+    ]
+   ],
+   "d": {
+    "e": {
+     "f": null
+    }
+   },
+   "g": [],
+   "h": {},
+   "i": [
+    [],
+    {}
+   ],
+   "j": [
+    {
+     "k": "multi\nline"
+    }
+   ]
+  }
+ },
+ {
+  "name": "numbers",
+  "value": {
+   "a": 1.5,
+   "b": 1e+21,
+   "c": 100,
+   "d": 0.1,
+   "e": 1.5e-7,
+   "f": 123456789012,
+   "g": -2.5,
+   "h": 0
+  }
+ },
+ {
+  "name": "rootseq_in_map",
+  "value": {
+   "list": [
+    1,
+    "two",
+    true,
+    null,
+    3.25
+   ]
+  }
+ },
+ {
+  "name": "block_in_seq",
+  "value": {
+   "s": [
+    "a\nb",
+    " lead\nx",
+    "x\n\n"
+   ]
+  }
+ },
+ {
+  "name": "deep",
+  "value": {
+   "a": {
+    "b": {
+     "c": {
+      "d": [
+       "x",
+       {
+        "e": "y\nz"
+       }
+      ]
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "bruno_request",
+  "value": {
+   "info": {
+    "name": "Create User",
+    "type": "http",
+    "seq": 1
+   },
+   "http": {
+    "method": "POST",
+    "url": "{{baseUrl}}/users",
+    "headers": [
+     {
+      "name": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "body": {
+     "type": "json",
+     "data": "{\n  \"name\": \"{{$randomFirstName}}\"\n}"
+    },
+    "auth": "inherit"
+   },
+   "runtime": {
+    "scripts": [
+     {
+      "type": "tests",
+      "code": "test(\"ok\", function() {\n  expect(res.getStatus()).to.equal(200);\n});"
+     }
+    ],
+    "assertions": [
+     {
+      "expression": "res.status",
+      "operator": "eq",
+      "value": "200"
+     }
+    ]
+   },
+   "settings": {
+    "encodeUrl": true,
+    "timeout": 0,
+    "followRedirects": true,
+    "maxRedirects": 5
+   },
+   "docs": "# Title\n\nText"
+  }
+ }
+]

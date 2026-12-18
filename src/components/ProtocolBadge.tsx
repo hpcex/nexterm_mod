@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  Webhook,
   Cloud,
   Cpu,
   FolderLock,
@@ -120,6 +121,12 @@ export const ProtocolBadge: React.FC<ProtocolBadgeProps> = ({
       return (
         <span className="proto-badge proto-files" title="Files">
           <FolderTree size={size} />
+        </span>
+      );
+    case "api":
+      return (
+        <span className="proto-badge proto-api" title="API">
+          <Webhook size={size} />
         </span>
       );
     case "adb":

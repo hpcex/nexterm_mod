@@ -17,6 +17,7 @@ import { LogcatPane } from "./LogcatPane";
 const DbPane = lazy(() => import("./DbPane").then((m) => ({ default: m.DbPane })));
 const DbPaneBoundary = lazy(() => import("./DbPane").then((m) => ({ default: m.DbPaneBoundary })));
 const FilesPane = lazy(() => import("./FilesPane").then((m) => ({ default: m.FilesPane })));
+const ApiPane = lazy(() => import("./api/ApiPane").then((m) => ({ default: m.ApiPane })));
 import { useGitBashFound } from "../hooks/useGitBash";
 import { isDesktopProtocol, isLogcatSession } from "../types/domain";
 import type { PaneExtras, ReconnectCredentials } from "./TerminalPane";
@@ -432,6 +433,20 @@ export const SplitWorkspace: React.FC<SplitWorkspaceProps> = ({
                     host={extras.filesHost}
                     onActivate={onActivatePane}
                     onReconnectPane={onReconnectPane}
+                  />
+                </DbPaneBoundary>
+              </Suspense>
+            ) : leaf.session.protocol === "api" ? (
+              <Suspense fallback={null}>
+                <DbPaneBoundary title={t("api.crashed")} retryLabel={t("pane.reconnect")} onRetry={() => onReconnectPane(leaf.paneId)}>
+                  <ApiPane
+                    leaf={leaf}
+                    visible={visible}
+                    isActive={visible && slot.group.id === activeGroupId}
+                    extras={extras}
+                    onActivate={onActivatePane}
+                    onClosePane={onClosePane}
+                    onReconnectPane={(id) => onReconnectPane(id)}
                   />
                 </DbPaneBoundary>
               </Suspense>

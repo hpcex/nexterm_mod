@@ -320,6 +320,10 @@ impl RemoteFs for S3Fs {
         "s3"
     }
 
+    fn route(&self) -> Option<crate::via::ViaRoute> {
+        self.http.route.clone()
+    }
+
     fn home(&self) -> Fut<'_, String> {
         Box::pin(async move { Ok(self.start.clone()) })
     }

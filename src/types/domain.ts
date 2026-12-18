@@ -12,7 +12,8 @@ export type ProtocolType =
   | "vnc"
   | "adb"
   | "database"
-  | "files";
+  | "files"
+  | "api";
 
 /** RDP / VNC: graphical panes (`DesktopPane`), not terminals. */
 export function isDesktopProtocol(protocol: ProtocolType | undefined): boolean {
@@ -65,10 +66,36 @@ export interface FilesConfig {
   insecure: boolean;
 }
 
+/** API requests live under the session ID unless the user chooses a local folder. */
+export interface ApiConfig {
+  /** Quick debugging only. Saved profiles never use the shared scratch area. */
+  drafts?: boolean;
+  folder?: string;
+  /**
+   * A quick draft opened from an SSH pane whose session is not saved: the pane its requests go
+   * through at first (the API pane starts with the route `{ kind: "pane", paneId }`).
+   */
+  pane?: string;
+}
+
+/** How a connection through a saved SSH session was reached (Rust `via::ViaRoute`). */
+export interface ViaRoute {
+  /** The session's name. */
+  name: string;
+  /** The SSH pane whose connection is borrowed; absent: a background login. */
+  pane?: string;
+}
+
 /** Panes that are not terminals: no input, no broadcast, no screen to mirror or share. */
 export function isTerminalSession(s: Pick<SessionConfig, "protocol" | "adb"> | undefined): boolean {
   if (!s) return true;
-  return !isDesktopProtocol(s.protocol) && s.protocol !== "database" && s.protocol !== "files" && !(s.protocol === "adb" && s.adb?.view === "logcat");
+  return (
+    !isDesktopProtocol(s.protocol) &&
+    s.protocol !== "database" &&
+    s.protocol !== "files" &&
+    s.protocol !== "api" &&
+    !(s.protocol === "adb" && s.adb?.view === "logcat")
+  );
 }
 
 /** RDP / VNC session options (Rust `DesktopConfig`). */
@@ -276,8 +303,15 @@ export interface SessionConfig {
   db?: DbConfig | null;
   /** File manager protocol and options (protocol "files"). */
   files?: FilesConfig | null;
+  /** The collection of an API workbench session (protocol "api"). */
+  api?: ApiConfig | null;
   /** Remote node (10-digit ID) the first hop goes through (SSH / Telnet / TCP). */
   node?: string | null;
+  /**
+   * A saved SSH session (its id) this session goes through (database, file and remote desktop
+   * sessions; Rust `via.rs`). Replaces the jump host, proxy and node. See `utils/viaSession.ts`.
+   */
+  via?: string;
   term: string;
   keepAliveSecs: number;
   startupCommand?: string;
@@ -610,6 +644,10 @@ export interface AppSettings {
   agentNotify?: boolean;
   /** Check GitHub for a newer release at startup (default on). */
   checkUpdates?: boolean;
+  /** API workbench: record sent requests in this computer's history (default on; read by the backend from settings.extra). */
+  apiHistory?: boolean;
+  /** API workbench: requests kept in the history (default 500, 10 - 100000). */
+  apiHistoryLimit?: number;
   /** A release the user chose to skip: no startup prompt for it (a newer one prompts again). */
   skippedUpdateVersion?: string;
 
@@ -718,7 +756,7 @@ export interface SessionFolderMeta {
 }
 
 /** What export / import / sync carry. Mirrors Rust `sync::CATEGORIES`. */
-export type SyncCategory = "sessions" | "quickCommands" | "themes" | "settings" | "senders" | "history" | "plugins" | "credentials";
+export type SyncCategory = "sessions" | "quickCommands" | "themes" | "settings" | "senders" | "history" | "plugins" | "api" | "credentials";
 
 export type SyncProvider = "none" | "s3" | "webdav" | "gist" | "folder";
 

@@ -11,6 +11,18 @@ import { filesResources } from "./i18n.files";
 import { hubResources } from "./i18n.agentHub";
 import { batchResources } from "./i18n.batch";
 import { sftpSyncResources } from "./i18n.sftpSync";
+import { viaResources } from "./i18n.via";
+import { apiResources } from "./i18n.api";
+import { apiStreamResources } from "./i18n.apiStreams";
+import { apiRunnerResources } from "./i18n.apiRunner";
+import { apiSecurityResources } from "./i18n.apiSecurity";
+import { apiMoreResources } from "./i18n.apiMore";
+import { apiViewResources } from "./i18n.apiView";
+import { linkResources } from "./i18n.link";
+import { apiLinkResources } from "./i18n.apiLinks";
+import { apiUxResources } from "./i18n.apiUx";
+import { apiProxyResources } from "./i18n.apiProxy";
+import { apiPerfResources } from "./i18n.apiPerf";
 
 export const resources = {
   "zh-CN": {
@@ -1419,6 +1431,18 @@ for (const lng of ["zh-CN", "en-US"] as const) {
   deepMerge(resources[lng].translation as Record<string, unknown>, hubResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, batchResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, sftpSyncResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, viaResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, apiResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, apiStreamResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, apiRunnerResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, apiSecurityResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, apiMoreResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, apiViewResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, linkResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, apiLinkResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, apiUxResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, apiProxyResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, apiPerfResources[lng]);
 }
 
 void i18n.use(initReactI18next).init({

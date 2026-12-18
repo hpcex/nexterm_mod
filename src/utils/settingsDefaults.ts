@@ -117,7 +117,7 @@ export function remoteOf(s: AppSettings): RemoteSettings {
   return { ...DEFAULT_REMOTE, ...(s.remote ?? {}) };
 }
 
-export const SYNC_CATEGORIES: SyncCategory[] = ["sessions", "quickCommands", "themes", "settings", "senders", "history", "plugins", "credentials"];
+export const SYNC_CATEGORIES: SyncCategory[] = ["sessions", "quickCommands", "themes", "settings", "senders", "history", "plugins", "api", "credentials"];
 /** Selected unless the user changes it: plugin credentials (passwords, tokens) are opt-in. */
 export const DEFAULT_SYNC_CATEGORIES: SyncCategory[] = SYNC_CATEGORIES.filter((c) => c !== "credentials");
 

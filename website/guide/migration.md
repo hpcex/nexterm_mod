@@ -26,6 +26,10 @@ SecureCRT 的默认配置目录是 `%APPDATA%\VanDyke\Config`。从 `Sessions` �
 
 导入后，在会话管理器里打开一个[数据库连接](/guide/database)，核对地址和默认数据库。
 
+## 从 API 客户端导入
+
+打开 [API 会话](/guide/api#import-export)，在会话顶部点击 **导入**，选择 Reqable、Postman 或 OpenAPI 文件。预览请求和文件夹后，再确认导入。
+
 ## 同步或备份 Nexterm 配置
 
 在多台电脑上使用 Nexterm，可以选择 S3 兼容存储、WebDAV、GitHub Gist 或本地及网络共享文件夹。同步内容包括会话、快捷命令、主题、常规设置、命令历史和插件列表。同步目标、日志目录、远程访问开关和只读选项保留在本机。中继地址和主机令牌会随设置同步。

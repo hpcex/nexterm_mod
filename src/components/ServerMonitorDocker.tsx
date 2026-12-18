@@ -22,6 +22,9 @@ import {
 import { useContextMenu, type MenuItem } from "./ContextMenu";
 import { confirmAsk } from "../utils/confirm";
 import { ComposeView } from "./ServerMonitorExtras";
+import type { ServiceLinks } from "../services/serviceLinks";
+import { containerEndpoints, firstContainerIp, guessContainer, parseContainerPorts } from "../utils/serviceGuess";
+import { serviceMenuItems } from "./serviceMenu";
 
 type DockerSubTab = "containers" | "images" | "networks" | "volumes" | "compose";
 
@@ -40,7 +43,7 @@ function diskUsageLabel(type: string, t: TFunction): string {
 }
 
 /** Containers, images, networks and volumes of one host, with start/stop/rm/prune actions. */
-export const DockerView: React.FC<{ paneId: string; intervalMs: number }> = ({ paneId, intervalMs }) => {
+export const DockerView: React.FC<{ paneId: string; intervalMs: number; links?: ServiceLinks }> = ({ paneId, intervalMs, links }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
   const [snapshot, setSnapshot] = useState<DockerSnapshot | null>(null);
@@ -136,10 +139,29 @@ export const DockerView: React.FC<{ paneId: string; intervalMs: number }> = ({ p
   const shownNetworks = useMemo(() => filterDockerNetworks(snapshot?.networks ?? [], query), [snapshot, query]);
   const shownVolumes = useMemo(() => filterDockerVolumes(snapshot?.volumes ?? [], query), [snapshot, query]);
 
+  /** The container's IP on its (first) network, read when a menu item needs it. */
+  const containerIp = async (c: DockerContainer): Promise<string> => {
+    const missing = () => new Error(t("apiLink.noContainerIp", { name: c.name || c.shortId }));
+    if (!/^[0-9a-f]+$/i.test(c.id)) throw missing();
+    const out = await backend.sshExec(paneId, `docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' ${c.id}`);
+    const ip = firstContainerIp(out);
+    if (!ip) throw missing();
+    return ip;
+  };
+
+  /** Debug API / connect database / remote desktop through this session, for a running container. */
+  const linkItems = (c: DockerContainer): MenuItem[] => {
+    if (!links || c.state !== "running") return [];
+    const endpoints = containerEndpoints(parseContainerPorts(c.ports));
+    const items = serviceMenuItems({ t, links, paneId, endpoints, found: guessContainer(c.image, endpoints), resolveHost: () => containerIp(c) });
+    return items.length ? [...items, { type: "separator" }] : [];
+  };
+
   const containerMenu = (e: { clientX: number; clientY: number }, c: DockerContainer) => {
     const running = c.state === "running";
     const paused = c.state === "paused";
     const items: MenuItem[] = [
+      ...linkItems(c),
       running
         ? { label: t("monitor.dockerStop"), onClick: () => void run("container_stop", c.id, false, t("monitor.dockerStop")) }
         : { label: t("monitor.dockerStart"), onClick: () => void run("container_start", c.id, false, t("monitor.dockerStart")) },

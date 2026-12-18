@@ -939,6 +939,7 @@ const CFG_SYNC_ZH = {
     senders: "发送器",
     history: "命令历史",
     plugins: "插件",
+    api: "API 请求与环境",
     credentials: "插件凭据",
   },
   catHint: {
@@ -949,6 +950,7 @@ const CFG_SYNC_ZH = {
     senders: "发送器面板里保存的文本",
     history: "命令历史和快速连接历史",
     plugins: "已安装的插件及其配置、插件商店（插件保存在凭据管理器里的密码见“插件凭据”）",
+    api: "同步 Nexterm 数据目录中的 API 请求、环境、全局变量和秘密变量的值。本机文件夹和请求历史不参与同步。",
     credentials: "插件保存在 Windows 凭据管理器里的密码、令牌等密钥（默认不同步）",
   },
   autoSync: "启动时和定时自动同步",
@@ -1086,6 +1088,7 @@ const CFG_SYNC_EN: typeof CFG_SYNC_ZH = {
     senders: "Senders",
     history: "Command history",
     plugins: "Plugins",
+    api: "API requests and environments",
     credentials: "Plugin credentials",
   },
   catHint: {
@@ -1096,6 +1099,7 @@ const CFG_SYNC_EN: typeof CFG_SYNC_ZH = {
     senders: "Texts saved in the sender panel",
     history: "Command history and quick connect history",
     plugins: "Installed plugins with their settings, and plugin stores (passwords plugins keep in Credential Manager: see Plugin credentials)",
+    api: "API requests and environments in Nexterm's data folder, global variables and secret values. Local folders and request history stay on this computer.",
     credentials: "Passwords, tokens and other secrets plugins keep in Windows Credential Manager (off by default)",
   },
   autoSync: "Sync at startup and periodically",
