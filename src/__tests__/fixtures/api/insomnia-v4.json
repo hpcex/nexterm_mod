@@ -1,0 +1,41 @@
+{
+  "_type": "export",
+  "__export_format": 4,
+  "__export_date": "2024-05-01T10:00:00.000Z",
+  "__export_source": "insomnia.desktop.app:v2023.5.8",
+  "resources": [
+    { "_id": "wrk_1", "_type": "workspace", "parentId": null, "name": "Shop API", "description": "Shop endpoints", "scope": "collection" },
+    { "_id": "fld_1", "_type": "request_group", "parentId": "wrk_1", "name": "Products", "description": "", "metaSortKey": -100, "environment": { "pageSize": 10 } },
+    {
+      "_id": "req_1", "_type": "request", "parentId": "fld_1", "name": "List products", "metaSortKey": -50,
+      "url": "{{ _.baseUrl }}/products", "method": "GET", "body": {},
+      "parameters": [{ "name": "page", "value": "1" }, { "name": "sort", "value": "price", "disabled": true }],
+      "headers": [{ "name": "Accept", "value": "application/json" }],
+      "authentication": { "type": "bearer", "token": "{{ _.token }}" },
+      "settingEncodeUrl": true
+    },
+    {
+      "_id": "req_2", "_type": "request", "parentId": "fld_1", "name": "Create product", "metaSortKey": -40,
+      "url": "{{ _.baseUrl }}/products", "method": "POST",
+      "body": { "mimeType": "application/json", "text": "{\n  \"id\": \"{% uuid 'v4' %}\",\n  \"at\": \"{% now 'iso-8601', '' %}\",\n  \"by\": \"{% response 'body', 'req_1', 'b64::JC5pZA==::46b', 'never', 60 %}\"\n}" },
+      "headers": [{ "name": "Content-Type", "value": "application/json" }],
+      "authentication": {}
+    },
+    {
+      "_id": "req_3", "_type": "request", "parentId": "wrk_1", "name": "Login", "metaSortKey": -200,
+      "url": "{{ _.baseUrl }}/login", "method": "POST",
+      "body": { "mimeType": "application/x-www-form-urlencoded", "params": [{ "name": "user", "value": "{{ _.user }}" }, { "name": "pass", "value": "x" }] },
+      "headers": [], "authentication": { "type": "basic", "username": "u", "password": "p" },
+      "preRequestScript": "insomnia.environment.set('t', Date.now());"
+    },
+    {
+      "_id": "req_4", "_type": "request", "parentId": "wrk_1", "name": "Query", "metaSortKey": -10,
+      "url": "{{ _.baseUrl }}/graphql", "method": "POST",
+      "body": { "mimeType": "application/graphql", "text": "{\"query\":\"query { me { id } }\",\"variables\":{\"a\":1}}" },
+      "headers": [], "authentication": {}
+    },
+    { "_id": "env_base", "_type": "environment", "parentId": "wrk_1", "name": "Base Environment", "data": { "baseUrl": "http://localhost:3000", "auth": { "user": "ada" } } },
+    { "_id": "env_prod", "_type": "environment", "parentId": "env_base", "name": "Production", "data": { "baseUrl": "https://shop.example.com" }, "color": "#ff0000" },
+    { "_id": "jar_1", "_type": "cookie_jar", "parentId": "wrk_1", "name": "Default Jar", "cookies": [] }
+  ]
+}

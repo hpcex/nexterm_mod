@@ -4,19 +4,43 @@ Tab status tells you when Claude Code, Codex or Antigravity CLI (`agy`) needs at
 
 ## Agent workbench
 
-Select **Agent workbench** on the right activity bar or press `Ctrl+Shift+H` to search conversations. Drag the icon or title to either side, split the sidebar into groups, or join another group. With several groups on one side, double-click the title to maximize or restore it. The main window remembers placement, size and the selected tab. Clicking the Agent status below a terminal reveals the linked record in the current dock.
+Press `Ctrl+Shift+H` to search conversations, or select **Agent workbench** on the right activity bar. Drag the title to either side. Drop it at the top or bottom of another panel to stack them, or in the middle to combine them. Double-click the group title to maximize it temporarily. The main window remembers the layout.
 
-Choose local history, a connected SSH or WSL pane, an online node, or **All connected sources**. **Recent** groups conversations by date. **Projects** combines subdirectories and worktrees of each Git repository and sorts ordinary folders by recent activity too. Each project starts with 20 conversations. Use **Load more** to see the next 20, or the button beside search to expand or collapse all projects. Use project actions to open a terminal or copy the folder path. Conversation actions let you resume or jump to a terminal.
+The screenshots use sample sessions. The workbench reads history saved by Claude Code, Codex, Antigravity CLI and OpenCode. You can browse history without setting up MCP. SSH and WSL need Python 3 with sqlite3. For remote nodes, update the node program and allow shell access.
 
-SSH and WSL require Python 3 with sqlite3. Nodes need an updated node program and shell access.
+### Find a project conversation
 
-Search Claude Code, Codex, Antigravity CLI and OpenCode conversations by title, path or branch. Enable full text to include message bodies and tool output. Stars and archives are local markers. Click a row to open its details in a dialog, expand tool calls and diffs, or search within the conversation. Close the dialog to continue browsing the sidebar. Long outputs are clipped, single lines over 4 MiB are skipped and some records have only a summary.
+Suppose you worked on order retries, payments and refunds in separate branches. If you remember the repository name, you can find the discussion in a few steps.
 
-Click **Resume** in the details dialog to focus a linked terminal or resume in the original environment. A closed session can also open in a split. Codex and Claude Code support forking. **Tasks** shows conversation names, working directories, terminals and states across windows. Clicking a task focuses its terminal and keeps the sidebar open.
+1. Open **Conversations**. **Recent** groups conversations by today, yesterday, this week and earlier. Pick a source or select **All connected sources** to search the local machine, connected SSH and WSL panes, and online nodes.
+2. Switch to **Projects** and search for `orders-api`. Subdirectories and worktrees of one Git repository appear together. Each row shows the agent and the worktree or branch. Projects on different hosts stay separate even when their names match.
+3. Expand the project and select **Prevent duplicate orders**. Each project starts with 20 conversations. Select **Load more** under a project to see the next 20. The button beside search expands or collapses all projects.
+
+<DocImage src="/media/agents/projects-en.png" alt="Five conversations in the orders project across Codex, Claude Code and OpenCode, with worktree and branch names" width="1232" height="760" />
+
+Use the project actions to open its directory in a new terminal, copy the path or pin it. Hover to check the path. Open **…** to rename the project or group it with another project from the same source. Ordinary folders also appear by recency. Filter by **Current project** or by agent to narrow the list.
+
+If you remember a phrase, enter it and enable **Full text** to search messages and tool output. Initial scans of large folders and searches across hosts can take time. Stars and archive markers are local. Archiving keeps the original conversation intact.
+
+### Review changes and resume
+
+Select a title to inspect messages, tool calls, command output and file changes. In this example the expanded diff shows how a request ID prevents duplicate orders. The search field inside the dialog searches just this conversation.
+
+<DocImage src="/media/agents/detail-en.png" alt="Expanded code diff in the conversation reader with test results and the Fork, Open in split and Resume actions" width="900" height="840" />
+
+- If the terminal is still open, select **Go to terminal** to return to its pane.
+- Otherwise, select **Resume** to reopen the conversation in the original environment and directory. **Open in split** keeps the current terminal alongside it. Codex and Claude Code also support **Fork**.
+- Resuming requires the original CLI, directory and history. Some records contain only a summary. Long outputs are clipped and single lines over 4 MiB are skipped.
+
+### Respond to waiting tasks
+
+**Tasks** shows the status, conversation name, directory and terminal for agents across Nexterm windows. Requests for input and errors appear first. In this example Claude Code is waiting for a reply. Click that row to return to its terminal while the other tasks continue.
+
+<DocImage src="/media/agents/tasks-en.png" alt="Claude Code waiting for input, Antigravity finished, and OpenCode and Codex still working in the task list" width="1232" height="760" />
 
 ### Current context
 
-The status bar shows a ring for the percentage of context in use, with used and maximum token counts when available. Model, effort and quota depend on the CLI.
+Click the agent status below the terminal to open its linked conversation. In the example above, Codex has used 98,304 of 258,400 tokens (38%). The ring switches to the warning color at 75% and the danger color at 90%. The model, usage, limit, effort and quota depend on what the CLI reports.
 
 - Install or update status hooks and restart the CLI. When no ID arrives for Codex, shell integration on Linux SSH and WSL can identify the rollout open in the foreground process. Screen detection can read a thread ID or match a unique conversation by exact title and directory.
 - If a session remains unlinked, click **Link a conversation** and open its details for the same host and CLI. Choose **Link to current pane**. Remove a manual link in the status bar. Returning to the shell or switching CLI clears the link.

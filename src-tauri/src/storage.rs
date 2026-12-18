@@ -157,6 +157,7 @@ impl Storage {
     /// Replace the saved sessions. Sessions in the file that this build cannot read (a newer
     /// version's) are kept after them, unless one of `sessions` has the same id.
     pub fn save_sessions(&self, sessions: &[SessionConfig]) -> Result<()> {
+        crate::api::validate_sessions(sessions, &self.base_dir.join("api"))?;
         let path = self.sessions_path();
         let current = Kind::Sessions.read(&path, false)?;
         let mut list = sessions.iter().map(serde_json::to_value).collect::<Result<Vec<_>, _>>()?;
@@ -375,14 +376,15 @@ fn foreign_session(item: &Value) -> bool {
 /// an object with a string `id` and `protocol` (a newer version's session, kept unchanged).
 pub(crate) fn check_sessions(value: &Value) -> Result<(), String> {
     let items = value.as_array().ok_or("expected a list of sessions")?;
+    let mut api = Vec::new();
     for (i, item) in items.iter().enumerate() {
-        if let Err(e) = SessionConfig::deserialize(item) {
-            if !foreign_session(item) {
-                return Err(format!("[{i}]: {e}"));
-            }
+        match SessionConfig::deserialize(item) {
+            Ok(session) if session.protocol == ProtocolType::Api => api.push(session),
+            Err(e) if !foreign_session(item) => return Err(format!("[{i}]: {e}")),
+            _ => {}
         }
     }
-    Ok(())
+    crate::api::validate_sessions(&api, &crate::api::managed_root()).map_err(|e| e.to_string())
 }
 
 /// The sessions this build reads, and the newer version's ones it keeps unchanged. Entries

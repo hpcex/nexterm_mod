@@ -457,6 +457,8 @@ struct ActiveEntry {
     ssh: SshSlot,
     /// The device of an ADB pane (file browser, monitor, mirror, logcat).
     adb: crate::adb::AdbSlot,
+    /// The session the pane was opened from (its ID): `via` finds connected SSH panes by it.
+    session_id: String,
     node_files: crate::files::node::Slot,
     /// Session name, protocol ("ssh", "powershell" ...) and target ("me@host:22"), for the
     /// MCP pane list.
@@ -583,6 +585,7 @@ impl ConnectionManager {
             .and_then(|v| v.as_str().map(str::to_string))
             .unwrap_or_default();
         let label = config.label.clone();
+        let session_id = config.id.clone();
         let on_node = config.node.as_deref().is_some_and(|n| !n.trim().is_empty());
         let target = match config.protocol {
             ProtocolType::Ssh | ProtocolType::Telnet | ProtocolType::Tcp => {
@@ -597,7 +600,7 @@ impl ConnectionManager {
             let rdp_link = Some(parent.link.clone());
             let control = crate::desktop::console::attach(parent, instance_id.clone(), scoped_sink, cols, rows).map_err(anyhow::Error::msg)?;
             lock(&self.sessions)
-                .insert(instance_id, ActiveEntry { rdp_link, control, cancelled, log, sink: scoped, ssh: ssh_slot, adb: adb_slot, node_files, label, protocol, on_node, target });
+                .insert(instance_id, ActiveEntry { rdp_link, control, cancelled, log, sink: scoped, ssh: ssh_slot, adb: adb_slot, node_files, session_id, label, protocol, on_node, target });
             return Ok(());
         }
         let control = match config.protocol {
@@ -632,8 +635,9 @@ impl ConnectionManager {
             | ProtocolType::Vnc
             | ProtocolType::Database
             | ProtocolType::Files
+            | ProtocolType::Api
                 if on_node
-                    && !matches!(config.protocol, ProtocolType::Rdp | ProtocolType::Vnc | ProtocolType::Database | ProtocolType::Files) =>
+                    && !matches!(config.protocol, ProtocolType::Rdp | ProtocolType::Vnc | ProtocolType::Database | ProtocolType::Files | ProtocolType::Api) =>
             {
                 // The serial port / the shell is on the node's machine.
                 crate::node_session::spawn_node_session(instance_id.clone(), config, cols, rows, Arc::clone(&scoped_sink), Arc::clone(&node_files))
@@ -647,7 +651,8 @@ impl ConnectionManager {
             | ProtocolType::Rdp
             | ProtocolType::Vnc
             | ProtocolType::Database
-            | ProtocolType::Files => {
+            | ProtocolType::Files
+            | ProtocolType::Api => {
                 let is_serial = config.protocol == ProtocolType::Serial;
                 let spawned = if is_serial {
                     spawn_serial_session(instance_id.clone(), config, Arc::clone(&scoped_sink))
@@ -678,6 +683,7 @@ impl ConnectionManager {
                                 sink: scoped,
                                 ssh: ssh_slot,
                                 adb: adb_slot,
+                                session_id,
                                 node_files,
                                 label,
                                 protocol,
@@ -695,7 +701,7 @@ impl ConnectionManager {
             spawn_anti_idle(anti_idle, Arc::clone(&scoped), control.clone(), Arc::clone(&cancelled));
         }
         lock(&self.sessions)
-            .insert(instance_id, ActiveEntry { rdp_link: None, control, cancelled, log, sink: scoped, ssh: ssh_slot, adb: adb_slot, node_files, label, protocol, on_node, target });
+            .insert(instance_id, ActiveEntry { rdp_link: None, control, cancelled, log, sink: scoped, ssh: ssh_slot, adb: adb_slot, node_files, session_id, label, protocol, on_node, target });
         Ok(())
     }
 
@@ -844,6 +850,20 @@ impl ConnectionManager {
             .ok_or_else(|| anyhow::anyhow!("该窗格没有活动的连接"))?;
         let link = lock(&entry.ssh).clone();
         link.ok_or_else(|| anyhow::anyhow!("该窗格不是已连接的 SSH 会话"))
+    }
+
+    /// A pane where the saved session `session_id` is connected over SSH: its name and
+    /// connection (`via.rs` borrows it). Any of them when the session is open in several.
+    pub fn ssh_of_session(&self, session_id: &str) -> Option<(String, SshLink)> {
+        let map = lock(&self.sessions);
+        let mut panes: Vec<(&String, &ActiveEntry)> =
+            map.iter().filter(|(_, e)| e.session_id == session_id && e.protocol == "ssh").collect();
+        // The same pane every time, while it lasts.
+        panes.sort_by(|a, b| a.0.cmp(b.0));
+        panes.into_iter().find_map(|(_, e)| {
+            let link = lock(&e.ssh).clone()?;
+            (!link.is_closed()).then(|| (e.label.clone(), link))
+        })
     }
 
     pub fn node_files(&self, instance_id: &str) -> Option<Arc<crate::files::node::NodeFs>> {

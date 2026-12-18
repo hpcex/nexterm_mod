@@ -1,0 +1,17 @@
+meta {
+  name: Upload
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/upload
+  body: multipartForm
+  auth: none
+}
+
+body:multipart-form {
+  file: @file(./files/a.png) @contentType(image/png)
+  note: hello
+  ~skip: x
+}

@@ -11,30 +11,34 @@ interface Props {
   /** The session's node ID (bare digits), or null for this computer. */
   value: string | null;
   onChange: (node: string | null) => void;
+  /** Why no node can be picked now (another route is chosen, e.g. a via session). */
+  disabledReason?: string;
 }
 
 const LOCAL = "";
 const ENTER = "__enter__";
 
 /** "Via": this computer, a saved node, or a node ID typed in. */
-export const NodePicker: React.FC<Props> = ({ protocol, dbEngine, value, onChange }) => {
+export const NodePicker: React.FC<Props> = ({ protocol, dbEngine, value, onChange, disabledReason }) => {
   const { t } = useTranslation();
   const { nodes, status } = useNodeStore();
   const supported = protocolUsesNode(protocol, dbEngine);
+  const label = t(protocol === "api" ? "api.session.node" : "nodes.via");
   const saved = Boolean(value && nodes.some((n) => n.id === value));
   // Typing an ID that is not (yet) a saved node.
   const [typing, setTyping] = useState(Boolean(value && !saved));
   const [typed, setTyped] = useState(value && !saved ? formatNodeId(value) : "");
 
-  if (!supported) {
+  if (!supported || disabledReason) {
     // A node saved on a session whose protocol changed is dropped on save (see SessionModal).
+    const why = disabledReason ?? t("nodes.viaUnsupported");
     return (
       <label className="field">
-        <span>{t("nodes.via")}</span>
-        <select className="text-input" disabled value={LOCAL} title={t("nodes.viaUnsupported")}>
+        <span>{label}</span>
+        <select className="text-input" disabled value={LOCAL} title={why}>
           <option value={LOCAL}>{t("nodes.viaLocal")}</option>
         </select>
-        <span className="adv-hint">{t("nodes.viaUnsupported")}</span>
+        {!disabledReason && <span className="adv-hint">{why}</span>}
       </label>
     );
   }
@@ -44,10 +48,11 @@ export const NodePicker: React.FC<Props> = ({ protocol, dbEngine, value, onChang
 
   return (
     <div className="field node-picker">
-      <span>{t("nodes.via")}</span>
+      <span>{label}</span>
       <div className="node-picker-row">
         <select
           className="text-input"
+          aria-label={label}
           value={selectValue}
           onChange={(e) => {
             const v = e.target.value;

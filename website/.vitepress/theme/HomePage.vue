@@ -11,8 +11,12 @@ const locale = computed(() => (lang.value.startsWith('en') ? 'en' : 'zh'))
 const en = computed(() => locale.value === 'en')
 const repo = 'https://github.com/rty813/nexterm'
 const releases = repo + '/releases'
-const guide = (name: string) => withBase((en.value ? '/en' : '') + '/guide/' + name)
-const image = (name: string) => withBase('/media/' + name + '.jpg')
+const guide = (name: string | { zh: string; en: string }) => {
+  const path = typeof name === 'string' ? name : name[locale.value]
+  return withBase((en.value ? '/en' : '') + '/guide/' + path)
+}
+const image = (name: string) =>
+  withBase('/media/' + (name.includes('{lang}') ? name.replace('{lang}', locale.value) : name + '.jpg'))
 const background = {
   '--morning': 'url(' + withBase('/media/morning.png') + ')',
   '--evening': 'url(' + withBase('/media/evening.png') + ')'
@@ -181,11 +185,11 @@ onBeforeUnmount(() => {
         <h1 id="heading">Nexterm</h1>
         <p v-if="en">
           An open-source Windows terminal for SSH, serial ports, ADB and local shells. Edit remote files,
-          query databases and open remote desktops.
+          query databases, test APIs and open remote desktops from one workspace.
         </p>
         <p v-else>
           一款开源的 Windows 终端，<wbr /><span>支持 SSH、串口、ADB 和本地 Shell。</span><br /><span
-            >也可以用它编辑远程文件、查数据库、连远程桌面。</span
+            >在同一个工作区编辑远程文件、查数据库、调试 API、连接远程桌面。</span
           >
         </p>
         <div class="actions">
@@ -215,7 +219,7 @@ onBeforeUnmount(() => {
         </button>
       </section>
       <section class="wrap section" id="demos" aria-labelledby="demos-title">
-        <h2 id="demos-title">{{ nav[0][locale] }}</h2>
+        <h2 id="demos-title">{{ en ? 'Demos' : '功能演示' }}</h2>
         <div class="tabs" role="tablist" aria-labelledby="demos-title" @keydown="tabKeys">
           <button
             v-for="(d, i) in demos"
@@ -332,7 +336,7 @@ onBeforeUnmount(() => {
       <section id="more" class="section wrap" aria-labelledby="more-title">
         <h2 id="more-title">{{ en ? 'More features' : '更多功能' }}</h2>
         <div class="grid">
-          <article v-for="f in features" :key="f.image" class="feature">
+          <article v-for="f in features" :key="f.image" class="feature" :class="{ 'feature-wide': f.guide === 'api' }">
             <button
               class="thumb"
               @click="zoom(f.image, f[locale][0])"
@@ -346,10 +350,12 @@ onBeforeUnmount(() => {
               />
               <span class="zoom"><Icon name="zoom" /></span>
             </button>
-            <h3>
-              <a :href="guide(f.guide)">{{ f[locale][0] }} <Icon name="arrow" /></a>
-            </h3>
-            <p>{{ f[locale][1] }}</p>
+            <div>
+              <h3>
+                <a :href="guide(f.guide)">{{ f[locale][0] }} <Icon name="arrow" /></a>
+              </h3>
+              <p>{{ f[locale][1] }}</p>
+            </div>
           </article>
         </div>
       </section>

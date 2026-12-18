@@ -32,7 +32,7 @@ use tokio::sync::{mpsc, watch};
 use crate::manager::TerminalSink;
 use crate::models::{DesktopConfig, ProtocolType, SessionConfig};
 use crate::net::BoxedStream;
-use crate::ssh_conn::JumpTunnel;
+use crate::ssh_conn::TunnelGuard;
 use frame::{FrameOut, FrameSink};
 
 /// Input from the pane. Coordinates are remote desktop pixels.
@@ -491,14 +491,23 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for SyncIo<T> {
     }
 }
 
-/// Connect to the session's host: through its SSH jump host when one is enabled, else
-/// directly or through its SOCKS / HTTP proxy. The tunnel guard keeps the jump connection.
+/// Connect to the session's host: through the saved SSH session it goes through (`via.rs`),
+/// through its SSH jump host when one is enabled, else directly, through its remote node or
+/// its SOCKS / HTTP proxy. The tunnel guard keeps the SSH connection in use.
 ///
 /// Boxed as `dyn Future + Send`: rustc cannot otherwise prove the spawned session future
 /// `Send` through these borrowing async calls ("Send is not general enough").
-pub(crate) fn open_stream(ctx: &SessionCtx) -> BoxFuture<'_, Result<(SyncStream, Option<JumpTunnel>)>> {
+pub(crate) fn open_stream(ctx: &SessionCtx) -> BoxFuture<'_, Result<(SyncStream, Option<TunnelGuard>)>> {
     Box::pin(async move {
         let s = &ctx.session;
+        if let Some(via) = s.via_session() {
+            let link = crate::via::connect(&ctx.instance_id, via, &ctx.sink).await?;
+            let stream = link
+                .open(s.host.trim(), s.port)
+                .await
+                .with_context(|| format!("无法连接到 {}:{}", s.host.trim(), s.port))?;
+            return Ok((SyncIo::new(stream), Some(TunnelGuard::via(link))));
+        }
         let jump = s.jump_host.as_ref().filter(|j| j.enabled && !j.host.trim().is_empty());
         if let Some(jump) = jump {
             let tunnel: BoxFuture<'_, _> = Box::pin(crate::ssh_conn::jump_tunnel(&ctx.instance_id, s, jump, &ctx.sink));

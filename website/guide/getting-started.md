@@ -35,6 +35,7 @@ Nexterm 是一款开源的 Windows 终端。装好后，可以先打开一个本
 | 在本机编辑远程配置 | 按 `Ctrl+Shift+O` 打开[文件浏览器](/guide/file-manager) |
 | 查找已经滚出屏幕的日志 | 按 `Ctrl+Shift+F` [搜索终端历史](/guide/performance) |
 | 查看 Linux 进程和容器 | 点击 SSH 窗格上方的[服务器资源](/guide/server-monitor) |
+| 调试内网接口 | 在 [API 会话](/guide/api)顶部选择经由已有的 SSH 会话发送请求 |
 | 并排打开几个会话 | 使用[分屏与快捷命令](/guide/workspace) |
 | 让 Claude Code 或 Codex 使用已有连接 | 在设置中[配置 MCP](/guide/mcp) |
 

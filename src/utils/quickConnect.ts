@@ -2,6 +2,7 @@ import type { NodeSummary, SessionConfig } from "../types/domain";
 import { adbSessionFor } from "./adbSession";
 import { dbSessionFromUrl } from "./dbSession";
 import { protocolUsesNode, resolveNodeRef, splitNodeSuffix } from "./nodes";
+import { apiQuickInput } from "./apiLinks";
 
 function makeId(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -17,8 +18,11 @@ function makeId(): string {
  * - database URLs: `mysql://user@host/db`, `postgres://...`, `redis://...`, `mongodb+srv://...`
  * - a trailing ` @<node ID or saved node name>` connects through that remote node
  *   (`ssh root@10.0.0.5 @lab`, `telnet 10.0.0.1 @123 456 7890`; SSH / Telnet / TCP only).
+ * Null for what opens an API draft instead (`apiQuickInput`: http(s) / ws(s) / grpc(s) URLs,
+ * curl / grpcurl / websocat commands).
  */
 export function parseQuickConnectInput(raw: string, nodes: Pick<NodeSummary, "id" | "name">[] = []): SessionConfig | null {
+  if (apiQuickInput(raw, nodes)) return null;
   const { rest, ref } = splitNodeSuffix(raw);
   if (ref === null) return parsePlain(raw);
   const node = resolveNodeRef(ref, nodes);

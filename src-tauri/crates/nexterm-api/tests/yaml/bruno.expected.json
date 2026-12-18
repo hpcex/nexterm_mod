@@ -1,0 +1,1288 @@
+[
+ {
+  "file": "auth_akamai-edgegrid_yml_EdgeGrid_Base_URL_Override_200.yml",
+  "value": {
+   "info": {
+    "name": "EdgeGrid Base URL Override 200",
+    "type": "http",
+    "seq": 6
+   },
+   "http": {
+    "method": "GET",
+    "url": "{{localhost}}/api/auth/edgegrid/resource",
+    "auth": {
+     "type": "akamai-edgegrid",
+     "accessToken": "akab-access-token-bruno-test",
+     "clientToken": "akab-client-token-bruno-test",
+     "clientSecret": "dGVzdC1jbGllbnQtc2VjcmV0LWZvci1icnVuby1lZGdlZ3JpZA==",
+     "baseURL": "http://localhost:8081"
+    }
+   },
+   "runtime": {
+    "assertions": [
+     {
+      "expression": "res.status",
+      "operator": "eq",
+      "value": "200"
+     },
+     {
+      "expression": "res.body.authenticated",
+      "operator": "eq",
+      "value": "true"
+     }
+    ]
+   },
+   "settings": {
+    "encodeUrl": true,
+    "timeout": 0,
+    "followRedirects": true,
+    "maxRedirects": 5
+   }
+  },
+  "bruno": "info:\n  name: EdgeGrid Base URL Override 200\n  type: http\n  seq: 6\n\nhttp:\n  method: GET\n  url: \"{{localhost}}/api/auth/edgegrid/resource\"\n  auth:\n    type: akamai-edgegrid\n    accessToken: akab-access-token-bruno-test\n    clientToken: akab-client-token-bruno-test\n    clientSecret: dGVzdC1jbGllbnQtc2VjcmV0LWZvci1icnVuby1lZGdlZ3JpZA==\n    baseURL: http://localhost:8081\n\nruntime:\n  assertions:\n    - expression: res.status\n      operator: eq\n      value: \"200\"\n    - expression: res.body.authenticated\n      operator: eq\n      value: \"true\"\n\nsettings:\n  encodeUrl: true\n  timeout: 0\n  followRedirects: true\n  maxRedirects: 5\n"
+ },
+ {
+  "file": "auth_akamai-edgegrid_yml_EdgeGrid_Signed_Headers_200.yml",
+  "value": {
+   "info": {
+    "name": "EdgeGrid Signed Headers 200",
+    "type": "http",
+    "seq": 5
+   },
+   "http": {
+    "method": "GET",
+    "url": "{{localhost}}/api/auth/edgegrid/resource",
+    "headers": [
+     {
+      "name": "X-Test1",
+      "value": "my-signed-value"
+     },
+     {
+      "name": "x-eg-headers-to-sign",
+      "value": "X-Test1"
+     }
+    ],
+    "auth": {
+     "type": "akamai-edgegrid",
+     "accessToken": "akab-access-token-bruno-test",
+     "clientToken": "akab-client-token-bruno-test",
+     "clientSecret": "dGVzdC1jbGllbnQtc2VjcmV0LWZvci1icnVuby1lZGdlZ3JpZA==",
+     "headersToSign": "X-Test1"
+    }
+   },
+   "runtime": {
+    "assertions": [
+     {
+      "expression": "res.status",
+      "operator": "eq",
+      "value": "200"
+     },
+     {
+      "expression": "res.body.authenticated",
+      "operator": "eq",
+      "value": "true"
+     }
+    ]
+   },
+   "settings": {
+    "encodeUrl": true,
+    "timeout": 0,
+    "followRedirects": true,
+    "maxRedirects": 5
+   }
+  },
+  "bruno": "info:\n  name: EdgeGrid Signed Headers 200\n  type: http\n  seq: 5\n\nhttp:\n  method: GET\n  url: \"{{localhost}}/api/auth/edgegrid/resource\"\n  headers:\n    - name: X-Test1\n      value: my-signed-value\n    - name: x-eg-headers-to-sign\n      value: X-Test1\n  auth:\n    type: akamai-edgegrid\n    accessToken: akab-access-token-bruno-test\n    clientToken: akab-client-token-bruno-test\n    clientSecret: dGVzdC1jbGllbnQtc2VjcmV0LWZvci1icnVuby1lZGdlZ3JpZA==\n    headersToSign: X-Test1\n\nruntime:\n  assertions:\n    - expression: res.status\n      operator: eq\n      value: \"200\"\n    - expression: res.body.authenticated\n      operator: eq\n      value: \"true\"\n\nsettings:\n  encodeUrl: true\n  timeout: 0\n  followRedirects: true\n  maxRedirects: 5\n"
+ },
+ {
+  "file": "auth_auth-mode_folder-bearer-inherit_opencollection.yml",
+  "value": {
+   "opencollection": "1.0.0",
+   "info": {
+    "name": "folder-bearer-inherit"
+   },
+   "bundled": false,
+   "extensions": {}
+  },
+  "bruno": "opencollection: 1.0.0\n\ninfo:\n  name: folder-bearer-inherit\nbundled: false\nextensions: {}\n"
+ },
+ {
+  "file": "auth_inherited-auth_oauth1-folder_oauth1-request.yml",
+  "value": {
+   "info": {
+    "name": "oauth1-request",
+    "type": "http",
+    "seq": 1
+   },
+   "http": {
+    "method": "GET",
+    "url": "http://localhost:8081/ping",
+    "auth": "inherit"
+   },
+   "settings": {
+    "encodeUrl": true,
+    "timeout": 0,
+    "followRedirects": true,
+    "maxRedirects": 5
+   }
+  },
+  "bruno": "info:\n  name: oauth1-request\n  type: http\n  seq: 1\n\nhttp:\n  method: GET\n  url: http://localhost:8081/ping\n  auth: inherit\n\nsettings:\n  encodeUrl: true\n  timeout: 0\n  followRedirects: true\n  maxRedirects: 5\n"
+ },
+ {
+  "file": "auth_ntlm_ntlm-tls_api.yml",
+  "value": {
+   "info": {
+    "name": "api",
+    "type": "http",
+    "seq": 1
+   },
+   "http": {
+    "method": "GET",
+    "url": "{{process.env.NTLM_BASE_URL}}/api",
+    "auth": {
+     "type": "ntlm",
+     "username": "ntlmtest",
+     "password": "Br!unoNtlm",
+     "domain": ""
+    }
+   }
+  },
+  "bruno": "info:\n  name: api\n  type: http\n  seq: 1\n\nhttp:\n  method: GET\n  url: \"{{process.env.NTLM_BASE_URL}}/api\"\n  auth:\n    type: ntlm\n    username: ntlmtest\n    password: Br!unoNtlm\n    domain: \"\"\n"
+ },
+ {
+  "file": "auth_ntlm_ntlm_no-auth.yml",
+  "value": {
+   "info": {
+    "name": "no-auth",
+    "type": "http",
+    "seq": 6
+   },
+   "http": {
+    "method": "GET",
+    "url": "{{process.env.NTLM_BASE_URL}}/api",
+    "auth": {
+     "type": "none"
+    }
+   }
+  },
+  "bruno": "info:\n  name: no-auth\n  type: http\n  seq: 6\n\nhttp:\n  method: GET\n  url: \"{{process.env.NTLM_BASE_URL}}/api\"\n  auth:\n    type: none\n"
+ },
+ {
+  "file": "auth_oauth1_yml_OAuth1_HMAC-SHA1_Body_JSON_200.yml",
+  "value": {
+   "info": {
+    "name": "OAuth1 HMAC-SHA1 Body JSON 200",
+    "type": "http",
+    "seq": 21
+   },
+   "http": {
+    "method": "POST",
+    "url": "{{localhost}}/api/auth/oauth1/resource",
+    "body": {
+     "type": "json",
+     "data": ""
+    },
+    "auth": {
+     "type": "oauth1",
+     "consumerKey": "consumer_key_1",
+     "consumerSecret": "consumer_secret_1",
+     "accessToken": "access_token_1",
+     "accessTokenSecret": "token_secret_1",
+     "signatureMethod": "HMAC-SHA1",
+     "version": "1.0",
+     "placement": "body",
+     "includeBodyHash": false
+    }
+   },
+   "runtime": {
+    "assertions": [
+     {
+      "expression": "res.status",
+      "operator": "eq",
+      "value": "200"
+     },
+     {
+      "expression": "res.body.resource.name",
+      "operator": "eq",
+      "value": "oauth1-test-resource"
+     }
+    ]
+   },
+   "settings": {
+    "encodeUrl": true,
+    "timeout": 0,
+    "followRedirects": true,
+    "maxRedirects": 5
+   }
+  },
+  "bruno": "info:\n  name: OAuth1 HMAC-SHA1 Body JSON 200\n  type: http\n  seq: 21\n\nhttp:\n  method: POST\n  url: \"{{localhost}}/api/auth/oauth1/resource\"\n  body:\n    type: json\n    data: \"\"\n  auth:\n    type: oauth1\n    consumerKey: consumer_key_1\n    consumerSecret: consumer_secret_1\n    accessToken: access_token_1\n    accessTokenSecret: token_secret_1\n    signatureMethod: HMAC-SHA1\n    version: \"1.0\"\n    placement: body\n    includeBodyHash: false\n\nruntime:\n  assertions:\n    - expression: res.status\n      operator: eq\n      value: \"200\"\n    - expression: res.body.resource.name\n      operator: eq\n      value: oauth1-test-resource\n\nsettings:\n  encodeUrl: true\n  timeout: 0\n  followRedirects: true\n  maxRedirects: 5\n"
+ },
+ {
+  "file": "auth_oauth1_yml_OAuth1_HMAC-SHA512_200.yml",
+  "value": {
+   "info": {
+    "name": "OAuth1 HMAC-SHA512 200",
+    "type": "http",
+    "seq": 1
+   },
+   "http": {
+    "method": "GET",
+    "url": "{{localhost}}/api/auth/oauth1/resource",
+    "auth": {
+     "type": "oauth1",
+     "consumerKey": "consumer_key_1",
+     "consumerSecret": "consumer_secret_1",
+     "accessToken": "access_token_1",
+     "accessTokenSecret": "token_secret_1",
+     "signatureMethod": "HMAC-SHA512",
+     "version": "1.0",
+     "placement": "header",
+     "includeBodyHash": false
+    }
+   },
+   "runtime": {
+    "assertions": [
+     {
+      "expression": "res.status",
+      "operator": "eq",
+      "value": "200"
+     },
+     {
+      "expression": "res.body.resource.name",
+      "operator": "eq",
+      "value": "oauth1-test-resource"
+     },
+     {
+      "expression": "res.body.resource.email",
+      "operator": "eq",
+      "value": "oauth1@example.com"
+     }
+    ]
+   },
+   "settings": {
+    "encodeUrl": true,
+    "timeout": 0,
+    "followRedirects": true,
+    "maxRedirects": 5
+   }
+  },
+  "bruno": "info:\n  name: OAuth1 HMAC-SHA512 200\n  type: http\n  seq: 1\n\nhttp:\n  method: GET\n  url: \"{{localhost}}/api/auth/oauth1/resource\"\n  auth:\n    type: oauth1\n    consumerKey: consumer_key_1\n    consumerSecret: consumer_secret_1\n    accessToken: access_token_1\n    accessTokenSecret: token_secret_1\n    signatureMethod: HMAC-SHA512\n    version: \"1.0\"\n    placement: header\n    includeBodyHash: false\n\nruntime:\n  assertions:\n    - expression: res.status\n      operator: eq\n      value: \"200\"\n    - expression: res.body.resource.name\n      operator: eq\n      value: oauth1-test-resource\n    - expression: res.body.resource.email\n      operator: eq\n      value: oauth1@example.com\n\nsettings:\n  encodeUrl: true\n  timeout: 0\n  followRedirects: true\n  maxRedirects: 5\n"
+ },
+ {
+  "file": "auth_oauth1_yml_OAuth1_RSA-SHA1_200.yml",
+  "value": {
+   "info": {
+    "name": "OAuth1 RSA-SHA1 200",
+    "type": "http",
+    "seq": 1
+   },
+   "http": {
+    "method": "GET",
+    "url": "{{localhost}}/api/auth/oauth1/resource",
+    "auth": {
+     "type": "oauth1",
+     "consumerKey": "consumer_key_1",
+     "accessToken": "access_token_1",
+     "accessTokenSecret": "token_secret_1",
+     "signatureMethod": "RSA-SHA1",
+     "privateKey": {
+      "type": "text",
+      "value": "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCf/ioOwb6uGm01\nWjL89sBOKmvMuwyGW33w+ud3eV5dWbHZbJTgCHMtjUVqGE4sVPnX8wfKgb00hVGZ\nZhbRsqquUMJL+7RHZA1G3ZcC2WPmrUvIpi13W7F/+wizRjDrutgK0oc4L7zUPhgE\n+d+Qe6JHvFL376hqkD9Z6vd9jVNRDv7D2uJcG+Uc7ePM6yLzQeJILnfvSwxna89G\n6YxfbYNjf/VKAcRM6UAR8aRGm/A9Qmdwsy08iRzlM0K5lid7Ath7ADJ+D6ezUIhl\nqiI6sVrZdpsFXzuvcxjgAts54XoQsLCDZudTmzMs4BftswULCQFdj6c2oye9QKsu\nEoZ0CvwNAgMBAAECggEAA1kIJu2QQIhhB0rEjQfaF5309NW9JK/pag91+claW3hd\nq6papc1yIN6MjfRwPlE7i8npZygL03uEAkJhRoYHOEU3AOwFZluw7hiuPkBaQiDC\nLd1RpOZlnRidoqgHV1y+LzZ0ieJwgGhu4ZEbnSRZIvMihqRHJo5aJQGGUuQ60r6w\nZ5N6j7GGCV14oGck6+0k/NhYrkhpbyl+AHPZeQ20L9ZaSpl+GD3RUgvx4nOhN1Fx\nagovDCKwmRPSpuuBw6Wun1hKC9MuuL89CCy2yZ+MrjQmQJ/onKZKR2fc1I5g2JRu\nz7xObQq/tAXIHKM27YYY5J3NcGtsy9tLpdtFDle/wQKBgQDfBaBURNs/ccVMMXSZ\nT5lOo337Rv3bGFnoLwURUZrjJNGrHqLzeZvTNt0sXQX6Jbdeb5qnC/icng+QDEod\n9hRVDz1rN+2YqG6AMvrX5dQSK1PmkwVHLles4sX7DsZaiKNYFFbXc9rt7kXBwDoE\nLXYidqUIqZiOjMqCyNlfyHHnRQKBgQC3ppq7TCEWIfqLzsfOoqaKD/fDOrQLLmor\n7RvAdGa+EyVeB1G+NQO00KN6U9W+SNPz0cEUYUZQiAaAghUGkNurrS1shr5k7aTX\npXpXtaA+xSEAd6w8lTl9mAfwZMBCcsfjyjPf1RPjZ6Tj2fdHqnsllSU5843LOqZK\nCBXiitdKKQKBgQCVNEloN0zLLE1HxUpxiwxQzRZqtrr9ClST/mkQhhzuW+Kd7fgs\nla5HZ0we8vkdun/sARRhL6Qa+7ADugUX+Frv8SsxARDG8eBDilfBevQfV7dg6fk8\n/ucPNgQoC2Fujj1hnvHeYJcWWTN4BSeLRfLj6aZNnlD/BXgyeTbcWtjBVQKBgBhG\nnpd5hboePbczWzgWSftgBvk4jkoYFZK+4fc7q8UeVMcsIoMJEPdayPFHma5whAvr\nwyEFhrzobiuYhlz60v7LgoChAxPmUe7rgdOMP6Vse2NLbmoHs7TFXu9I8h0WfRPA\nS8EfsmRR8/rmeghwIZ0jLOuPJUQi+Y45qWLrxW+ZAoGAMXYhio9y93M0nRqjiiCR\nYibnhpZxvrNiLPxNiUi/WxcWEvulpmbKxLUhiWJB1ZmRTiGYlnclQXUuRyaOQNTo\n5TVAaNzDXayWVbxhx3Lb8NUV+QNUJEJOgjq4+NYw8fUZCr7T64pGGM4DJHPuHCBo\ndJv7UByPuMKBIOYpy3Z+iWs=\n-----END PRIVATE KEY-----\n"
+     },
+     "version": "1.0",
+     "placement": "header",
+     "includeBodyHash": false
+    }
+   },
+   "runtime": {
+    "assertions": [
+     {
+      "expression": "res.status",
+      "operator": "eq",
+      "value": "200"
+     },
+     {
+      "expression": "res.body.resource.name",
+      "operator": "eq",
+      "value": "oauth1-test-resource"
+     },
+     {
+      "expression": "res.body.resource.email",
+      "operator": "eq",
+      "value": "oauth1@example.com"
+     }
+    ]
+   },
+   "settings": {
+    "encodeUrl": true,
+    "timeout": 0,
+    "followRedirects": true,
+    "maxRedirects": 5
+   }
+  },
+  "bruno": "info:\n  name: OAuth1 RSA-SHA1 200\n  type: http\n  seq: 1\n\nhttp:\n  method: GET\n  url: \"{{localhost}}/api/auth/oauth1/resource\"\n  auth:\n    type: oauth1\n    consumerKey: consumer_key_1\n    accessToken: access_token_1\n    accessTokenSecret: token_secret_1\n    signatureMethod: RSA-SHA1\n    privateKey:\n      type: text\n      value: |\n        -----BEGIN PRIVATE KEY-----\n        MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCf/ioOwb6uGm01\n        WjL89sBOKmvMuwyGW33w+ud3eV5dWbHZbJTgCHMtjUVqGE4sVPnX8wfKgb00hVGZ\n        ZhbRsqquUMJL+7RHZA1G3ZcC2WPmrUvIpi13W7F/+wizRjDrutgK0oc4L7zUPhgE\n        +d+Qe6JHvFL376hqkD9Z6vd9jVNRDv7D2uJcG+Uc7ePM6yLzQeJILnfvSwxna89G\n        6YxfbYNjf/VKAcRM6UAR8aRGm/A9Qmdwsy08iRzlM0K5lid7Ath7ADJ+D6ezUIhl\n        qiI6sVrZdpsFXzuvcxjgAts54XoQsLCDZudTmzMs4BftswULCQFdj6c2oye9QKsu\n        EoZ0CvwNAgMBAAECggEAA1kIJu2QQIhhB0rEjQfaF5309NW9JK/pag91+claW3hd\n        q6papc1yIN6MjfRwPlE7i8npZygL03uEAkJhRoYHOEU3AOwFZluw7hiuPkBaQiDC\n        Ld1RpOZlnRidoqgHV1y+LzZ0ieJwgGhu4ZEbnSRZIvMihqRHJo5aJQGGUuQ60r6w\n        Z5N6j7GGCV14oGck6+0k/NhYrkhpbyl+AHPZeQ20L9ZaSpl+GD3RUgvx4nOhN1Fx\n        agovDCKwmRPSpuuBw6Wun1hKC9MuuL89CCy2yZ+MrjQmQJ/onKZKR2fc1I5g2JRu\n        z7xObQq/tAXIHKM27YYY5J3NcGtsy9tLpdtFDle/wQKBgQDfBaBURNs/ccVMMXSZ\n        T5lOo337Rv3bGFnoLwURUZrjJNGrHqLzeZvTNt0sXQX6Jbdeb5qnC/icng+QDEod\n        9hRVDz1rN+2YqG6AMvrX5dQSK1PmkwVHLles4sX7DsZaiKNYFFbXc9rt7kXBwDoE\n        LXYidqUIqZiOjMqCyNlfyHHnRQKBgQC3ppq7TCEWIfqLzsfOoqaKD/fDOrQLLmor\n        7RvAdGa+EyVeB1G+NQO00KN6U9W+SNPz0cEUYUZQiAaAghUGkNurrS1shr5k7aTX\n        pXpXtaA+xSEAd6w8lTl9mAfwZMBCcsfjyjPf1RPjZ6Tj2fdHqnsllSU5843LOqZK\n        CBXiitdKKQKBgQCVNEloN0zLLE1HxUpxiwxQzRZqtrr9ClST/mkQhhzuW+Kd7fgs\n        la5HZ0we8vkdun/sARRhL6Qa+7ADugUX+Frv8SsxARDG8eBDilfBevQfV7dg6fk8\n        /ucPNgQoC2Fujj1hnvHeYJcWWTN4BSeLRfLj6aZNnlD/BXgyeTbcWtjBVQKBgBhG\n        npd5hboePbczWzgWSftgBvk4jkoYFZK+4fc7q8UeVMcsIoMJEPdayPFHma5whAvr\n        wyEFhrzobiuYhlz60v7LgoChAxPmUe7rgdOMP6Vse2NLbmoHs7TFXu9I8h0WfRPA\n        S8EfsmRR8/rmeghwIZ0jLOuPJUQi+Y45qWLrxW+ZAoGAMXYhio9y93M0nRqjiiCR\n        YibnhpZxvrNiLPxNiUi/WxcWEvulpmbKxLUhiWJB1ZmRTiGYlnclQXUuRyaOQNTo\n        5TVAaNzDXayWVbxhx3Lb8NUV+QNUJEJOgjq4+NYw8fUZCr7T64pGGM4DJHPuHCBo\n        dJv7UByPuMKBIOYpy3Z+iWs=\n        -----END PRIVATE KEY-----\n    version: \"1.0\"\n    placement: header\n    includeBodyHash: false\n\nruntime:\n  assertions:\n    - expression: res.status\n      operator: eq\n      value: \"200\"\n    - expression: res.body.resource.name\n      operator: eq\n      value: oauth1-test-resource\n    - expression: res.body.resource.email\n      operator: eq\n      value: oauth1@example.com\n\nsettings:\n  encodeUrl: true\n  timeout: 0\n  followRedirects: true\n  maxRedirects: 5\n"
+ },
+ {
+  "file": "auth_oauth1_yml_OAuth1_RSA-SHA256_200.yml",
+  "value": {
+   "info": {
+    "name": "OAuth1 RSA-SHA256 200",
+    "type": "http",
+    "seq": 1
+   },
+   "http": {
+    "method": "GET",
+    "url": "{{localhost}}/api/auth/oauth1/resource",
+    "auth": {
+     "type": "oauth1",
+     "consumerKey": "consumer_key_1",
+     "accessToken": "access_token_1",
+     "accessTokenSecret": "token_secret_1",
+     "signatureMethod": "RSA-SHA256",
+     "privateKey": {
+      "type": "text",
+      "value": "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCf/ioOwb6uGm01\nWjL89sBOKmvMuwyGW33w+ud3eV5dWbHZbJTgCHMtjUVqGE4sVPnX8wfKgb00hVGZ\nZhbRsqquUMJL+7RHZA1G3ZcC2WPmrUvIpi13W7F/+wizRjDrutgK0oc4L7zUPhgE\n+d+Qe6JHvFL376hqkD9Z6vd9jVNRDv7D2uJcG+Uc7ePM6yLzQeJILnfvSwxna89G\n6YxfbYNjf/VKAcRM6UAR8aRGm/A9Qmdwsy08iRzlM0K5lid7Ath7ADJ+D6ezUIhl\nqiI6sVrZdpsFXzuvcxjgAts54XoQsLCDZudTmzMs4BftswULCQFdj6c2oye9QKsu\nEoZ0CvwNAgMBAAECggEAA1kIJu2QQIhhB0rEjQfaF5309NW9JK/pag91+claW3hd\nq6papc1yIN6MjfRwPlE7i8npZygL03uEAkJhRoYHOEU3AOwFZluw7hiuPkBaQiDC\nLd1RpOZlnRidoqgHV1y+LzZ0ieJwgGhu4ZEbnSRZIvMihqRHJo5aJQGGUuQ60r6w\nZ5N6j7GGCV14oGck6+0k/NhYrkhpbyl+AHPZeQ20L9ZaSpl+GD3RUgvx4nOhN1Fx\nagovDCKwmRPSpuuBw6Wun1hKC9MuuL89CCy2yZ+MrjQmQJ/onKZKR2fc1I5g2JRu\nz7xObQq/tAXIHKM27YYY5J3NcGtsy9tLpdtFDle/wQKBgQDfBaBURNs/ccVMMXSZ\nT5lOo337Rv3bGFnoLwURUZrjJNGrHqLzeZvTNt0sXQX6Jbdeb5qnC/icng+QDEod\n9hRVDz1rN+2YqG6AMvrX5dQSK1PmkwVHLles4sX7DsZaiKNYFFbXc9rt7kXBwDoE\nLXYidqUIqZiOjMqCyNlfyHHnRQKBgQC3ppq7TCEWIfqLzsfOoqaKD/fDOrQLLmor\n7RvAdGa+EyVeB1G+NQO00KN6U9W+SNPz0cEUYUZQiAaAghUGkNurrS1shr5k7aTX\npXpXtaA+xSEAd6w8lTl9mAfwZMBCcsfjyjPf1RPjZ6Tj2fdHqnsllSU5843LOqZK\nCBXiitdKKQKBgQCVNEloN0zLLE1HxUpxiwxQzRZqtrr9ClST/mkQhhzuW+Kd7fgs\nla5HZ0we8vkdun/sARRhL6Qa+7ADugUX+Frv8SsxARDG8eBDilfBevQfV7dg6fk8\n/ucPNgQoC2Fujj1hnvHeYJcWWTN4BSeLRfLj6aZNnlD/BXgyeTbcWtjBVQKBgBhG\nnpd5hboePbczWzgWSftgBvk4jkoYFZK+4fc7q8UeVMcsIoMJEPdayPFHma5whAvr\nwyEFhrzobiuYhlz60v7LgoChAxPmUe7rgdOMP6Vse2NLbmoHs7TFXu9I8h0WfRPA\nS8EfsmRR8/rmeghwIZ0jLOuPJUQi+Y45qWLrxW+ZAoGAMXYhio9y93M0nRqjiiCR\nYibnhpZxvrNiLPxNiUi/WxcWEvulpmbKxLUhiWJB1ZmRTiGYlnclQXUuRyaOQNTo\n5TVAaNzDXayWVbxhx3Lb8NUV+QNUJEJOgjq4+NYw8fUZCr7T64pGGM4DJHPuHCBo\ndJv7UByPuMKBIOYpy3Z+iWs=\n-----END PRIVATE KEY-----\n"
+     },
+     "version": "1.0",
+     "placement": "header",
+     "includeBodyHash": false
+    }
+   },
+   "runtime": {
+    "assertions": [
+     {
+      "expression": "res.status",
+      "operator": "eq",
+      "value": "200"
+     },
+     {
+      "expression": "res.body.resource.name",
+      "operator": "eq",
+      "value": "oauth1-test-resource"
+     },
+     {
+      "expression": "res.body.resource.email",
+      "operator": "eq",
+      "value": "oauth1@example.com"
+     }
+    ]
+   },
+   "settings": {
+    "encodeUrl": true,
+    "timeout": 0,
+    "followRedirects": true,
+    "maxRedirects": 5
+   }
+  },
+  "bruno": "info:\n  name: OAuth1 RSA-SHA256 200\n  type: http\n  seq: 1\n\nhttp:\n  method: GET\n  url: \"{{localhost}}/api/auth/oauth1/resource\"\n  auth:\n    type: oauth1\n    consumerKey: consumer_key_1\n    accessToken: access_token_1\n    accessTokenSecret: token_secret_1\n    signatureMethod: RSA-SHA256\n    privateKey:\n      type: text\n      value: |\n        -----BEGIN PRIVATE KEY-----\n        MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCf/ioOwb6uGm01\n        WjL89sBOKmvMuwyGW33w+ud3eV5dWbHZbJTgCHMtjUVqGE4sVPnX8wfKgb00hVGZ\n        ZhbRsqquUMJL+7RHZA1G3ZcC2WPmrUvIpi13W7F/+wizRjDrutgK0oc4L7zUPhgE\n        +d+Qe6JHvFL376hqkD9Z6vd9jVNRDv7D2uJcG+Uc7ePM6yLzQeJILnfvSwxna89G\n        6YxfbYNjf/VKAcRM6UAR8aRGm/A9Qmdwsy08iRzlM0K5lid7Ath7ADJ+D6ezUIhl\n        qiI6sVrZdpsFXzuvcxjgAts54XoQsLCDZudTmzMs4BftswULCQFdj6c2oye9QKsu\n        EoZ0CvwNAgMBAAECggEAA1kIJu2QQIhhB0rEjQfaF5309NW9JK/pag91+claW3hd\n        q6papc1yIN6MjfRwPlE7i8npZygL03uEAkJhRoYHOEU3AOwFZluw7hiuPkBaQiDC\n        Ld1RpOZlnRidoqgHV1y+LzZ0ieJwgGhu4ZEbnSRZIvMihqRHJo5aJQGGUuQ60r6w\n        Z5N6j7GGCV14oGck6+0k/NhYrkhpbyl+AHPZeQ20L9ZaSpl+GD3RUgvx4nOhN1Fx\n        agovDCKwmRPSpuuBw6Wun1hKC9MuuL89CCy2yZ+MrjQmQJ/onKZKR2fc1I5g2JRu\n        z7xObQq/tAXIHKM27YYY5J3NcGtsy9tLpdtFDle/wQKBgQDfBaBURNs/ccVMMXSZ\n        T5lOo337Rv3bGFnoLwURUZrjJNGrHqLzeZvTNt0sXQX6Jbdeb5qnC/icng+QDEod\n        9hRVDz1rN+2YqG6AMvrX5dQSK1PmkwVHLles4sX7DsZaiKNYFFbXc9rt7kXBwDoE\n        LXYidqUIqZiOjMqCyNlfyHHnRQKBgQC3ppq7TCEWIfqLzsfOoqaKD/fDOrQLLmor\n        7RvAdGa+EyVeB1G+NQO00KN6U9W+SNPz0cEUYUZQiAaAghUGkNurrS1shr5k7aTX\n        pXpXtaA+xSEAd6w8lTl9mAfwZMBCcsfjyjPf1RPjZ6Tj2fdHqnsllSU5843LOqZK\n        CBXiitdKKQKBgQCVNEloN0zLLE1HxUpxiwxQzRZqtrr9ClST/mkQhhzuW+Kd7fgs\n        la5HZ0we8vkdun/sARRhL6Qa+7ADugUX+Frv8SsxARDG8eBDilfBevQfV7dg6fk8\n        /ucPNgQoC2Fujj1hnvHeYJcWWTN4BSeLRfLj6aZNnlD/BXgyeTbcWtjBVQKBgBhG\n        npd5hboePbczWzgWSftgBvk4jkoYFZK+4fc7q8UeVMcsIoMJEPdayPFHma5whAvr\n        wyEFhrzobiuYhlz60v7LgoChAxPmUe7rgdOMP6Vse2NLbmoHs7TFXu9I8h0WfRPA\n        S8EfsmRR8/rmeghwIZ0jLOuPJUQi+Y45qWLrxW+ZAoGAMXYhio9y93M0nRqjiiCR\n        YibnhpZxvrNiLPxNiUi/WxcWEvulpmbKxLUhiWJB1ZmRTiGYlnclQXUuRyaOQNTo\n        5TVAaNzDXayWVbxhx3Lb8NUV+QNUJEJOgjq4+NYw8fUZCr7T64pGGM4DJHPuHCBo\n        dJv7UByPuMKBIOYpy3Z+iWs=\n        -----END PRIVATE KEY-----\n    version: \"1.0\"\n    placement: header\n    includeBodyHash: false\n\nruntime:\n  assertions:\n    - expression: res.status\n      operator: eq\n      value: \"200\"\n    - expression: res.body.resource.name\n      operator: eq\n      value: oauth1-test-resource\n    - expression: res.body.resource.email\n      operator: eq\n      value: oauth1@example.com\n\nsettings:\n  encodeUrl: true\n  timeout: 0\n  followRedirects: true\n  maxRedirects: 5\n"
+ },
+ {
+  "file": "auth_oauth2_environments_Local.yml",
+  "value": {
+   "variables": [
+    {
+     "name": "host",
+     "value": "http://127.0.0.1:8090"
+    },
+    {
+     "name": "realm",
+     "value": "bruno"
+    },
+    {
+     "name": "client_secret",
+     "value": "DSH25NOw5mMOCEIMrmm31EtUad4TbRLM"
+    },
+    {
+     "name": "userinfo_url",
+     "value": "http://127.0.0.1:8090/realms/bruno/protocol/openid-connect/userinfo"
+    }
+   ]
+  },
+  "bruno": "variables:\n  - name: host\n    value: http://127.0.0.1:8090\n  - name: realm\n    value: bruno\n  - name: client_secret\n    value: DSH25NOw5mMOCEIMrmm31EtUad4TbRLM\n  - name: userinfo_url\n    value: http://127.0.0.1:8090/realms/bruno/protocol/openid-connect/userinfo\n"
+ },
+ {
+  "file": "collection-run-run_runner-folder_folder.yml",
+  "value": {
+   "info": {
+    "name": "runner-folder",
+    "type": "folder",
+    "seq": 1
+   }
+  },
+  "bruno": "info:\n  name: runner-folder\n  type: folder\n  seq: 1\n"
+ },
+ {
+  "file": "collection-run_skipped-run_pass-ping-a.yml",
+  "value": {
+   "info": {
+    "name": "First Passed Ping",
+    "type": "http",
+    "seq": 2
+   },
+   "http": {
+    "method": "GET",
+    "url": "http://localhost:8081/ping",
+    "auth": "inherit"
+   },
+   "runtime": {
+    "scripts": [
+     {
+      "type": "tests",
+      "code": "test(\"first passed ping returned 200\", function() {\n  expect(res.getStatus()).to.equal(200);\n});"
+     }
+    ]
+   }
+  },
+  "bruno": "info:\n  name: First Passed Ping\n  type: http\n  seq: 2\n\nhttp:\n  method: GET\n  url: http://localhost:8081/ping\n  auth: inherit\n\nruntime:\n  scripts:\n    - type: tests\n      code: |-\n        test(\"first passed ping returned 200\", function() {\n          expect(res.getStatus()).to.equal(200);\n        });\n"
+ },
+ {
+  "file": "collection_export_opencollection.yml",
+  "value": {
+   "opencollection": "1.0.0",
+   "info": {
+    "name": "export-postman-grpc"
+   }
+  },
+  "bruno": "opencollection: 1.0.0\n\ninfo:\n  name: export-postman-grpc\n"
+ },
+ {
+  "file": "collection_headers-settings-headers_HeadersSave_Echo_headers.yml",
+  "value": {
+   "info": {
+    "name": "Echo headers",
+    "type": "http",
+    "seq": 1
+   },
+   "http": {
+    "method": "GET",
+    "url": "http://localhost:8081/headers",
+    "body": {
+     "type": "none"
+    }
+   }
+  },
+  "bruno": "info:\n  name: Echo headers\n  type: http\n  seq: 1\n\nhttp:\n  method: GET\n  url: http://localhost:8081/headers\n  body:\n    type: none\n"
+ },
+ {
+  "file": "collection_moving-requests_source-collection_opencollection.yml",
+  "value": {
+   "opencollection": "1.0.0",
+   "info": {
+    "name": "source-collection"
+   },
+   "bundled": false
+  },
+  "bruno": "opencollection: 1.0.0\n\ninfo:\n  name: source-collection\nbundled: false\n"
+ },
+ {
+  "file": "collection_moving-requests_yml-collection_opencollection.yml",
+  "value": {
+   "opencollection": "1",
+   "info": {
+    "name": "yml-collection"
+   }
+  },
+  "bruno": "opencollection: \"1\"\n\ninfo:\n  name: yml-collection\n"
+ },
+ {
+  "file": "collection_open_nested-siblings_alpha_opencollection.yml",
+  "value": {
+   "opencollection": "1.0.0",
+   "info": {
+    "name": "Alpha Collection"
+   }
+  },
+  "bruno": "opencollection: 1.0.0\n\ninfo:\n  name: Alpha Collection\n"
+ },
+ {
+  "file": "collection_overview_OverviewRequests_opencollection.yml",
+  "value": {
+   "opencollection": "1.0.0",
+   "info": {
+    "name": "OverviewRequests"
+   }
+  },
+  "bruno": "opencollection: 1.0.0\n\ninfo:\n  name: OverviewRequests\n"
+ },
+ {
+  "file": "collection_zip-git-metadata_opencollection.yml",
+  "value": {
+   "opencollection": "1.0.0",
+   "info": {
+    "name": "Zip Git Metadata"
+   }
+  },
+  "bruno": "opencollection: 1.0.0\n\ninfo:\n  name: Zip Git Metadata\n"
+ },
+ {
+  "file": "grpc_run-lifecycle-hooks_BrokenAfterMessageReceive.yml",
+  "value": {
+   "info": {
+    "name": "BrokenAfterMessageReceive",
+    "type": "grpc",
+    "seq": 19
+   },
+   "grpc": {
+    "url": "{{host}}",
+    "method": "/hello.HelloService/LotsOfReplies",
+    "methodType": "server-streaming",
+    "message": [
+     {
+      "title": "message 1",
+      "message": "{\n  \"greeting\": \"receive-hook-throws\"\n}"
+     }
+    ]
+   },
+   "runtime": {
+    "scripts": [
+     {
+      "type": "grpc:after-message-receive",
+      "code": "// the throw sits off line 1 so the flashed line number the spec asserts is discriminating\nthrow new Error('afterMessageReceive exploded');"
+     },
+     {
+      "type": "grpc:after-call-end",
+      "code": "// Queued behind ten rejected message hooks, so a poisoned queue would skip this entirely.\ntest('afterCallEnd still runs once every message hook has thrown', () => {\n  expect(bru.grpc.response.messages.count()).to.equal(10);\n  expect(bru.grpc.response.statusCode).to.equal(0);\n});"
+     }
+    ]
+   }
+  },
+  "bruno": "info:\n  name: BrokenAfterMessageReceive\n  type: grpc\n  seq: 19\n\ngrpc:\n  url: \"{{host}}\"\n  method: /hello.HelloService/LotsOfReplies\n  methodType: server-streaming\n  message:\n    - title: message 1\n      message: |-\n        {\n          \"greeting\": \"receive-hook-throws\"\n        }\n\nruntime:\n  scripts:\n    - type: grpc:after-message-receive\n      code: |-\n        // the throw sits off line 1 so the flashed line number the spec asserts is discriminating\n        throw new Error('afterMessageReceive exploded');\n    - type: grpc:after-call-end\n      code: |-\n        // Queued behind ten rejected message hooks, so a poisoned queue would skip this entirely.\n        test('afterCallEnd still runs once every message hook has thrown', () => {\n          expect(bru.grpc.response.messages.count()).to.equal(10);\n          expect(bru.grpc.response.statusCode).to.equal(0);\n        });\n"
+ },
+ {
+  "file": "grpc_run-lifecycle-hooks_EchoReachedVar.yml",
+  "value": {
+   "info": {
+    "name": "EchoReachedVar",
+    "type": "grpc",
+    "seq": 9
+   },
+   "grpc": {
+    "url": "{{host}}",
+    "method": "/hello.HelloService/SayHello",
+    "methodType": "unary",
+    "message": [
+     {
+      "title": "message 1",
+      "message": "{\n  \"greeting\": \"reached-{{reached}}\"\n}"
+     }
+    ]
+   },
+   "runtime": {
+    "scripts": [
+     {
+      "type": "grpc:after-call-end",
+      "code": "// Deleted once this request has echoed it: the two sandbox modes share this collection,\n// so a value left behind would let the next mode pass without BrokenHook's hook running.\nbru.deleteVar('reached');"
+     }
+    ]
+   }
+  },
+  "bruno": "info:\n  name: EchoReachedVar\n  type: grpc\n  seq: 9\n\ngrpc:\n  url: \"{{host}}\"\n  method: /hello.HelloService/SayHello\n  methodType: unary\n  message:\n    - title: message 1\n      message: |-\n        {\n          \"greeting\": \"reached-{{reached}}\"\n        }\n\nruntime:\n  scripts:\n    - type: grpc:after-call-end\n      code: |-\n        // Deleted once this request has echoed it: the two sandbox modes share this collection,\n        // so a value left behind would let the next mode pass without BrokenHook's hook running.\n        bru.deleteVar('reached');\n"
+ },
+ {
+  "file": "grpc_run-lifecycle-hooks_LotsOfGreetings.yml",
+  "value": {
+   "info": {
+    "name": "LotsOfGreetings",
+    "type": "grpc",
+    "seq": 6
+   },
+   "grpc": {
+    "url": "{{host}}",
+    "method": "/hello.HelloService/LotsOfGreetings",
+    "methodType": "client-streaming",
+    "message": [
+     {
+      "title": "message 1",
+      "message": "{\n  \"greeting\": \"streamed-1\"\n}"
+     },
+     {
+      "title": "message 2",
+      "message": "{\n  \"greeting\": \"streamed-2\"\n}"
+     },
+     {
+      "title": "message 3",
+      "message": "{\n  \"greeting\": \"never-streamed\"\n}"
+     }
+    ]
+   },
+   "runtime": {
+    "scripts": [
+     {
+      "type": "grpc:after-call-end",
+      "code": "// A client stream sends nothing on connect, so `req.messages` holds what the user actually\n// streamed — the third authored message is deliberately never sent.\ntest('the hook sees only the streamed messages', () => {\n  expect(bru.grpc.request.messages.count()).to.equal(2);\n  expect(bru.grpc.request.messages.get(0).data.greeting).to.equal('streamed-1');\n  expect(bru.grpc.request.messages.get(1).data.greeting).to.equal('streamed-2');\n});\n\ntest('server replied once', () => {\n  expect(bru.grpc.response.messages.count()).to.equal(1);\n});\n\ntest('call finished with OK', () => {\n  expect(bru.grpc.response.statusCode).to.equal(0);\n});"
+     }
+    ]
+   }
+  },
+  "bruno": "info:\n  name: LotsOfGreetings\n  type: grpc\n  seq: 6\n\ngrpc:\n  url: \"{{host}}\"\n  method: /hello.HelloService/LotsOfGreetings\n  methodType: client-streaming\n  message:\n    - title: message 1\n      message: |-\n        {\n          \"greeting\": \"streamed-1\"\n        }\n    - title: message 2\n      message: |-\n        {\n          \"greeting\": \"streamed-2\"\n        }\n    - title: message 3\n      message: |-\n        {\n          \"greeting\": \"never-streamed\"\n        }\n\nruntime:\n  scripts:\n    - type: grpc:after-call-end\n      code: |-\n        // A client stream sends nothing on connect, so `req.messages` holds what the user actually\n        // streamed — the third authored message is deliberately never sent.\n        test('the hook sees only the streamed messages', () => {\n          expect(bru.grpc.request.messages.count()).to.equal(2);\n          expect(bru.grpc.request.messages.get(0).data.greeting).to.equal('streamed-1');\n          expect(bru.grpc.request.messages.get(1).data.greeting).to.equal('streamed-2');\n        });\n\n        test('server replied once', () => {\n          expect(bru.grpc.response.messages.count()).to.equal(1);\n        });\n\n        test('call finished with OK', () => {\n          expect(bru.grpc.response.statusCode).to.equal(0);\n        });\n"
+ },
+ {
+  "file": "grpc_run-lifecycle-hooks_SayHello.yml",
+  "value": {
+   "info": {
+    "name": "SayHello",
+    "type": "grpc",
+    "seq": 1
+   },
+   "grpc": {
+    "url": "{{host}}",
+    "method": "/hello.HelloService/SayHello",
+    "methodType": "unary",
+    "message": [
+     {
+      "title": "message 1",
+      "message": "{\n  \"greeting\": \"{{greeting}}\"\n}"
+     }
+    ]
+   },
+   "runtime": {
+    "scripts": [
+     {
+      "type": "grpc:before-call-start",
+      "code": "bru.setVar('greeting', 'set-by-hook');\nbru.deleteVar('capturedReply');"
+     },
+     {
+      "type": "grpc:after-call-end",
+      "code": "test('the hook sees the message the unary call sent', () => {\n  expect(bru.grpc.request.messages.count()).to.equal(1);\n  expect(bru.grpc.request.messages.get(0).data.greeting).to.equal('set-by-hook');\n});\n\nbru.setVar('capturedReply', bru.grpc.response.messages.get(0).data.reply);\n\n// Deleted once the assertion above has read it: the two sandbox modes share this\n// collection, so a value left behind would let the next mode pass without the hook running.\nbru.deleteVar('greeting');"
+     }
+    ]
+   }
+  },
+  "bruno": "info:\n  name: SayHello\n  type: grpc\n  seq: 1\n\ngrpc:\n  url: \"{{host}}\"\n  method: /hello.HelloService/SayHello\n  methodType: unary\n  message:\n    - title: message 1\n      message: |-\n        {\n          \"greeting\": \"{{greeting}}\"\n        }\n\nruntime:\n  scripts:\n    - type: grpc:before-call-start\n      code: |-\n        bru.setVar('greeting', 'set-by-hook');\n        bru.deleteVar('capturedReply');\n    - type: grpc:after-call-end\n      code: |-\n        test('the hook sees the message the unary call sent', () => {\n          expect(bru.grpc.request.messages.count()).to.equal(1);\n          expect(bru.grpc.request.messages.get(0).data.greeting).to.equal('set-by-hook');\n        });\n\n        bru.setVar('capturedReply', bru.grpc.response.messages.get(0).data.reply);\n\n        // Deleted once the assertion above has read it: the two sandbox modes share this\n        // collection, so a value left behind would let the next mode pass without the hook running.\n        bru.deleteVar('greeting');\n"
+ },
+ {
+  "file": "grpc_subpath_ReflectionUnderSubpath.yml",
+  "value": {
+   "info": {
+    "name": "ReflectionUnderSubpath",
+    "type": "grpc",
+    "seq": 1
+   },
+   "grpc": {
+    "url": "grpc://localhost:50051/Hello.Api",
+    "method": "/hello.HelloService/SayHello",
+    "methodType": "unary",
+    "message": [
+     {
+      "title": "message 1",
+      "message": "{\n  \"greeting\": \"amoveo\"\n}"
+     }
+    ]
+   }
+  },
+  "bruno": "info:\n  name: ReflectionUnderSubpath\n  type: grpc\n  seq: 1\n\ngrpc:\n  url: grpc://localhost:50051/Hello.Api\n  method: /hello.HelloService/SayHello\n  methodType: unary\n  message:\n    - title: message 1\n      message: |-\n        {\n          \"greeting\": \"amoveo\"\n        }\n"
+ },
+ {
+  "file": "http2_Connection_reuse_and_multiplexing_folder.yml",
+  "value": {
+   "info": {
+    "name": "Connection reuse and multiplexing",
+    "type": "folder",
+    "seq": 12
+   }
+  },
+  "bruno": "info:\n  name: Connection reuse and multiplexing\n  type: folder\n  seq: 12\n"
+ },
+ {
+  "file": "http2_Cookies_Clear_test_cookies__2_.yml",
+  "value": {
+   "info": {
+    "name": "Clear test cookies (2)",
+    "type": "http",
+    "seq": 2
+   },
+   "http": {
+    "method": "GET",
+    "url": "{{dual}}/cookies/delete?name=h2b",
+    "auth": "inherit"
+   },
+   "runtime": {
+    "scripts": [
+     {
+      "type": "tests",
+      "code": "test(\"status 200\", function () { expect(res.getStatus()).to.equal(200); });"
+     }
+    ]
+   },
+   "settings": {
+    "encodeUrl": true,
+    "timeout": 0,
+    "followRedirects": true,
+    "maxRedirects": 5,
+    "forwardAuthorizationHeader": true
+   }
+  },
+  "bruno": "info:\n  name: Clear test cookies (2)\n  type: http\n  seq: 2\n\nhttp:\n  method: GET\n  url: \"{{dual}}/cookies/delete?name=h2b\"\n  auth: inherit\n\nruntime:\n  scripts:\n    - type: tests\n      code: test(\"status 200\", function () { expect(res.getStatus()).to.equal(200); });\n\nsettings:\n  encodeUrl: true\n  timeout: 0\n  followRedirects: true\n  maxRedirects: 5\n  forwardAuthorizationHeader: true\n"
+ },
+ {
+  "file": "http2_Cookies_Set_cookies_over_h2.yml",
+  "value": {
+   "info": {
+    "name": "Set cookies over h2",
+    "type": "http",
+    "seq": 3
+   },
+   "http": {
+    "method": "GET",
+    "url": "{{dual}}/cookies/set?h2a=alpha&h2b=beta gamma",
+    "auth": "inherit"
+   },
+   "runtime": {
+    "scripts": [
+     {
+      "type": "tests",
+      "code": "test(\"status 200\", function () { expect(res.getStatus()).to.equal(200); });\ntest(\"served over the expected HTTP version\", function () {\n  expect(res.getHeader(\"x-protocol\")).to.equal(bru.getEnvVar(\"expectDual\"));\n});\ntest(\"set-cookie returned\", function () { expect(String(res.getHeader(\"set-cookie\"))).to.contain(\"h2a=alpha\"); });"
+     }
+    ]
+   },
+   "settings": {
+    "encodeUrl": true,
+    "timeout": 0,
+    "followRedirects": true,
+    "maxRedirects": 5,
+    "forwardAuthorizationHeader": true
+   }
+  },
+  "bruno": "info:\n  name: Set cookies over h2\n  type: http\n  seq: 3\n\nhttp:\n  method: GET\n  url: \"{{dual}}/cookies/set?h2a=alpha&h2b=beta gamma\"\n  auth: inherit\n\nruntime:\n  scripts:\n    - type: tests\n      code: |-\n        test(\"status 200\", function () { expect(res.getStatus()).to.equal(200); });\n        test(\"served over the expected HTTP version\", function () {\n          expect(res.getHeader(\"x-protocol\")).to.equal(bru.getEnvVar(\"expectDual\"));\n        });\n        test(\"set-cookie returned\", function () { expect(String(res.getHeader(\"set-cookie\"))).to.contain(\"h2a=alpha\"); });\n\nsettings:\n  encodeUrl: true\n  timeout: 0\n  followRedirects: true\n  maxRedirects: 5\n  forwardAuthorizationHeader: true\n"
+ },
+ {
+  "file": "http2_Methods_GET_with_a_body.yml",
+  "value": {
+   "info": {
+    "name": "GET with a body",
+    "type": "http",
+    "seq": 9
+   },
+   "http": {
+    "method": "GET",
+    "url": "{{dual}}/echo",
+    "body": {
+     "type": "json",
+     "data": "{\"getWithBody\": true}"
+    },
+    "auth": "inherit"
+   },
+   "runtime": {
+    "scripts": [
+     {
+      "type": "tests",
+      "code": "test(\"status 200\", function () { expect(res.getStatus()).to.equal(200); });\ntest(\"served over the expected HTTP version\", function () {\n  expect(res.getHeader(\"x-protocol\")).to.equal(bru.getEnvVar(\"expectDual\"));\n});\ntest(\"GET body arrived intact\", function () {\n  expect(res.getBody().body.size).to.equal(21);\n  expect(res.getBody().body.json).to.eql({ getWithBody: true });\n});"
+     }
+    ]
+   },
+   "settings": {
+    "encodeUrl": true,
+    "timeout": 0,
+    "followRedirects": true,
+    "maxRedirects": 5,
+    "forwardAuthorizationHeader": true
+   }
+  },
+  "bruno": "info:\n  name: GET with a body\n  type: http\n  seq: 9\n\nhttp:\n  method: GET\n  url: \"{{dual}}/echo\"\n  body:\n    type: json\n    data: '{\"getWithBody\": true}'\n  auth: inherit\n\nruntime:\n  scripts:\n    - type: tests\n      code: |-\n        test(\"status 200\", function () { expect(res.getStatus()).to.equal(200); });\n        test(\"served over the expected HTTP version\", function () {\n          expect(res.getHeader(\"x-protocol\")).to.equal(bru.getEnvVar(\"expectDual\"));\n        });\n        test(\"GET body arrived intact\", function () {\n          expect(res.getBody().body.size).to.equal(21);\n          expect(res.getBody().body.json).to.eql({ getWithBody: true });\n        });\n\nsettings:\n  encodeUrl: true\n  timeout: 0\n  followRedirects: true\n  maxRedirects: 5\n  forwardAuthorizationHeader: true\n"
+ },
+ {
+  "file": "http2_Protocol_negotiation__ALPN__Dual-stack_server.yml",
+  "value": {
+   "info": {
+    "name": "Dual-stack server",
+    "type": "http",
+    "seq": 1
+   },
+   "http": {
+    "method": "GET",
+    "url": "{{dual}}/echo",
+    "auth": "inherit"
+   },
+   "runtime": {
+    "scripts": [
+     {
+      "type": "tests",
+      "code": "test(\"status 200\", function () { expect(res.getStatus()).to.equal(200); });\ntest(\"served over the expected HTTP version\", function () {\n  expect(res.getHeader(\"x-protocol\")).to.equal(bru.getEnvVar(\"expectDual\"));\n});\ntest(\":authority / Host is localhost:8443\", function () {\n  var j = res.getBody();\n  expect(j.authority).to.equal(\"localhost:8443\");\n  if ((res.getHeader(\"x-protocol\") === \"2.0\")) {\n    expect(j.pseudoHeaders[\":authority\"]).to.equal(\"localhost:8443\");\n    expect(j.pseudoHeaders[\":scheme\"]).to.equal(\"https\");\n    expect(j.pseudoHeaders[\":method\"]).to.equal(\"GET\");\n    expect(j.pseudoHeaders[\":path\"]).to.equal(\"/echo\");\n  }\n});\ntest(\"TLS ALPN on the wire agrees with the protocol\", function () {\n  var j = res.getBody();\n  expect(j.tls.alpn || \"http/1.1\").to.equal(j.protocol === \"2.0\" ? \"h2\" : \"http/1.1\");\n});"
+     }
+    ]
+   },
+   "settings": {
+    "encodeUrl": true,
+    "timeout": 0,
+    "followRedirects": true,
+    "maxRedirects": 5,
+    "forwardAuthorizationHeader": true
+   }
+  },
+  "bruno": "info:\n  name: Dual-stack server\n  type: http\n  seq: 1\n\nhttp:\n  method: GET\n  url: \"{{dual}}/echo\"\n  auth: inherit\n\nruntime:\n  scripts:\n    - type: tests\n      code: |-\n        test(\"status 200\", function () { expect(res.getStatus()).to.equal(200); });\n        test(\"served over the expected HTTP version\", function () {\n          expect(res.getHeader(\"x-protocol\")).to.equal(bru.getEnvVar(\"expectDual\"));\n        });\n        test(\":authority / Host is localhost:8443\", function () {\n          var j = res.getBody();\n          expect(j.authority).to.equal(\"localhost:8443\");\n          if ((res.getHeader(\"x-protocol\") === \"2.0\")) {\n            expect(j.pseudoHeaders[\":authority\"]).to.equal(\"localhost:8443\");\n            expect(j.pseudoHeaders[\":scheme\"]).to.equal(\"https\");\n            expect(j.pseudoHeaders[\":method\"]).to.equal(\"GET\");\n            expect(j.pseudoHeaders[\":path\"]).to.equal(\"/echo\");\n          }\n        });\n        test(\"TLS ALPN on the wire agrees with the protocol\", function () {\n          var j = res.getBody();\n          expect(j.tls.alpn || \"http/1.1\").to.equal(j.protocol === \"2.0\" ? \"h2\" : \"http/1.1\");\n        });\n\nsettings:\n  encodeUrl: true\n  timeout: 0\n  followRedirects: true\n  maxRedirects: 5\n  forwardAuthorizationHeader: true\n"
+ },
+ {
+  "file": "http2_Proxy_Proxy_requiring_auth__correct_credentials_.yml",
+  "value": {
+   "info": {
+    "name": "Proxy requiring auth (correct credentials)",
+    "type": "http",
+    "seq": 5
+   },
+   "http": {
+    "method": "GET",
+    "url": "{{proxied}}/echo?auth=ok",
+    "auth": "inherit"
+   },
+   "runtime": {
+    "scripts": [
+     {
+      "type": "after-response",
+      "code": "var s = await bru.sendRequest({ method: \"GET\", url: bru.interpolate(\"{{dual}}/stats\") });\nbru.setVar(\"tunnelsAfterProxy\", s.data.proxyTunnels);"
+     },
+     {
+      "type": "tests",
+      "code": "test(\"status 200\", function () { expect(res.getStatus()).to.equal(200); });\ntest(\"served over the expected HTTP version\", function () {\n  expect(res.getHeader(\"x-protocol\")).to.equal(bru.getEnvVar(\"expectDual\"));\n});\ntest(\"went through the proxy tunnel\", function () {\n  expect(Number(bru.getVar(\"tunnelsAfterProxy\"))).to.be.greaterThan(Number(bru.getVar(\"tunnelsBefore\")));\n});"
+     }
+    ]
+   },
+   "settings": {
+    "encodeUrl": true,
+    "timeout": 0,
+    "followRedirects": true,
+    "maxRedirects": 5,
+    "forwardAuthorizationHeader": true
+   }
+  },
+  "bruno": "info:\n  name: Proxy requiring auth (correct credentials)\n  type: http\n  seq: 5\n\nhttp:\n  method: GET\n  url: \"{{proxied}}/echo?auth=ok\"\n  auth: inherit\n\nruntime:\n  scripts:\n    - type: after-response\n      code: |-\n        var s = await bru.sendRequest({ method: \"GET\", url: bru.interpolate(\"{{dual}}/stats\") });\n        bru.setVar(\"tunnelsAfterProxy\", s.data.proxyTunnels);\n    - type: tests\n      code: |-\n        test(\"status 200\", function () { expect(res.getStatus()).to.equal(200); });\n        test(\"served over the expected HTTP version\", function () {\n          expect(res.getHeader(\"x-protocol\")).to.equal(bru.getEnvVar(\"expectDual\"));\n        });\n        test(\"went through the proxy tunnel\", function () {\n          expect(Number(bru.getVar(\"tunnelsAfterProxy\"))).to.be.greaterThan(Number(bru.getVar(\"tunnelsBefore\")));\n        });\n\nsettings:\n  encodeUrl: true\n  timeout: 0\n  followRedirects: true\n  maxRedirects: 5\n  forwardAuthorizationHeader: true\n"
+ },
+ {
+  "file": "http2_Redirects_POST_then_303_becomes_GET.yml",
+  "value": {
+   "info": {
+    "name": "POST then 303 becomes GET",
+    "type": "http",
+    "seq": 5
+   },
+   "http": {
+    "method": "POST",
+    "url": "{{dual}}/redirect-to?status=303&url=/echo",
+    "body": {
+     "type": "json",
+     "data": "{\"dropped\": true}"
+    },
+    "auth": "inherit"
+   },
+   "runtime": {
+    "scripts": [
+     {
+      "type": "tests",
+      "code": "test(\"status 200\", function () { expect(res.getStatus()).to.equal(200); });\ntest(\"served over the expected HTTP version\", function () {\n  expect(res.getHeader(\"x-protocol\")).to.equal(bru.getEnvVar(\"expectDual\"));\n});\ntest(\"method changed to GET, body dropped\", function () { expect(res.getBody().method).to.equal(\"GET\"); expect(res.getBody().body.size).to.equal(0); });"
+     }
+    ]
+   },
+   "settings": {
+    "encodeUrl": true,
+    "timeout": 0,
+    "followRedirects": true,
+    "maxRedirects": 5,
+    "forwardAuthorizationHeader": true
+   }
+  },
+  "bruno": "info:\n  name: POST then 303 becomes GET\n  type: http\n  seq: 5\n\nhttp:\n  method: POST\n  url: \"{{dual}}/redirect-to?status=303&url=/echo\"\n  body:\n    type: json\n    data: '{\"dropped\": true}'\n  auth: inherit\n\nruntime:\n  scripts:\n    - type: tests\n      code: |-\n        test(\"status 200\", function () { expect(res.getStatus()).to.equal(200); });\n        test(\"served over the expected HTTP version\", function () {\n          expect(res.getHeader(\"x-protocol\")).to.equal(bru.getEnvVar(\"expectDual\"));\n        });\n        test(\"method changed to GET, body dropped\", function () { expect(res.getBody().method).to.equal(\"GET\"); expect(res.getBody().body.size).to.equal(0); });\n\nsettings:\n  encodeUrl: true\n  timeout: 0\n  followRedirects: true\n  maxRedirects: 5\n  forwardAuthorizationHeader: true\n"
+ },
+ {
+  "file": "http2_Request_bodies_folder.yml",
+  "value": {
+   "info": {
+    "name": "Request bodies",
+    "type": "folder",
+    "seq": 4
+   }
+  },
+  "bruno": "info:\n  name: Request bodies\n  type: folder\n  seq: 4\n"
+ },
+ {
+  "file": "http2_Request_headers_Connection-specific_headers_are_stripped_on_h2.yml",
+  "value": {
+   "info": {
+    "name": "Connection-specific headers are stripped on h2",
+    "type": "http",
+    "seq": 2
+   },
+   "http": {
+    "method": "GET",
+    "url": "{{dual}}/echo",
+    "headers": [
+     {
+      "name": "Connection",
+      "value": "keep-alive"
+     },
+     {
+      "name": "Keep-Alive",
+      "value": "timeout=5"
+     },
+     {
+      "name": "Proxy-Connection",
+      "value": "keep-alive"
+     },
+     {
+      "name": "Upgrade",
+      "value": "websocket"
+     },
+     {
+      "name": "HTTP2-Settings",
+      "value": "AAMAAABkAAQAAP__"
+     }
+    ],
+    "auth": "inherit"
+   },
+   "runtime": {
+    "scripts": [
+     {
+      "type": "tests",
+      "code": "test(\"status 200\", function () { expect(res.getStatus()).to.equal(200); });\ntest(\"served over the expected HTTP version\", function () {\n  expect(res.getHeader(\"x-protocol\")).to.equal(bru.getEnvVar(\"expectDual\"));\n});\ntest(\"forbidden headers absent on h2\", function () {\n  if (!(res.getHeader(\"x-protocol\") === \"2.0\")) return;\n  var h = res.getBody().headers;\n  [\"connection\", \"keep-alive\", \"proxy-connection\", \"upgrade\", \"http2-settings\", \"transfer-encoding\"].forEach(function (n) {\n    expect(h, n + \" must not be sent over h2\").to.not.have.property(n);\n  });\n});"
+     }
+    ]
+   },
+   "settings": {
+    "encodeUrl": true,
+    "timeout": 0,
+    "followRedirects": true,
+    "maxRedirects": 5,
+    "forwardAuthorizationHeader": true
+   }
+  },
+  "bruno": "info:\n  name: Connection-specific headers are stripped on h2\n  type: http\n  seq: 2\n\nhttp:\n  method: GET\n  url: \"{{dual}}/echo\"\n  headers:\n    - name: Connection\n      value: keep-alive\n    - name: Keep-Alive\n      value: timeout=5\n    - name: Proxy-Connection\n      value: keep-alive\n    - name: Upgrade\n      value: websocket\n    - name: HTTP2-Settings\n      value: AAMAAABkAAQAAP__\n  auth: inherit\n\nruntime:\n  scripts:\n    - type: tests\n      code: |-\n        test(\"status 200\", function () { expect(res.getStatus()).to.equal(200); });\n        test(\"served over the expected HTTP version\", function () {\n          expect(res.getHeader(\"x-protocol\")).to.equal(bru.getEnvVar(\"expectDual\"));\n        });\n        test(\"forbidden headers absent on h2\", function () {\n          if (!(res.getHeader(\"x-protocol\") === \"2.0\")) return;\n          var h = res.getBody().headers;\n          [\"connection\", \"keep-alive\", \"proxy-connection\", \"upgrade\", \"http2-settings\", \"transfer-encoding\"].forEach(function (n) {\n            expect(h, n + \" must not be sent over h2\").to.not.have.property(n);\n          });\n        });\n\nsettings:\n  encodeUrl: true\n  timeout: 0\n  followRedirects: true\n  maxRedirects: 5\n  forwardAuthorizationHeader: true\n"
+ },
+ {
+  "file": "http2_Request_headers_Host_header_override_maps_to_authority.yml",
+  "value": {
+   "info": {
+    "name": "Host header override maps to authority",
+    "type": "http",
+    "seq": 6
+   },
+   "http": {
+    "method": "GET",
+    "url": "{{dual}}/echo",
+    "headers": [
+     {
+      "name": "Host",
+      "value": "virtual.example:8443"
+     }
+    ],
+    "auth": "inherit"
+   },
+   "runtime": {
+    "scripts": [
+     {
+      "type": "tests",
+      "code": "test(\"status 200\", function () { expect(res.getStatus()).to.equal(200); });\ntest(\"served over the expected HTTP version\", function () {\n  expect(res.getHeader(\"x-protocol\")).to.equal(bru.getEnvVar(\"expectDual\"));\n});\ntest(\"server sees virtual.example:8443 as authority\", function () { expect(res.getBody().authority).to.equal(\"virtual.example:8443\"); });\ntest(\"h2: no separate host header\", function () { if ((res.getHeader(\"x-protocol\") === \"2.0\")) expect(res.getBody().headers).to.not.have.property(\"host\"); });\ntest(\"record SNI (h1 derives it from Host, h2 from the URL)\", function () { console.log(\"HTTP/\" + res.getBody().protocol + \" SNI: \" + res.getBody().tls.servername); });"
+     }
+    ]
+   },
+   "settings": {
+    "encodeUrl": true,
+    "timeout": 0,
+    "followRedirects": true,
+    "maxRedirects": 5,
+    "forwardAuthorizationHeader": true
+   }
+  },
+  "bruno": "info:\n  name: Host header override maps to authority\n  type: http\n  seq: 6\n\nhttp:\n  method: GET\n  url: \"{{dual}}/echo\"\n  headers:\n    - name: Host\n      value: virtual.example:8443\n  auth: inherit\n\nruntime:\n  scripts:\n    - type: tests\n      code: |-\n        test(\"status 200\", function () { expect(res.getStatus()).to.equal(200); });\n        test(\"served over the expected HTTP version\", function () {\n          expect(res.getHeader(\"x-protocol\")).to.equal(bru.getEnvVar(\"expectDual\"));\n        });\n        test(\"server sees virtual.example:8443 as authority\", function () { expect(res.getBody().authority).to.equal(\"virtual.example:8443\"); });\n        test(\"h2: no separate host header\", function () { if ((res.getHeader(\"x-protocol\") === \"2.0\")) expect(res.getBody().headers).to.not.have.property(\"host\"); });\n        test(\"record SNI (h1 derives it from Host, h2 from the URL)\", function () { console.log(\"HTTP/\" + res.getBody().protocol + \" SNI: \" + res.getBody().tls.servername); });\n\nsettings:\n  encodeUrl: true\n  timeout: 0\n  followRedirects: true\n  maxRedirects: 5\n  forwardAuthorizationHeader: true\n"
+ },
+ {
+  "file": "http2_Resilience_and_error_handling_Next_request_after_GOAWAY_uses_new_session.yml",
+  "value": {
+   "info": {
+    "name": "Next request after GOAWAY uses new session",
+    "type": "http",
+    "seq": 3
+   },
+   "http": {
+    "method": "GET",
+    "url": "{{dual}}/echo",
+    "auth": "inherit"
+   },
+   "runtime": {
+    "scripts": [
+     {
+      "type": "tests",
+      "code": "test(\"status 200\", function () { expect(res.getStatus()).to.equal(200); });\ntest(\"served over the expected HTTP version\", function () {\n  expect(res.getHeader(\"x-protocol\")).to.equal(bru.getEnvVar(\"expectDual\"));\n});\ntest(\"h2: new connection after GOAWAY\", function () { if ((res.getHeader(\"x-protocol\") === \"2.0\")) expect(res.getHeader(\"x-connection-id\")).to.not.equal(bru.getVar(\"goawayConnId\")); });\nbru.setVar(\"lastConnId\", res.getHeader(\"x-connection-id\"));\nbru.setVar(\"lastProtocol\", res.getHeader(\"x-protocol\"));"
+     }
+    ]
+   },
+   "settings": {
+    "encodeUrl": true,
+    "timeout": 0,
+    "followRedirects": true,
+    "maxRedirects": 5,
+    "forwardAuthorizationHeader": true
+   }
+  },
+  "bruno": "info:\n  name: Next request after GOAWAY uses new session\n  type: http\n  seq: 3\n\nhttp:\n  method: GET\n  url: \"{{dual}}/echo\"\n  auth: inherit\n\nruntime:\n  scripts:\n    - type: tests\n      code: |-\n        test(\"status 200\", function () { expect(res.getStatus()).to.equal(200); });\n        test(\"served over the expected HTTP version\", function () {\n          expect(res.getHeader(\"x-protocol\")).to.equal(bru.getEnvVar(\"expectDual\"));\n        });\n        test(\"h2: new connection after GOAWAY\", function () { if ((res.getHeader(\"x-protocol\") === \"2.0\")) expect(res.getHeader(\"x-connection-id\")).to.not.equal(bru.getVar(\"goawayConnId\")); });\n        bru.setVar(\"lastConnId\", res.getHeader(\"x-connection-id\"));\n        bru.setVar(\"lastProtocol\", res.getHeader(\"x-protocol\"));\n\nsettings:\n  encodeUrl: true\n  timeout: 0\n  followRedirects: true\n  maxRedirects: 5\n  forwardAuthorizationHeader: true\n"
+ },
+ {
+  "file": "http2_Responses_Compressed_response__deflate_.yml",
+  "value": {
+   "info": {
+    "name": "Compressed response (deflate)",
+    "type": "http",
+    "seq": 23
+   },
+   "http": {
+    "method": "GET",
+    "url": "{{dual}}/deflate",
+    "auth": "inherit"
+   },
+   "runtime": {
+    "scripts": [
+     {
+      "type": "tests",
+      "code": "test(\"status 200\", function () { expect(res.getStatus()).to.equal(200); });\ntest(\"decompressed JSON\", function () { expect(res.getBody().encoding).to.equal(\"deflate\"); expect(res.getBody().filler).to.contain(\"bruno-h2\"); });\ntest(\"protocol matches mode\", function () { expect(res.getBody().protocol).to.equal(bru.getEnvVar(\"expectDual\")); });"
+     }
+    ]
+   },
+   "settings": {
+    "encodeUrl": true,
+    "timeout": 0,
+    "followRedirects": true,
+    "maxRedirects": 5,
+    "forwardAuthorizationHeader": true
+   }
+  },
+  "bruno": "info:\n  name: Compressed response (deflate)\n  type: http\n  seq: 23\n\nhttp:\n  method: GET\n  url: \"{{dual}}/deflate\"\n  auth: inherit\n\nruntime:\n  scripts:\n    - type: tests\n      code: |-\n        test(\"status 200\", function () { expect(res.getStatus()).to.equal(200); });\n        test(\"decompressed JSON\", function () { expect(res.getBody().encoding).to.equal(\"deflate\"); expect(res.getBody().filler).to.contain(\"bruno-h2\"); });\n        test(\"protocol matches mode\", function () { expect(res.getBody().protocol).to.equal(bru.getEnvVar(\"expectDual\")); });\n\nsettings:\n  encodeUrl: true\n  timeout: 0\n  followRedirects: true\n  maxRedirects: 5\n  forwardAuthorizationHeader: true\n"
+ },
+ {
+  "file": "http2_Responses_Large_response_header__12_KB_.yml",
+  "value": {
+   "info": {
+    "name": "Large response header (12 KB)",
+    "type": "http",
+    "seq": 29
+   },
+   "http": {
+    "method": "GET",
+    "url": "{{dual}}/headers/large-response?size=12288",
+    "auth": "inherit"
+   },
+   "runtime": {
+    "scripts": [
+     {
+      "type": "tests",
+      "code": "test(\"status 200\", function () { expect(res.getStatus()).to.equal(200); });\ntest(\"12 KiB header intact\", function () { expect(res.getHeader(\"x-large\").length).to.equal(12288); });"
+     }
+    ]
+   },
+   "settings": {
+    "encodeUrl": true,
+    "timeout": 0,
+    "followRedirects": true,
+    "maxRedirects": 5,
+    "forwardAuthorizationHeader": true
+   }
+  },
+  "bruno": "info:\n  name: Large response header (12 KB)\n  type: http\n  seq: 29\n\nhttp:\n  method: GET\n  url: \"{{dual}}/headers/large-response?size=12288\"\n  auth: inherit\n\nruntime:\n  scripts:\n    - type: tests\n      code: |-\n        test(\"status 200\", function () { expect(res.getStatus()).to.equal(200); });\n        test(\"12 KiB header intact\", function () { expect(res.getHeader(\"x-large\").length).to.equal(12288); });\n\nsettings:\n  encodeUrl: true\n  timeout: 0\n  followRedirects: true\n  maxRedirects: 5\n  forwardAuthorizationHeader: true\n"
+ },
+ {
+  "file": "http2_Scripting_API_over_h2_bru.sendRequest_over_h2.yml",
+  "value": {
+   "info": {
+    "name": "bru.sendRequest over h2",
+    "type": "http",
+    "seq": 3
+   },
+   "http": {
+    "method": "GET",
+    "url": "{{dual}}/echo",
+    "auth": "inherit"
+   },
+   "runtime": {
+    "scripts": [
+     {
+      "type": "before-request",
+      "code": "var r = await bru.sendRequest({ method: \"POST\", url: bru.interpolate(\"{{dual}}/echo\"), headers: { \"content-type\": \"application/json\", \"Connection\": \"keep-alive\" }, data: { from: \"script\" } });\nbru.setVar(\"scriptedProtocol\", r.data.protocol);\nbru.setVar(\"scriptedStatusText\", r.statusText || \"\");\nbru.setVar(\"scriptedBody\", JSON.stringify(r.data.body.json));"
+     },
+     {
+      "type": "tests",
+      "code": "test(\"scripted request uses the expected HTTP version\", function () { expect(bru.getVar(\"scriptedProtocol\")).to.equal(bru.getEnvVar(\"expectDual\")); });\ntest(\"scripted body intact\", function () { expect(JSON.parse(bru.getVar(\"scriptedBody\"))).to.eql({ from: \"script\" }); });\ntest(\"scripted statusText (record)\", function () { console.log(\"sendRequest statusText: '\" + bru.getVar(\"scriptedStatusText\") + \"'\"); });"
+     }
+    ]
+   },
+   "settings": {
+    "encodeUrl": true,
+    "timeout": 0,
+    "followRedirects": true,
+    "maxRedirects": 5,
+    "forwardAuthorizationHeader": true
+   }
+  },
+  "bruno": "info:\n  name: bru.sendRequest over h2\n  type: http\n  seq: 3\n\nhttp:\n  method: GET\n  url: \"{{dual}}/echo\"\n  auth: inherit\n\nruntime:\n  scripts:\n    - type: before-request\n      code: |-\n        var r = await bru.sendRequest({ method: \"POST\", url: bru.interpolate(\"{{dual}}/echo\"), headers: { \"content-type\": \"application/json\", \"Connection\": \"keep-alive\" }, data: { from: \"script\" } });\n        bru.setVar(\"scriptedProtocol\", r.data.protocol);\n        bru.setVar(\"scriptedStatusText\", r.statusText || \"\");\n        bru.setVar(\"scriptedBody\", JSON.stringify(r.data.body.json));\n    - type: tests\n      code: |-\n        test(\"scripted request uses the expected HTTP version\", function () { expect(bru.getVar(\"scriptedProtocol\")).to.equal(bru.getEnvVar(\"expectDual\")); });\n        test(\"scripted body intact\", function () { expect(JSON.parse(bru.getVar(\"scriptedBody\"))).to.eql({ from: \"script\" }); });\n        test(\"scripted statusText (record)\", function () { console.log(\"sendRequest statusText: '\" + bru.getVar(\"scriptedStatusText\") + \"'\"); });\n\nsettings:\n  encodeUrl: true\n  timeout: 0\n  followRedirects: true\n  maxRedirects: 5\n  forwardAuthorizationHeader: true\n"
+ },
+ {
+  "file": "http2_Streaming_NDJSON_stream__20_chunks_.yml",
+  "value": {
+   "info": {
+    "name": "NDJSON stream (20 chunks)",
+    "type": "http",
+    "seq": 3
+   },
+   "http": {
+    "method": "GET",
+    "url": "{{dual}}/stream/20?interval=50",
+    "auth": "inherit"
+   },
+   "runtime": {
+    "scripts": [
+     {
+      "type": "tests",
+      "code": "test(\"status 200\", function () { expect(res.getStatus()).to.equal(200); });\ntest(\"20 lines\", function () {\n  var b = res.getBody();\n  var text = typeof b === \"string\" ? b : JSON.stringify(b);\n  expect(text.trim().split(\"\\n\").length).to.equal(20);\n});"
+     }
+    ]
+   },
+   "settings": {
+    "encodeUrl": true,
+    "timeout": 0,
+    "followRedirects": true,
+    "maxRedirects": 5,
+    "forwardAuthorizationHeader": true
+   }
+  },
+  "bruno": "info:\n  name: NDJSON stream (20 chunks)\n  type: http\n  seq: 3\n\nhttp:\n  method: GET\n  url: \"{{dual}}/stream/20?interval=50\"\n  auth: inherit\n\nruntime:\n  scripts:\n    - type: tests\n      code: |-\n        test(\"status 200\", function () { expect(res.getStatus()).to.equal(200); });\n        test(\"20 lines\", function () {\n          var b = res.getBody();\n          var text = typeof b === \"string\" ? b : JSON.stringify(b);\n          expect(text.trim().split(\"\\n\").length).to.equal(20);\n        });\n\nsettings:\n  encodeUrl: true\n  timeout: 0\n  followRedirects: true\n  maxRedirects: 5\n  forwardAuthorizationHeader: true\n"
+ },
+ {
+  "file": "http2_TLS_and_client_certificates_mTLS_with_client_certificate.yml",
+  "value": {
+   "info": {
+    "name": "mTLS with client certificate",
+    "type": "http",
+    "seq": 2
+   },
+   "http": {
+    "method": "GET",
+    "url": "{{mtls}}/echo",
+    "auth": "inherit"
+   },
+   "runtime": {
+    "scripts": [
+     {
+      "type": "tests",
+      "code": "test(\"status 200\", function () { expect(res.getStatus()).to.equal(200); });\ntest(\"served over the expected HTTP version\", function () {\n  expect(res.getHeader(\"x-protocol\")).to.equal(bru.getEnvVar(\"expectDual\"));\n});\ntest(\"client cert CN bruno-qa-client\", function () { expect(res.getBody().tls.clientCertificate.subject).to.equal(\"bruno-qa-client\"); });\ntest(\"issued by testbed CA\", function () { expect(res.getBody().tls.clientCertificate.issuer).to.equal(\"Bruno HTTP2 Testbed CA\"); });"
+     }
+    ]
+   },
+   "settings": {
+    "encodeUrl": true,
+    "timeout": 0,
+    "followRedirects": true,
+    "maxRedirects": 5,
+    "forwardAuthorizationHeader": true
+   }
+  },
+  "bruno": "info:\n  name: mTLS with client certificate\n  type: http\n  seq: 2\n\nhttp:\n  method: GET\n  url: \"{{mtls}}/echo\"\n  auth: inherit\n\nruntime:\n  scripts:\n    - type: tests\n      code: |-\n        test(\"status 200\", function () { expect(res.getStatus()).to.equal(200); });\n        test(\"served over the expected HTTP version\", function () {\n          expect(res.getHeader(\"x-protocol\")).to.equal(bru.getEnvVar(\"expectDual\"));\n        });\n        test(\"client cert CN bruno-qa-client\", function () { expect(res.getBody().tls.clientCertificate.subject).to.equal(\"bruno-qa-client\"); });\n        test(\"issued by testbed CA\", function () { expect(res.getBody().tls.clientCertificate.issuer).to.equal(\"Bruno HTTP2 Testbed CA\"); });\n\nsettings:\n  encodeUrl: true\n  timeout: 0\n  followRedirects: true\n  maxRedirects: 5\n  forwardAuthorizationHeader: true\n"
+ },
+ {
+  "file": "http2_URL__query_and_path_Very_long_URL__6_KB_query_.yml",
+  "value": {
+   "info": {
+    "name": "Very long URL (6 KB query)",
+    "type": "http",
+    "seq": 6
+   },
+   "http": {
+    "method": "GET",
+    "url": "{{dual}}/echo",
+    "auth": "inherit"
+   },
+   "runtime": {
+    "scripts": [
+     {
+      "type": "before-request",
+      "code": "var v = \"\"; for (var i = 0; i < 6000; i++) v += \"q\"; req.setUrl(req.getUrl() + \"?long=\" + v);"
+     },
+     {
+      "type": "tests",
+      "code": "test(\"status 200\", function () { expect(res.getStatus()).to.equal(200); });\ntest(\"served over the expected HTTP version\", function () {\n  expect(res.getHeader(\"x-protocol\")).to.equal(bru.getEnvVar(\"expectDual\"));\n});\ntest(\"long query intact\", function () { expect(res.getBody().query.long.length).to.equal(6000); });"
+     }
+    ]
+   },
+   "settings": {
+    "encodeUrl": true,
+    "timeout": 0,
+    "followRedirects": true,
+    "maxRedirects": 5,
+    "forwardAuthorizationHeader": true
+   }
+  },
+  "bruno": "info:\n  name: Very long URL (6 KB query)\n  type: http\n  seq: 6\n\nhttp:\n  method: GET\n  url: \"{{dual}}/echo\"\n  auth: inherit\n\nruntime:\n  scripts:\n    - type: before-request\n      code: var v = \"\"; for (var i = 0; i < 6000; i++) v += \"q\"; req.setUrl(req.getUrl() + \"?long=\" + v);\n    - type: tests\n      code: |-\n        test(\"status 200\", function () { expect(res.getStatus()).to.equal(200); });\n        test(\"served over the expected HTTP version\", function () {\n          expect(res.getHeader(\"x-protocol\")).to.equal(bru.getEnvVar(\"expectDual\"));\n        });\n        test(\"long query intact\", function () { expect(res.getBody().query.long.length).to.equal(6000); });\n\nsettings:\n  encodeUrl: true\n  timeout: 0\n  followRedirects: true\n  maxRedirects: 5\n  forwardAuthorizationHeader: true\n"
+ },
+ {
+  "file": "scripting_bru-api_dirname-per-script-segment_dirname-filename-test_parent_child_dirname-request.yml",
+  "value": {
+   "info": {
+    "name": "dirname-request",
+    "type": "http",
+    "seq": 1
+   },
+   "http": {
+    "method": "GET",
+    "url": "{{host}}/ping"
+   },
+   "runtime": {
+    "scripts": [
+     {
+      "type": "before-request",
+      "code": "bru.setEnvVar(\"requestDir\", __dirname);\nbru.setEnvVar(\"requestFile\", __filename);\n// fs is only reachable in the developer (node-vm) sandbox, so skip in safe mode.\nif (!bru.isSafeMode()) {\n  const fs = require('fs');\n  const path = require('path');\n  const raw = fs.readFileSync(path.join(__dirname, 'data.json'), 'utf-8');\n  bru.setEnvVar(\"readData\", JSON.parse(raw).greeting);\n}"
+     },
+     {
+      "type": "tests",
+      "code": "test(\"collection, parent folder, and child folder __dirname are all distinct\", function() {\n  const collectionDir = bru.getCollectionVar(\"collectionDir\");\n  const parentDir = bru.getEnvVar(\"parentDir\");\n  const childDir = bru.getEnvVar(\"childDir\");\n  expect(collectionDir).to.not.equal(parentDir);\n  expect(parentDir).to.not.equal(childDir);\n  expect(collectionDir).to.not.equal(childDir);\n});\n\ntest(\"child folder __dirname is nested under parent folder __dirname\", function() {\n  const parentDir = bru.getEnvVar(\"parentDir\");\n  const childDir = bru.getEnvVar(\"childDir\");\n  expect(childDir.startsWith(parentDir)).to.equal(true);\n  expect(childDir.length).to.be.greaterThan(parentDir.length);\n});\n\ntest(\"child folder and request live in the same directory\", function() {\n  expect(bru.getEnvVar(\"childDir\")).to.equal(bru.getEnvVar(\"requestDir\"));\n});\n\ntest(\"collection __filename ends with opencollection.yml\", function() {\n  expect(bru.getCollectionVar(\"collectionFile\").endsWith(\"opencollection.yml\")).to.equal(true);\n});\n\ntest(\"parent folder __filename ends with folder.yml\", function() {\n  expect(bru.getEnvVar(\"parentFile\").endsWith(\"folder.yml\")).to.equal(true);\n});\n\ntest(\"child folder __filename ends with folder.yml but differs from parent\", function() {\n  const parentFile = bru.getEnvVar(\"parentFile\");\n  const childFile = bru.getEnvVar(\"childFile\");\n  expect(childFile.endsWith(\"folder.yml\")).to.equal(true);\n  expect(childFile).to.not.equal(parentFile);\n});\n\ntest(\"request __filename ends with dirname-request.yml\", function() {\n  expect(bru.getEnvVar(\"requestFile\").endsWith(\"dirname-request.yml\")).to.equal(true);\n});\n\ntest(\"readData is written by the pre-request script only in developer mode\", function() {\n  // developer (node-vm): fs read succeeded, readData === 'hello'.\n  // safe (QuickJS): pre-request skipped the fs read via bru.isSafeMode(), readData stays unset.\n  const readData = bru.getEnvVar(\"readData\");\n  if (bru.isSafeMode()) {\n    expect(readData == null || readData === \"\").to.equal(true);\n  } else {\n    expect(readData).to.equal(\"hello\");\n  }\n});\n\n// Cleared after assertions so a developer run's persisted value can't be observed as a safe-mode read on the next iteration.\nbru.deleteEnvVar(\"readData\");"
+     }
+    ]
+   }
+  },
+  "bruno": "info:\n  name: dirname-request\n  type: http\n  seq: 1\n\nhttp:\n  method: GET\n  url: \"{{host}}/ping\"\n\nruntime:\n  scripts:\n    - type: before-request\n      code: |-\n        bru.setEnvVar(\"requestDir\", __dirname);\n        bru.setEnvVar(\"requestFile\", __filename);\n        // fs is only reachable in the developer (node-vm) sandbox, so skip in safe mode.\n        if (!bru.isSafeMode()) {\n          const fs = require('fs');\n          const path = require('path');\n          const raw = fs.readFileSync(path.join(__dirname, 'data.json'), 'utf-8');\n          bru.setEnvVar(\"readData\", JSON.parse(raw).greeting);\n        }\n    - type: tests\n      code: |-\n        test(\"collection, parent folder, and child folder __dirname are all distinct\", function() {\n          const collectionDir = bru.getCollectionVar(\"collectionDir\");\n          const parentDir = bru.getEnvVar(\"parentDir\");\n          const childDir = bru.getEnvVar(\"childDir\");\n          expect(collectionDir).to.not.equal(parentDir);\n          expect(parentDir).to.not.equal(childDir);\n          expect(collectionDir).to.not.equal(childDir);\n        });\n\n        test(\"child folder __dirname is nested under parent folder __dirname\", function() {\n          const parentDir = bru.getEnvVar(\"parentDir\");\n          const childDir = bru.getEnvVar(\"childDir\");\n          expect(childDir.startsWith(parentDir)).to.equal(true);\n          expect(childDir.length).to.be.greaterThan(parentDir.length);\n        });\n\n        test(\"child folder and request live in the same directory\", function() {\n          expect(bru.getEnvVar(\"childDir\")).to.equal(bru.getEnvVar(\"requestDir\"));\n        });\n\n        test(\"collection __filename ends with opencollection.yml\", function() {\n          expect(bru.getCollectionVar(\"collectionFile\").endsWith(\"opencollection.yml\")).to.equal(true);\n        });\n\n        test(\"parent folder __filename ends with folder.yml\", function() {\n          expect(bru.getEnvVar(\"parentFile\").endsWith(\"folder.yml\")).to.equal(true);\n        });\n\n        test(\"child folder __filename ends with folder.yml but differs from parent\", function() {\n          const parentFile = bru.getEnvVar(\"parentFile\");\n          const childFile = bru.getEnvVar(\"childFile\");\n          expect(childFile.endsWith(\"folder.yml\")).to.equal(true);\n          expect(childFile).to.not.equal(parentFile);\n        });\n\n        test(\"request __filename ends with dirname-request.yml\", function() {\n          expect(bru.getEnvVar(\"requestFile\").endsWith(\"dirname-request.yml\")).to.equal(true);\n        });\n\n        test(\"readData is written by the pre-request script only in developer mode\", function() {\n          // developer (node-vm): fs read succeeded, readData === 'hello'.\n          // safe (QuickJS): pre-request skipped the fs read via bru.isSafeMode(), readData stays unset.\n          const readData = bru.getEnvVar(\"readData\");\n          if (bru.isSafeMode()) {\n            expect(readData == null || readData === \"\").to.equal(true);\n          } else {\n            expect(readData).to.equal(\"hello\");\n          }\n        });\n\n        // Cleared after assertions so a developer run's persisted value can't be observed as a safe-mode read on the next iteration.\n        bru.deleteEnvVar(\"readData\");\n"
+ },
+ {
+  "file": "scripting_nodevm-developer-mode_async-callbacks_01-tests-tab-async.yml",
+  "value": {
+   "info": {
+    "name": "01-tests-tab-async",
+    "type": "http",
+    "seq": 1
+   },
+   "http": {
+    "method": "GET",
+    "url": "http://localhost:8081/ping"
+   },
+   "runtime": {
+    "scripts": [
+     {
+      "type": "tests",
+      "code": "test(\"sync pass (control)\", function () {\n  expect(1).to.equal(1);\n});\n\ntest(\"sync fail (control)\", function () {\n  expect(1).to.equal(2);\n});\n\ntest(\"async fail after await (bug check)\", async function () {\n  const val = await new Promise((resolve) => {\n    setTimeout(() => resolve(\"actual\"), 500);\n  });\n  expect(val).to.equal(\"this-will-never-match\");\n});\n\ntest(\"async assertion never runs (bug check)\", async function () {\n  await new Promise((resolve) => setTimeout(resolve, 500));\n  expect(\"ran\").to.equal(\"ran\");\n});"
+     }
+    ]
+   },
+   "settings": {
+    "encodeUrl": true,
+    "timeout": 0,
+    "followRedirects": true,
+    "maxRedirects": 5,
+    "forwardAuthorizationHeader": true
+   }
+  },
+  "bruno": "info:\n  name: 01-tests-tab-async\n  type: http\n  seq: 1\n\nhttp:\n  method: GET\n  url: http://localhost:8081/ping\n\nruntime:\n  scripts:\n    - type: tests\n      code: |-\n        test(\"sync pass (control)\", function () {\n          expect(1).to.equal(1);\n        });\n\n        test(\"sync fail (control)\", function () {\n          expect(1).to.equal(2);\n        });\n\n        test(\"async fail after await (bug check)\", async function () {\n          const val = await new Promise((resolve) => {\n            setTimeout(() => resolve(\"actual\"), 500);\n          });\n          expect(val).to.equal(\"this-will-never-match\");\n        });\n\n        test(\"async assertion never runs (bug check)\", async function () {\n          await new Promise((resolve) => setTimeout(resolve, 500));\n          expect(\"ran\").to.equal(\"ran\");\n        });\n\nsettings:\n  encodeUrl: true\n  timeout: 0\n  followRedirects: true\n  maxRedirects: 5\n  forwardAuthorizationHeader: true\n"
+ },
+ {
+  "file": "scripting_nodevm-developer-mode_async-callbacks_async-folder_08-folder-level-target.yml",
+  "value": {
+   "info": {
+    "name": "08-folder-level-target",
+    "type": "http",
+    "seq": 1
+   },
+   "http": {
+    "method": "GET",
+    "url": "http://localhost:8081/ping"
+   },
+   "settings": {
+    "encodeUrl": true,
+    "timeout": 0,
+    "followRedirects": true,
+    "maxRedirects": 5,
+    "forwardAuthorizationHeader": true
+   }
+  },
+  "bruno": "info:\n  name: 08-folder-level-target\n  type: http\n  seq: 1\n\nhttp:\n  method: GET\n  url: http://localhost:8081/ping\n\nsettings:\n  encodeUrl: true\n  timeout: 0\n  followRedirects: true\n  maxRedirects: 5\n  forwardAuthorizationHeader: true\n"
+ }
+]

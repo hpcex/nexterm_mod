@@ -47,6 +47,22 @@ export default defineConfig(async () => ({
   plugins: [react(), xtermPatches()],
   optimizeDeps: { esbuildOptions: { plugins: [xtermEsbuildPatches] } },
   clearScreen: false,
+  build: {
+    rollupOptions: {
+      output: {
+        // graphql-language-service re-exports through modules that import each other. Split
+        // between the query editor (cm6-graphql) and the hover helper's chunk, the chunks would
+        // import each other and run out of order: keep the GraphQL tooling in one chunk.
+        // CodeMirror gets its own chunk, or it would be pulled into that one (cm6-graphql uses
+        // it) and the database pane would load the GraphQL libraries with it.
+        manualChunks(id: string) {
+          if (/[\\/]node_modules[\\/](graphql|graphql-language-service|cm6-graphql|vscode-languageserver-types|debounce-promise)[\\/]/.test(id)) return "graphql";
+          if (/[\\/]node_modules[\\/](@codemirror|@lezer|crelt|style-mod|w3c-keyname)[\\/]/.test(id)) return "codemirror";
+          return undefined;
+        },
+      },
+    },
+  },
   // relay/ is a separate Node project with its own node:test suite.
   test: { exclude: ["**/node_modules/**", "relay/**"] },
   server: {

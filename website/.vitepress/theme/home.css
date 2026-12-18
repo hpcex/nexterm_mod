@@ -679,6 +679,24 @@ details p {
   cursor: zoom-in;
   width: 100%;
 }
+.feature-wide {
+  grid-column: 1 / -1;
+}
+.feature-wide .thumb {
+  aspect-ratio: 40 / 19;
+}
+@media (min-width: 736px) {
+  .feature-wide {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(230px, 1fr);
+    align-items: center;
+    gap: clamp(30px, 4vw, 56px);
+  }
+  .feature.feature-wide h3 {
+    margin-top: 0;
+    font-size: 24px;
+  }
+}
 .thumb img {
   width: 100%;
   height: 100%;

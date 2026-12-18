@@ -143,6 +143,19 @@ export const demos = [
 
 export const features = [
   {
+    image: 'api/workspace-{lang}.png',
+    guide: 'api',
+    position: 'center',
+    zh: [
+      'API 调试',
+      '在同一个会话里切换环境，经由 SSH 访问内网接口。并排查看请求和响应，或从 Reqable、Postman 导入已有请求。'
+    ],
+    en: [
+      'API testing',
+      'Switch environments and reach private APIs through SSH in the same session. Compare requests and responses side by side, or import requests from Reqable and Postman.'
+    ]
+  },
+  {
     image: 'mcp-rdp',
     guide: 'protocols#desktop',
     position: 'center',
@@ -196,13 +209,13 @@ export const features = [
     ]
   },
   {
-    image: 'workspace',
-    guide: 'workspace',
-    position: 'left center',
-    zh: ['分屏与快捷命令', '把几个会话横着或竖着排开。经常用的命令可以存到下方的快捷栏，执行前再填参数。'],
+    image: 'agents/projects-{lang}.png',
+    guide: { zh: 'mcp#agent-工作台', en: 'mcp#agent-workbench' },
+    position: 'center',
+    zh: ['Agent 会话与任务', '按项目查找 Claude Code、Codex、Antigravity CLI 和 OpenCode 会话，并集中查看跨窗口任务。'],
     en: [
-      'Split panes and commands',
-      'Arrange sessions side by side or stack them vertically. Save commands to the bottom bar and fill in parameters when you run them.'
+      'Agent sessions and tasks',
+      'Find Claude Code, Codex, Antigravity CLI and OpenCode conversations by project, and review tasks across windows.'
     ]
   }
 ] as const

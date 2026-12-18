@@ -5,9 +5,11 @@ import { Download, Folder, Minimize2 } from "lucide-react";
 import { applyThemeCssVars, BUILTIN_THEMES } from "./constants/themes";
 import { applyTerminalBackground } from "./services/terminalBackground";
 import { backend, currentWindowLabel, isTauriRuntime, type RemoteAuth, type RemoteTab } from "./services/backend";
-import { actionForCombo, comboFromEvent, resolveKeymap } from "./utils/actions";
+import { actionForCombo, comboFromEvent, requestTabShortcut, resolveKeymap } from "./utils/actions";
 import { terminalBus } from "./services/terminalBus";
 import { parseQuickConnectInput } from "./utils/quickConnect";
+import { apiQuickInput } from "./utils/apiLinks";
+import { apiSessionVia, makeServiceLinks } from "./services/serviceLinks";
 import {
   activeLeafOf,
   allGroups,
@@ -142,6 +144,7 @@ import {
   type SessionTreeNode,
 } from "./utils/sessionTree";
 import { updateOnekeyTargets } from "./services/sessionGroups";
+import { clearViaReferences, referrerList, removeSessions, viaName, viaReferrers } from "./utils/viaSession";
 import {
   addFolder,
   allGroupPaths,
@@ -693,6 +696,16 @@ export const App: React.FC = () => {
     []
   );
 
+  /** API drafts and "through this session" connections from the monitor, forwards, terminal, session tree and quick connect. */
+  const serviceLinks = makeServiceLinks({
+    t,
+    sessions: () => sessionsRef.current,
+    paneSession: (paneId) => findLeaf(wsRef.current.root, paneId)?.session ?? null,
+    open: (session, split) => (split ? openSessionInSplit(session, "horizontal") : openSessionInNewTab(session)),
+    newId: uid,
+    toast: setToast,
+  });
+
   const openQuickShell = useCallback(
     (proto: ProtocolType, groupId?: string) => {
       const labels: Record<ProtocolType, string> = {
@@ -710,6 +723,7 @@ export const App: React.FC = () => {
         adb: "ADB",
         database: "Database",
         files: "Files",
+        api: "API",
       };
       openSessionInNewTab(
         {
@@ -2044,12 +2058,25 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    let lastApiKey = "";
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const inXterm = Boolean(target?.closest?.(".xterm"));
       const inField = !inXterm && Boolean(target?.closest?.("input, textarea, select, [contenteditable]"));
       // Capture phase runs before DesktopPane: don't execute a local action for a remote keystroke.
       if (locked || target?.matches("[data-desktop-input]") || target?.closest(".rdp-drive-guide")) return;
+      // Let ApiPane handle request keys before the global close-session and new-shell bindings.
+      // Holding W across a session close must not then close the newly activated session.
+      if (!e.repeat) lastApiKey = "";
+      if (e.repeat && lastApiKey && e.code === lastApiKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (activeLeafRef.current?.session.protocol === "api" && requestTabShortcut(e)) {
+        lastApiKey = e.code;
+        return;
+      }
       const combo = comboFromEvent(e);
       const action = combo && actionForCombo(keymapRef.current, combo);
       if (inField) {
@@ -2490,7 +2517,7 @@ export const App: React.FC = () => {
   const remoteTabsJson = JSON.stringify(
     allGroups(ws.root).flatMap((g) =>
       // Database and file panes have no screen to mirror on the phone.
-      g.tabs.filter((l) => l.session.protocol !== "database" && l.session.protocol !== "files").map((l) => ({
+      g.tabs.filter((l) => l.session.protocol !== "database" && l.session.protocol !== "files" && l.session.protocol !== "api").map((l) => ({
         id: l.paneId,
         title: tabTitle(l),
         status: l.status,
@@ -2701,6 +2728,7 @@ export const App: React.FC = () => {
       const parsed = parseQuickConnectInput(target, nodeStore.nodes);
       if (parsed) openSessionInNewTab(parsed);
     },
+    serviceLinks,
     pausedLogs,
     onPauseLog: (paneId, paused) => {
       void backend
@@ -2751,6 +2779,33 @@ export const App: React.FC = () => {
           port: leaf.session.port || 22,
           label: leaf.session.label || leaf.session.host,
         }),
+    },
+    apiHost: {
+      sessions,
+      openSessionIds: allLeaves(ws.root)
+        .filter((l) => l.session.protocol === "ssh" && l.status === "connected")
+        .map((l) => l.session.id),
+      sshPanes: allLeaves(ws.root)
+        .filter((l) => l.session.protocol === "ssh" && l.status === "connected")
+        .map((l) => ({ paneId: l.paneId, name: tabTitle(l), session: l.session })),
+      // "Run in terminal": a new tab (on an SSH pane's connection with `reuseFrom`).
+      openTerminal: (session, reuseFrom) => void openSessionInNewTab(session, undefined, reuseFrom),
+      ask,
+      onSaveSession: async (sessionId, patch, paneId) => {
+        const current = sessionsRef.current;
+        if (!current.some((s) => s.id === sessionId)) return false;
+        const saved = await persistSessions(current.map((s) => (s.id === sessionId ? { ...s, ...patch } : s)));
+        if (saved && paneId) {
+          // Keep the active API pane's default route and folder in sync with its profile.
+          setWs((prev) => ({
+            ...prev,
+            root: updateLeaf(prev.root, paneId, (leaf) =>
+              leaf.session.id === sessionId ? { ...leaf, session: { ...leaf.session, ...patch } } : leaf
+            ),
+          }));
+        }
+        return saved;
+      },
     },
     commandWatches,
     onToggleCommandWatch: toggleCommandWatch,
@@ -3023,16 +3078,30 @@ export const App: React.FC = () => {
   };
 
   const handleDuplicateSession = (session: SessionConfig) => {
+    const id = uid("sess");
     const copy: SessionConfig = {
       ...session,
-      id: uid("sess"),
+      id,
       label: `${session.label} (${t("sidebar.copySuffix")})`,
+      ...(session.protocol === "api" ? { api: {} } : {}),
     };
     persistSessions([...sessions, copy]);
   };
 
-  const handleDeleteSession = (session: SessionConfig) => {
-    persistSessions(sessions.filter((s) => s.id !== session.id));
+  const handleDeleteSession = async (session: SessionConfig) => {
+    // Sessions going through this one lose their route: say which, before deleting.
+    const users = viaReferrers(sessionsRef.current, [session.id]);
+    if (users.length) {
+      const answer = await ask({
+        title: t("via.deleteTitle"),
+        message: t("via.deleteMessage", { name: viaName(session), count: users.length }),
+        detail: referrerList(users),
+        okLabel: t("via.deleteOk"),
+        danger: true,
+      });
+      if (!answer.ok) return;
+    }
+    void persistSessions(removeSessions(sessionsRef.current, [session.id]));
   };
 
   // ---------------------------------------------------------------- session groups
@@ -3110,14 +3179,22 @@ export const App: React.FC = () => {
   const deleteGroup = async (path: string) => {
     const before = sessionsRef.current;
     const removed = new Set(before.filter((s) => isInGroupPath(s.group, path)).map((s) => s.id));
+    // Sessions outside the group going through an SSH session in it lose their route.
+    const users = viaReferrers(before, removed);
     const answer = await ask({
       title: t("sidebar.group.deleteTitle"),
       message: t("sidebar.group.deleteMessage", { name: groupLabel(path), count: removed.size }),
+      body: users.length ? (
+        <>
+          <p className="confirm-message">{t("via.groupNote", { count: users.length })}</p>
+          <pre className="confirm-detail mono">{referrerList(users)}</pre>
+        </>
+      ) : undefined,
       okLabel: t("sidebar.group.deleteOk"),
       danger: true,
     });
     if (!answer.ok) return;
-    if (await applyGroupEdit(removeGroupSessions(before, path), (targets) => removeTargets(targets, removed, path))) {
+    if (await applyGroupEdit(clearViaReferences(removeGroupSessions(before, path), removed), (targets) => removeTargets(targets, removed, path))) {
       updateFolders((folders) => removeFolders(folders, path));
       setCollapsedSessionPaths((paths) => paths.filter((p) => !isInGroupPath(p, path)));
     }
@@ -3184,6 +3261,17 @@ export const App: React.FC = () => {
   }, [sessions]);
 
   const handleQuickConnect = (raw: string, inSplit: boolean) => {
+    // A URL or a pasted curl / grpcurl / websocat command: an API draft.
+    const api = apiQuickInput(raw, nodeStore.nodes);
+    if (api) {
+      const options = { node: api.node, split: inSplit };
+      if ("url" in api) {
+        // The history is synced: not a URL with a login in it, nor a command (its headers may hold tokens).
+        if (!/^[a-z]+:\/\/[^/?#]*@/i.test(api.url)) rememberQuickConnect(raw);
+        serviceLinks.openApiDraft({ url: api.url }, null, options);
+      } else void serviceLinks.openApiCommand(api.command, null, options);
+      return;
+    }
     const parsed = parseQuickConnectInput(raw, nodeStore.nodes);
     if (!parsed) return;
     rememberQuickConnect(raw);
@@ -3359,6 +3447,8 @@ export const App: React.FC = () => {
             label: s.label || s.host,
           })
         }
+        onDebugApi={(s) => serviceLinks.openApiDraft({ url: "http://127.0.0.1/" }, { id: s.id, name: viaName(s) })}
+        onNewApiSession={(s) => setSessionModalState({ open: true, editing: apiSessionVia(uid("api"), s), isNew: true })}
         onCreateSession={() =>
           setSessionModalState({ open: true, editing: null })
         }
@@ -3368,7 +3458,7 @@ export const App: React.FC = () => {
         onNewSessionFrom={(s) => setSessionModalState({ open: true, editing: s, isNew: true })}
         onAdbMirror={openSerialMirror}
         onDuplicateSession={handleDuplicateSession}
-        onDeleteSession={handleDeleteSession}
+        onDeleteSession={(s) => void handleDeleteSession(s)}
         onOpenManager={openSessionManager}
         onOpenCredentials={() => setCredentialsOpen(true)}
         onNewSessionInGroup={(group) => setSessionModalState({ open: true, editing: null, group })}
@@ -3435,6 +3525,7 @@ export const App: React.FC = () => {
         onIntervalChange={setMonitorIntervalMs}
         alerts={ui.monitorAlerts}
         onAlertsChange={setMonitorAlerts}
+        links={serviceLinks}
       />
     ),
     forward: (visible) => (
@@ -3443,6 +3534,7 @@ export const App: React.FC = () => {
         targets={forwardTargets}
         preferredPaneId={activeLeaf?.session.protocol === "ssh" ? activeLeaf.paneId : null}
         onSaveRule={saveTunnelRule}
+        links={serviceLinks}
       />
     ),
     sender: () => (
