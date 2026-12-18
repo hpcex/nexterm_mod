@@ -4,12 +4,13 @@ import type { SerializeAddon } from "@xterm/addon-serialize";
 const ESC = "\x1b";
 /** CAN: ends a half-written escape sequence (back to the ground state). */
 const CANCEL = "\x18";
+const RIS = `${ESC}c`;
 
 /**
  * For the backend's history terminal: abort a half-written sequence, leave the alternate
  * screen so the full reset archives the normal screen, then reset (RIS).
  */
-export const HISTORY_RESET = `${CANCEL}${ESC}[?1049l${ESC}c`;
+export const HISTORY_RESET = `${CANCEL}${ESC}[?1049l${RIS}`;
 
 /**
  * Full reset of xterm.js. `term.reset()` leaves the parser as it was, so a half-written
@@ -55,9 +56,16 @@ export function resetForReconnect(
       const kept = serializer.serialize({ scrollback, excludeAltBuffer: true, excludeModes: true });
       const cursorLine = normal.getLine(normal.baseY + normal.cursorY)?.translateToString(true) ?? "";
       const newLine = normal.cursorX > 0 || cursorLine !== "" ? "\r\n" : "";
-      resetTerminal(term);
-      afterReset?.();
-      term.write(kept + newLine + bannerLine(message), resolve);
+      // Keep RIS and replay in one write. If xterm yields with an empty buffer, the
+      // browser clamps scrollTop to zero and the delayed scroll event scrolls the
+      // restored buffer back to the top. RIS activates a fresh normal buffer first.
+      if (afterReset) {
+        const sub = term.buffer.onBufferChange(() => {
+          sub.dispose();
+          afterReset();
+        });
+      }
+      term.write(CANCEL + RIS + kept + newLine + bannerLine(message), resolve);
     });
   });
 }

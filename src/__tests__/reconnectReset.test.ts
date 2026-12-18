@@ -1,6 +1,6 @@
 import { Terminal } from "@xterm/xterm";
 import { SerializeAddon } from "@xterm/addon-serialize";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { resetForReconnect, resetTerminal } from "../utils/reconnectReset";
 
 function write(term: Terminal, data: string): Promise<void> {
@@ -53,6 +53,36 @@ describe("resetting a terminal for a new connection", () => {
       term.write("late output");
       await resetForReconnect(term, serializer, "reconnecting");
       expect(lines(term)).toEqual(["late output", "reconnecting"]);
+    } finally {
+      term.dispose();
+    }
+  });
+
+  it("keeps the viewport at the bottom even when xterm yields between writes", async () => {
+    const { term, serializer } = setup();
+    try {
+      await write(term, "first\r\nsecond\r\nthird\r\nfourth");
+      // A large scrollback can take longer to serialize than xterm's write time slice.
+      // Let the renderer see each write separately, without depending on machine speed.
+      const enqueue = term.write.bind(term);
+      vi.spyOn(term, "write").mockImplementation((data, callback) => {
+        setTimeout(() => enqueue(data, callback), 0);
+      });
+      const positions: number[] = [];
+      term.onWriteParsed(() => positions.push(term.buffer.active.viewportY));
+
+      const afterReset = vi.fn(() => lines(term));
+      await resetForReconnect(term, serializer, "reconnecting", 0, afterReset);
+      await write(term, "new shell");
+
+      // The pane can still reset its history on the empty buffer before replay.
+      expect(afterReset).toHaveReturnedWith([]);
+      expect(positions).not.toContain(0);
+      const view = term.buffer.active;
+      expect(view.viewportY).toBe(view.baseY);
+      expect(view.getLine(view.viewportY + term.rows - 1)?.translateToString(true)).toBe("new shell");
+      await write(term, "\x1b[?1049h");
+      expect(afterReset).toHaveBeenCalledTimes(1);
     } finally {
       term.dispose();
     }
