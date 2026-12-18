@@ -438,6 +438,7 @@ async fn active(
         // The launch holds back the picture and the user's input; the damage
         // collected meanwhile is painted as soon as it ends.
         let hidden = launch.hides_desktop();
+        let mut launch_input = false;
         let outputs: Vec<ActiveStageOutput> = tokio::select! {
             frame = boxed(reader.read_pdu()) => {
                 let (action, payload) = frame.context("RDP 连接已断开")?;
@@ -485,6 +486,7 @@ async fn active(
             Some(message) = console_out.recv() => ctx.console.flush(&mut stage, message),
             _ = sleep_until(launch_at) => {
                 let keys = launch.step(Instant::now(), ctx.console.awaiting_host());
+                launch_input = !keys.is_empty();
                 send_input(&mut stage, &mut image, &mut input, keys)?
             }
             _ = sleep_until(resize_at) => {
@@ -600,6 +602,10 @@ async fn active(
                             ) {
                                 return Err(anyhow!("服务器重新激活会话时给出了无效的通道参数"));
                             }
+                            // Fullscreen and resolution changes reactivate the RDP
+                            // output. A hidden cursor from the old activation can
+                            // remain stuck if the server omits a redundant update.
+                            ctx.frames.cursor_default();
                             break;
                         }
                     }
@@ -609,6 +615,9 @@ async fn active(
                 }
                 _ => {}
             }
+        }
+        if launch_input && launch.sent(Instant::now()) {
+            ctx.console.launch_finished();
         }
     }
 }
@@ -835,6 +844,63 @@ mod clip {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn console_launcher_encodes_one_ordered_unicode_pair_per_frame() {
+        use ironrdp_pdu::input::fast_path::{FastPathInput, KeyboardFlags};
+        use FastPathInputEvent::{KeyboardEvent as Key, UnicodeKeyboardEvent as Unicode};
+
+        let mut stage = ActiveStageBuilder {
+            static_channels: Default::default(),
+            user_channel_id: 1001,
+            io_channel_id: 1003,
+            message_channel_id: None,
+            share_id: 1,
+            compression_type: None,
+            enable_server_pointer: true,
+            pointer_software_rendering: false,
+        }.build();
+        let mut image = DecodedImage::new(PixelFormat::RgbA32, 64, 64);
+        let mut db = Database::new();
+        let mut launch = Launch::default();
+        let started = Instant::now();
+        launch.start(started);
+        let mut received = Vec::new();
+        let mut previous_sent: Option<Instant> = None;
+        let mut submitted = false;
+        while let Some(due) = launch.due() {
+            tokio::time::sleep_until(due).await;
+            let keys = launch.step(Instant::now(), true);
+            if keys.is_empty() {
+                continue;
+            }
+            let outputs = send_input(&mut stage, &mut image, &mut db, keys).unwrap();
+            let [ActiveStageOutput::ResponseFrame(bytes)] = &outputs[..] else { panic!("one keyboard frame") };
+            let packet: FastPathInput = ironrdp_core::decode(bytes).unwrap();
+            assert!(!submitted, "no input after Enter");
+            match packet.input_events() {
+                [Key(_, 0x5b), Key(_, 0x13), Key(_, 0x13), Key(_, 0x5b)] => assert!(previous_sent.is_none()),
+                [Unicode(down, ch), Unicode(up, released)] => {
+                    assert!(down.is_empty());
+                    assert_eq!(*up, KeyboardFlags::RELEASE);
+                    assert_eq!(ch, released);
+                    assert!(Instant::now() - previous_sent.expect("Win+R first") >= Duration::from_millis(8));
+                    received.push(*ch);
+                }
+                [Key(_, 0x1c), Key(_, 0x1c)] => {
+                    assert_eq!(String::from_utf16(&received).unwrap(), super::super::console::launch_command());
+                    eprintln!("Submitted {} characters after {:?}", received.len(), started.elapsed());
+                    submitted = true;
+                }
+                _ => panic!("expected Win+R, single Unicode pairs, then Enter"),
+            }
+            let sent = Instant::now();
+            assert_eq!(launch.sent(sent), submitted);
+            previous_sent = Some(sent);
+        }
+        assert!(submitted && !launch.hides_desktop());
+        assert!(db.release_all().is_empty(), "no modifier or Unicode key stays held");
+    }
 
     fn audio_connector(mode: &str) -> ironrdp_connector::ClientConnector {
         let desktop = DesktopConfig { audio: mode.to_owned(), ..DesktopConfig::default() };

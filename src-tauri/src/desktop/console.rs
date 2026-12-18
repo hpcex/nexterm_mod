@@ -187,6 +187,12 @@ impl Default for State {
 }
 
 impl State {
+    /// A stop and a new mount may be coalesced into a single notification.
+    /// Discard the previous launch until the new drive is ready and its launch taken.
+    fn awaiting_host(&self) -> bool {
+        self.armed && self.peer.is_none() && matches!(self.drive, drive::Status::Mounted) && !self.launch_pending
+    }
+
     fn end_drive(&mut self, status: drive::Status) {
         self.drive = status;
         self.launched = None;
@@ -338,15 +344,21 @@ impl Projection {
             return false;
         }
         s.launch_pending = false;
-        s.launched = Some(Instant::now());
         true
+    }
+
+    /// Enter was written. Start the timeout even while the desktop is still held.
+    pub(super) fn launch_finished(&self) {
+        let mut s = lock(&self.state);
+        if s.awaiting_host() {
+            s.launched = Some(Instant::now());
+        }
     }
 
     /// Typed keys still have a purpose: once a host connects (perhaps started
     /// by hand), the rest would land in its window.
     pub(super) fn awaiting_host(&self) -> bool {
-        let s = lock(&self.state);
-        s.armed && s.peer.is_none()
+        lock(&self.state).awaiting_host()
     }
 
     pub fn instance(&self) -> Result<Uuid, String> {

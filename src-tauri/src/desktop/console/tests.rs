@@ -228,6 +228,9 @@ fn a_launch_that_never_connects_asks_for_a_manual_start() {
     assert!(p.take_launch());
     assert!(!p.take_launch());
     assert_eq!(p.phase(), "waiting");
+    assert!(lock(&p.state).launched.is_none(), "typing must not use the host's startup timeout");
+    p.launch_finished();
+    assert!(lock(&p.state).launched.is_some());
     lock(&p.state).launched = Some(Instant::now() - LAUNCH_TIMEOUT - Duration::from_secs(1));
     assert_eq!(p.phase(), "manual");
     // Mounting again types the command again on the same drive.
@@ -239,8 +242,38 @@ fn a_launch_that_never_connects_asks_for_a_manual_start() {
     let (mut view, _) = host(&p);
     assert!(!p.awaiting_host());
     assert_eq!(p.drive_phase(), "off");
+    p.launch_finished();
+    assert!(lock(&p.state).launched.is_none(), "a late launch completion cannot revive an old timer");
     output(&mut view, b"PS> ");
     assert_eq!(p.phase(), "ready");
+}
+
+#[test]
+fn restarting_during_typing_discards_the_old_input_and_timeout() {
+    let p = Projection::default();
+    p.share().unwrap();
+    {
+        let mut s = lock(&p.state);
+        s.drive = drive::Status::Mounted;
+        s.launch_pending = true;
+    }
+    assert!(p.take_launch());
+    assert!(p.awaiting_host());
+    p.stop();
+    p.share().unwrap();
+    assert!(!p.awaiting_host(), "the next drive has not been accepted");
+    p.launch_finished();
+    assert!(lock(&p.state).launched.is_none());
+    {
+        let mut s = lock(&p.state);
+        s.drive = drive::Status::Mounted;
+        s.launch_pending = true;
+    }
+    assert!(!p.awaiting_host(), "only a fresh Win+R may start the next launch");
+    p.launch_finished();
+    assert!(lock(&p.state).launched.is_none());
+    assert!(p.take_launch());
+    assert!(p.awaiting_host());
 }
 
 #[test]

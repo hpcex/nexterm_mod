@@ -1,15 +1,47 @@
 # Windows PowerShell 5.1, x64. Exercise the actual terminal host with local
 # pipes instead of WTS. No RDP login, network, or remote session is needed.
 [CmdletBinding()]
-param([string]$TraceDirectory)
+param([string]$TraceDirectory, [switch]$CheckLauncher)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../src-tauri')).Path
 $runtime = Join-Path $root 'resources/conpty'
 $script = Join-Path $root 'resources/rdp/nexterm-rdp-console.ps1'
 $tokens = $null
 $errors = $null
-$null = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$errors)
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$errors)
 if ($errors) { throw $errors[0] }
+if ($CheckLauncher) {
+    # Use the production entry point but replace the WTS host with a local
+    # worker. Its parent must exit while the worker still serves the terminal.
+    $launch = $ast.EndBlock.Statements | Where-Object { $_.Extent.Text.StartsWith('if ($Launch)') }
+    if (!$launch) { throw 'Missing launcher' }
+    $dir = Join-Path ([IO.Path]::GetTempPath()) ('Nexterm launch ' + [Guid]::NewGuid().ToString('N'))
+    $null = [IO.Directory]::CreateDirectory($dir)
+    $probe = Join-Path $dir 'test launcher.ps1'
+    $ready = Join-Path $dir 'ready'
+    $release = Join-Path $dir 'release'
+    $worker = $null
+    try {
+        $prefix = [IO.File]::ReadAllText($script).Substring(0, $launch.Extent.EndOffset)
+        [IO.File]::WriteAllText($probe, $prefix + [Environment]::NewLine + @'
+[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'pid'), "$PID")
+[IO.File]::Move((Join-Path $PSScriptRoot 'pid'), (Join-Path $PSScriptRoot 'ready'))
+for ($i = 0; $i -lt 200 -and !(Test-Path (Join-Path $PSScriptRoot 'release')); $i++) { Start-Sleep -Milliseconds 50 }
+'@)
+        $launcher = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden -PassThru -ArgumentList (
+            '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $probe + '" -Launch')
+        if (!$launcher.WaitForExit(10000) -or $launcher.ExitCode -ne 0) { throw 'Launcher did not exit cleanly' }
+        for ($i = 0; $i -lt 100 -and !(Test-Path $ready); $i++) { Start-Sleep -Milliseconds 50 }
+        $worker = Get-Process -Id ([int][IO.File]::ReadAllText($ready))
+        if ($worker.HasExited -or $worker.Id -eq $launcher.Id -or $worker.MainWindowHandle -ne 0) { throw 'Expected a separate background worker' }
+        Write-Host 'Launcher exited while its windowless worker was still running'
+    } finally {
+        [IO.File]::WriteAllText($release, '')
+        if ($worker) { $null = $worker.WaitForExit(3000) }
+        foreach ($file in $probe, $ready, $release, (Join-Path $dir 'pid')) { [IO.File]::Delete($file) }
+        [IO.Directory]::Delete($dir)
+    }
+}
 $code = ($tokens | Where-Object Kind -eq HereStringLiteral).Value
 # Only substitute the channel. The production loader, spawn, resize, reader,
 # 512-byte output messages, input and disposal all run unmodified.

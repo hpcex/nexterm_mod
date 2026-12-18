@@ -4,9 +4,24 @@
 # channel. Nexterm starts it hidden from the remote Run dialog; the terminal
 # itself is in Nexterm, so nothing needs to stay visible in the session.
 [CmdletBinding()]
-param()
+param([switch]$Launch)
 $ErrorActionPreference = 'Stop'
 if ($Host.Name -ne 'ConsoleHost') { throw 'Use Windows PowerShell in its own console window.' }
+
+# Windows Terminal can open its own tab for Run even with -WindowStyle Hidden.
+# Let that process exit before loading ConPTY. Only the -Launch invocation
+# starts a worker; the worker uses the same logon, script and execution policy.
+if ($Launch) {
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = [IO.Path]::Combine($PSHOME, 'powershell.exe')
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.Arguments = '-NoProfile -NonInteractive -File "' + $PSCommandPath + '"'
+    $worker = [Diagnostics.Process]::Start($start)
+    $worker.Dispose()
+    return
+}
+
 if (-not ('Nexterm.DvcConPty' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
