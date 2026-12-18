@@ -62,6 +62,10 @@ export const importFiles = async (files: ImportFile[], options: ImportOptions = 
       const { postmanV3ToCollection } = await import("./postmanV3");
       return { kind: "collection", format, collection: postmanV3ToCollection(files, { preserveScripts: options.preserveScripts }) };
     }
+    case "reqable": {
+      const { reqableToCollection } = await import("./reqable");
+      return { kind: "collection", format, collection: reqableToCollection(single(files)) };
+    }
     case "openapi": {
       const { openApiToCollection } = await import("./openapi");
       return { kind: "collection", format, collection: openApiToCollection(single(files), { groupBy: options.groupBy }) };

@@ -21,7 +21,7 @@ export {
   type SnippetLanguage,
 } from "./snippets";
 
-export type CollectionExportFormat = "postman" | "http" | "opencollection";
+export type CollectionExportFormat = "postman" | "reqable" | "http" | "opencollection";
 
 export interface ExportedFile {
   /** Suggested file name. */
@@ -54,6 +54,11 @@ export const exportCollection = async (
         ],
         warnings,
       };
+    }
+    case "reqable": {
+      const { toReqableCollection } = await import("./reqable");
+      const { collection, warnings } = toReqableCollection(col);
+      return { files: [{ name: `${base}.reqable_collection.json`, text: JSON.stringify(collection, null, 2) }], warnings };
     }
     case "http": {
       const { toHttpFile } = await import("./httpFile");

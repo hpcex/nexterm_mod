@@ -67,7 +67,7 @@ const applyAuth = (auth: Obj | undefined, headers: { name: string; value: string
 };
 
 /** Replaces `:name` path segments with the enabled path parameters. */
-const applyPathParams = (url: string, params: unknown): string => {
+export const applyPathParams = (url: string, params: unknown): string => {
   const values = new Map(enabled(params).filter((p) => p.type === "path").map((p) => [s(p.name), s(p.value)]));
   if (!values.size) return url;
   const q = url.search(/[?#]/);

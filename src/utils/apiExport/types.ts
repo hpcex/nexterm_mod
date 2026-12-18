@@ -38,7 +38,10 @@ export interface PreparedWebSocket {
 }
 
 /** A collection as the importers produce it / as the files hold it. */
-export type CollectionData = Pick<ImportedCollection, "name" | "root" | "items" | "environments">;
+export type CollectionData = Pick<ImportedCollection, "name" | "root" | "items" | "environments"> & {
+  /** Ancestor folder.yml files, through the selected folder, for a scoped export. */
+  ancestors?: Record<string, unknown>[];
+};
 
 export interface HarEntryInput {
   request: PreparedRequest;

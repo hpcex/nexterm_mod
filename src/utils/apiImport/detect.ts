@@ -11,6 +11,7 @@ export type ImportFormat =
   | "websocat"
   | "postman"
   | "postman-v3"
+  | "reqable"
   | "openapi"
   | "insomnia"
   | "bruno"
@@ -36,6 +37,7 @@ const jsonFormat = (doc: unknown): ImportFormat | null => {
   if ((doc._type === "export" && Array.isArray(doc.resources)) || String(doc.type ?? "").startsWith("collection.insomnia.rest/")) return "insomnia";
   if ((typeof doc.openapi === "string" || doc.swagger !== undefined) && isObj(doc.paths)) return "openapi";
   if (isObj(doc.__schema) || (isObj(doc.data) && isObj(doc.data.__schema))) return "graphql";
+  if (doc.type === "collection" && typeof doc.version === "string" && typeof doc.info === "string" && Array.isArray(doc.items)) return "reqable";
   if (typeof doc.opencollection === "string") return "opencollection";
   if (doc.type === "collection" && typeof doc.name === "string" && "version" in doc) return "bruno";
   return null;
