@@ -1,4 +1,5 @@
 import type { ITheme } from "@xterm/xterm";
+import { luminance, normalizeHex } from "../utils/themeCustom";
 import type { ThemeDefinition } from "../types/domain";
 
 export const BUILTIN_THEMES: ThemeDefinition[] = [
@@ -204,6 +205,33 @@ function scheme(
   return { id, name, isLight, guiBg, guiPanel, guiFg, accent, termBg, termFg, cursorLocal, cursorRemote, ansi: ansi as ThemeDefinition["ansi"] };
 }
 
+// JSON is drawn on the GUI canvas even when the terminal uses a different background.
+// Keep ANSI hues, adjusting only colours that have poor contrast on the panel.
+function apiSyntaxColors(theme: ThemeDefinition): Record<string, string> {
+  const background = luminance(theme.guiPanel);
+  const edge = background > 0.179 ? 0 : 255;
+  const readable = (color: string) => {
+    const hex = normalizeHex(color) ?? normalizeHex(theme.guiFg) ?? "#808080";
+    const channels = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    for (let step = 0; step <= 32; step++) {
+      const mixed = "#" + channels.map((v) => Math.round(v + (edge - v) * step / 32).toString(16).padStart(2, "0")).join("");
+      const fg = luminance(mixed);
+      if ((Math.max(fg, background) + 0.05) / (Math.min(fg, background) + 0.05) >= 4.5) return mixed;
+    }
+    return edge ? "#ffffff" : "#000000";
+  };
+  const tone = (i: number) => readable(theme.ansi[i] ?? theme.guiFg);
+  return {
+    "--api-syntax-key": tone(4),
+    "--api-syntax-string": tone(2),
+    "--api-syntax-number": tone(5),
+    "--api-syntax-keyword": tone(3),
+    "--api-syntax-null": tone(1),
+    "--api-syntax-function": tone(6),
+    "--api-syntax-comment": tone(8),
+  };
+}
+
 export function buildThemeCssVars(theme: ThemeDefinition): Record<string, string> {
   const light = theme.isLight;
   // Window backdrop behind the floating panels. Light themes already define guiBg a step
@@ -230,6 +258,7 @@ export function buildThemeCssVars(theme: ThemeDefinition): Record<string, string
     "--accent": theme.accent,
     "--term-bg": theme.termBg,
     "--term-fg": theme.termFg,
+    ...apiSyntaxColors(theme),
     "--term-blue": theme.ansi[12] ?? theme.ansi[4],
     "--term-magenta": theme.ansi[13] ?? theme.ansi[5],
     "--shadow-pop": light

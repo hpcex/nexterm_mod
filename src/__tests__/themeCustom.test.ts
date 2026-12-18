@@ -5,6 +5,7 @@ import {
   backgroundOf,
   cloneTheme,
   isLightColor,
+  luminance,
   normalizeHex,
   themeErrors,
   uniqueThemeName,
@@ -40,6 +41,29 @@ describe("built-in themes", () => {
 });
 
 describe("buildThemeCssVars", () => {
+  it("keeps API token colors readable on light, dark and mixed themes", () => {
+    const colors = new Set<string>();
+    for (const theme of BUILTIN_THEMES) {
+      const bg = luminance(theme.guiPanel);
+      const vars = buildThemeCssVars(theme);
+      colors.add(vars["--api-syntax-string"]);
+      for (const kind of ["key", "string", "number", "keyword", "null", "comment", "function"]) {
+        const color = vars["--api-syntax-" + kind];
+        expect(normalizeHex(color)).toBe(color);
+        const fg = luminance(color);
+        expect((Math.max(bg, fg) + 0.05) / (Math.min(bg, fg) + 0.05), theme.id + " " + kind).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+    expect(colors.size).toBeGreaterThan(10);
+  });
+
+  it("follows a custom palette even when the app accent stays the same", () => {
+    const t = cloneTheme(BUILTIN_THEMES[0], "API", []);
+    t.ansi[2] = "#ffeedd";
+    t.ansi[4] = "#aabbff";
+    expect(buildThemeCssVars(t)).toMatchObject({ "--api-syntax-string": "#ffeedd", "--api-syntax-key": "#aabbff" });
+  });
+
   it("keeps light themes bright on canvas and lets custom themes be pure white", () => {
     const gh = BUILTIN_THEMES.find((t) => t.id === "github-light")!;
     const ghVars = buildThemeCssVars(gh);
