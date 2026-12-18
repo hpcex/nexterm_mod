@@ -4621,7 +4621,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "nexterm"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "aes 0.9.4",
  "alacritty_terminal",
@@ -4698,7 +4698,7 @@ dependencies = [
 
 [[package]]
 name = "nexterm-api"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4754,7 +4754,7 @@ dependencies = [
 
 [[package]]
 name = "nexterm-core"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4784,7 +4784,7 @@ dependencies = [
 
 [[package]]
 name = "nexterm-node"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "clap",
  "dirs 5.0.1",
@@ -4797,7 +4797,7 @@ dependencies = [
 
 [[package]]
 name = "nexterm-node-gui"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "dirs 5.0.1",
  "futures-util",
