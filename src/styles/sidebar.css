@@ -165,7 +165,7 @@
 .dock-ghost {
   padding: 6px 10px;
   color: var(--fg-strong);
-  font-size: 12px;
+  font-size: 13.5px;
   max-width: 220px;
   white-space: nowrap;
   text-overflow: ellipsis;
