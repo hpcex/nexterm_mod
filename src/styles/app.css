@@ -1091,6 +1091,22 @@ textarea {
   letter-spacing: -0.01em;
   margin-bottom: 6px;
 }
+.empty-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.empty-version {
+  font-size: 12px;
+  font-weight: 500;
+  font-family: var(--font-mono);
+  color: var(--fg-muted);
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--bg-hover);
+  border: 1px solid var(--border-subtle);
+  letter-spacing: 0;
+}
 .empty-subtitle {
   max-width: 52ch;
   color: var(--fg-muted);
