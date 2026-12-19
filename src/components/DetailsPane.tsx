@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Download, Eye, FolderOpen, Loader2, PencilLine } from "lucide-react";
 import { loadPreview, type Content } from "./FilePreview";
-import { EntryIcon } from "./FileExplorer";
+import { EntryIcon } from "./FileEntries";
 import { fmtSize, fmtTime, isDirLike, modeString, previewKind, type RemoteEntry } from "../utils/sftpPaths";
 import { typeLabel } from "../utils/fileTypes";
 

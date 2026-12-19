@@ -548,6 +548,70 @@ pub fn object_info(engine: Engine, kind: &str, db: &str, schema: &str, name: &st
     })
 }
 
+/// The tables and views of a database (or one schema of it) with their details, for the
+/// objects tab. Columns `name`, `kind` (`table` / `view`) and, where there are schemas,
+/// `schema`; the others are keys of the information panel (`rows_estimate`, `total_size`, …).
+/// An empty `schema` on PostgreSQL / SQL Server lists every user schema.
+pub fn object_list(engine: Engine, db: &str, schema: &str) -> Option<String> {
+    let lit = |s: &str| string(engine, s);
+    Some(match engine {
+        Engine::Mysql => format!(
+            "SELECT TABLE_NAME AS name, CASE WHEN TABLE_TYPE LIKE '%VIEW%' THEN 'view' ELSE 'table' END AS kind, ENGINE AS engine, \
+             TABLE_ROWS AS rows_estimate, DATA_LENGTH + INDEX_LENGTH AS total_size, DATA_LENGTH AS data_size, INDEX_LENGTH AS index_size, \
+             AUTO_INCREMENT AS auto_increment, CREATE_TIME AS created, UPDATE_TIME AS updated, TABLE_COLLATION AS collation, \
+             CASE WHEN TABLE_TYPE LIKE '%VIEW%' THEN NULL ELSE TABLE_COMMENT END AS comment \
+             FROM information_schema.TABLES WHERE TABLE_SCHEMA = {} ORDER BY TABLE_NAME",
+            lit(db)
+        ),
+        Engine::Postgres => format!(
+            "SELECT c.relname AS name, n.nspname AS schema, CASE WHEN c.relkind IN ('v', 'm') THEN 'view' ELSE 'table' END AS kind, \
+             CASE c.relkind WHEN 'r' THEN 'table' WHEN 'p' THEN 'partitioned table' WHEN 'v' THEN 'view' \
+             WHEN 'm' THEN 'materialized view' WHEN 'f' THEN 'foreign table' ELSE c.relkind::text END AS type, \
+             CASE WHEN c.reltuples < 0 OR c.relkind IN ('v', 'f') THEN NULL ELSE c.reltuples::bigint END AS rows_estimate, \
+             pg_total_relation_size(c.oid) AS total_size, pg_relation_size(c.oid) AS data_size, pg_indexes_size(c.oid) AS index_size, \
+             pg_get_userbyid(c.relowner) AS owner, obj_description(c.oid, 'pg_class') AS comment \
+             FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+             WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND {} ORDER BY n.nspname, c.relname",
+            if schema.is_empty() {
+                "n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\\_%' ESCAPE '\\'".to_string()
+            } else {
+                format!("n.nspname = {}", lit(schema))
+            }
+        ),
+        Engine::Sqlserver => {
+            let d = ident(engine, db);
+            format!(
+                "SELECT o.name AS name, s.name AS schema, CASE WHEN o.type = 'V' THEN 'view' ELSE 'table' END AS kind, \
+                 (SELECT SUM(p.rows) FROM {d}.sys.partitions p WHERE p.object_id = o.object_id AND p.index_id IN (0, 1)) AS rows_estimate, \
+                 (SELECT SUM(CAST(a.total_pages AS bigint)) * 8192 FROM {d}.sys.partitions p JOIN {d}.sys.allocation_units a ON a.container_id = p.partition_id \
+                  WHERE p.object_id = o.object_id) AS total_size, \
+                 o.create_date AS created, o.modify_date AS updated, \
+                 CAST(ep.value AS nvarchar(4000)) AS comment \
+                 FROM {d}.sys.objects o JOIN {d}.sys.schemas s ON s.schema_id = o.schema_id \
+                 LEFT JOIN {d}.sys.extended_properties ep ON ep.major_id = o.object_id AND ep.minor_id = 0 AND ep.name = 'MS_Description' \
+                 WHERE o.type IN ('U', 'V') AND o.is_ms_shipped = 0{} ORDER BY s.name, o.name",
+                if schema.is_empty() { String::new() } else { format!(" AND s.name = {}", lit(schema)) }
+            )
+        }
+        Engine::Sqlite => {
+            let d = ident(engine, db);
+            format!(
+                "SELECT m.name AS name, CASE WHEN m.type = 'view' THEN 'view' ELSE 'table' END AS kind, \
+                 (SELECT COUNT(*) FROM pragma_table_info(m.name, {l})) AS columns, \
+                 (SELECT COUNT(*) FROM {d}.sqlite_master i WHERE i.type = 'index' AND i.tbl_name = m.name) AS indexes \
+                 FROM {d}.sqlite_master m WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY m.name",
+                l = lit(db)
+            )
+        }
+        Engine::Clickhouse => format!(
+            "SELECT name, if(engine LIKE '%View', 'view', 'table') AS kind, engine, total_rows AS rows, total_bytes AS total_size, \
+             metadata_modification_time AS updated FROM system.tables WHERE database = {} ORDER BY name",
+            lit(db)
+        ),
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -588,6 +652,20 @@ mod tests {
         assert!(t.contains(&("rows".into(), rusqlite::types::Value::Integer(2))));
         assert!(t.contains(&("indexes".into(), rusqlite::types::Value::Integer(1))));
         assert!(object_info(Engine::Redis, "database", "0", "", "").is_none());
+    }
+
+    #[test]
+    fn sqlite_object_list_runs() {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT); CREATE INDEX ix ON t (v); CREATE VIEW w AS SELECT id FROM t;").unwrap();
+        let mut st = c.prepare(&object_list(Engine::Sqlite, "main", "").unwrap()).unwrap();
+        let names: Vec<String> = st.column_names().map(|s| s.to_string()).collect();
+        assert_eq!(names, ["name", "kind", "columns", "indexes"]);
+        let rows: Vec<(String, String, i64, i64)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap().map(Result::unwrap).collect();
+        assert_eq!(rows, [("t".into(), "table".into(), 2, 1), ("w".into(), "view".into(), 1, 0)]);
+        assert!(object_list(Engine::Postgres, "d", "").unwrap().contains(r"NOT LIKE 'pg\_%'"));
+        assert!(object_list(Engine::Postgres, "d", "s").unwrap().contains("n.nspname = 's'"));
+        assert!(object_list(Engine::Redis, "0", "").is_none());
     }
 
     #[test]

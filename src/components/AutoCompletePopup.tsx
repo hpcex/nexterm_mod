@@ -1,9 +1,9 @@
 import React, { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { Clock, Hash, SquareTerminal, Zap } from "lucide-react";
+import { Clock, FileTerminal, Hash, SquareTerminal, Zap } from "lucide-react";
 import type { SuggestionState } from "../utils/terminalFeatures";
 
-const ICONS = { history: Clock, quick: Zap, command: SquareTerminal, option: Hash } as const;
+const ICONS = { history: Clock, quick: Zap, command: SquareTerminal, option: Hash, directory: FileTerminal } as const;
 
 /** Suggestion list under the cursor (WindTerm auto completion). It never takes focus. */
 export const AutoCompletePopup: React.FC<{ state: SuggestionState; onPick: (index: number) => void }> = ({ state, onPick }) => {
@@ -28,16 +28,17 @@ export const AutoCompletePopup: React.FC<{ state: SuggestionState; onPick: (inde
     >
       {state.items.map((item, i) => {
         const Icon = ICONS[item.kind];
+        const detail = item.localHistory ? t("autocomplete.localHistory") : item.kind === "directory" ? t("autocomplete.kind.directory") : item.detail;
         return (
           <div
             key={`${item.kind}:${item.label}`}
             className={`ac-item ${i === state.selected ? "selected" : ""}`}
-            title={item.detail || t(`autocomplete.kind.${item.kind}`)}
+            title={detail || t(`autocomplete.kind.${item.kind}`)}
             onClick={() => onPick(i)}
           >
             <Icon size={12} className={`ac-icon ac-${item.kind}`} />
             <span className="ac-label mono">{item.label}</span>
-            {item.detail && <span className="ac-detail">{item.detail}</span>}
+            {detail && <span className="ac-detail">{detail}</span>}
           </div>
         );
       })}

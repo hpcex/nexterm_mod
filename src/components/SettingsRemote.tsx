@@ -53,6 +53,10 @@ export const RemoteSettingsEditor: React.FC<Props> = ({ draft, onChange, saved }
           <input type="checkbox" checked={r.readOnly} onChange={(e) => set({ readOnly: e.target.checked })} />
           <span>{t("remote.readOnly")}</span>
         </label>
+        <label className="checkbox-row">
+          <input type="checkbox" checked={!!r.agentHistory} onChange={(e) => set({ agentHistory: e.target.checked })} />
+          <span>{t("remote.agentHistory")}</span>
+        </label>
       </div>
       <label className="field">
         <span>{t("remote.relayUrl")}</span>

@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { BUILTIN_THEMES } from "../constants/themes";
+import { BUILTIN_THEMES, buildThemeCssVars } from "../constants/themes";
 import {
   backgroundCss,
   backgroundOf,
   cloneTheme,
   isLightColor,
+  luminance,
   normalizeHex,
   themeErrors,
   uniqueThemeName,
@@ -36,6 +37,53 @@ describe("built-in themes", () => {
   });
   it("mark light GUIs as light", () => {
     for (const t of BUILTIN_THEMES) expect(isLightColor(t.guiPanel), t.id).toBe(t.isLight);
+  });
+});
+
+describe("buildThemeCssVars", () => {
+  it("keeps API token colors readable on light, dark and mixed themes", () => {
+    const colors = new Set<string>();
+    for (const theme of BUILTIN_THEMES) {
+      const bg = luminance(theme.guiPanel);
+      const vars = buildThemeCssVars(theme);
+      colors.add(vars["--api-syntax-string"]);
+      for (const kind of ["key", "string", "number", "keyword", "null", "comment", "function"]) {
+        const color = vars["--api-syntax-" + kind];
+        expect(normalizeHex(color)).toBe(color);
+        const fg = luminance(color);
+        expect((Math.max(bg, fg) + 0.05) / (Math.min(bg, fg) + 0.05), theme.id + " " + kind).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+    expect(colors.size).toBeGreaterThan(10);
+  });
+
+  it("follows a custom palette even when the app accent stays the same", () => {
+    const t = cloneTheme(BUILTIN_THEMES[0], "API", []);
+    t.ansi[2] = "#ffeedd";
+    t.ansi[4] = "#aabbff";
+    expect(buildThemeCssVars(t)).toMatchObject({ "--api-syntax-string": "#ffeedd", "--api-syntax-key": "#aabbff" });
+  });
+
+  it("keeps light themes bright on canvas and lets custom themes be pure white", () => {
+    const gh = BUILTIN_THEMES.find((t) => t.id === "github-light")!;
+    const ghVars = buildThemeCssVars(gh);
+    expect(ghVars["--bg-base"]).toBe(gh.guiBg);
+    expect(ghVars["--bg-canvas"]).toBe(gh.guiPanel);
+    expect(ghVars["--bg-surface"]).toBe(gh.guiBg);
+
+    const allWhite = { ...gh, guiBg: "#ffffff", guiPanel: "#ffffff", termBg: "#ffffff" };
+    const whiteVars = buildThemeCssVars(allWhite);
+    expect(whiteVars["--bg-base"]).toBe("#ffffff");
+    expect(whiteVars["--bg-canvas"]).toBe("#ffffff");
+    expect(whiteVars["--bg-surface"]).toBe("#ffffff");
+  });
+
+  it("keeps dark themes recessed on canvas and panel on surface", () => {
+    const dark = BUILTIN_THEMES.find((t) => t.id === "dige-black")!;
+    const darkVars = buildThemeCssVars(dark);
+    expect(darkVars["--bg-base"]).toBe(`color-mix(in srgb, ${dark.guiBg} 60%, #000)`);
+    expect(darkVars["--bg-canvas"]).toBe(darkVars["--bg-base"]);
+    expect(darkVars["--bg-surface"]).toBe(dark.guiPanel);
   });
 });
 

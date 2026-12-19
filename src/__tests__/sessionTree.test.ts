@@ -8,12 +8,24 @@ import {
   groupOptions,
   moveGroupSessions,
   movedGroupPath,
+  remapCollapsedPaths,
   remapGroupPath,
   remapTargets,
   removeGroupSessions,
   removeTargets,
   renamedGroupPath,
 } from "../utils/sessionTree";
+
+describe("collapsed session folders", () => {
+  it("moves the whole subtree and deduplicates folds on merge", () => {
+    expect(remapCollapsedPaths(["A", "A>B", "AA", "C>D"], "A", "C>D")).toEqual(["C>D", "C>D>B", "AA"]);
+  });
+
+  it("lifts descendants without folding the parent when dissolving a folder", () => {
+    expect(remapCollapsedPaths(["A>B", "A>B>C"], "A>B", "A")).toEqual(["A>C"]);
+    expect(remapCollapsedPaths(["A", "A>B"], "A", "")).toEqual(["B"]);
+  });
+});
 
 describe("group options of the session form", () => {
   it("offers every group and its parent folders once", () => {

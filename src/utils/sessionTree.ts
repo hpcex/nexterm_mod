@@ -1,4 +1,4 @@
-import type { SessionConfig, SessionFolderMeta } from "../types/domain";
+import type { SessionConfig, SessionFolderMeta, SessionSections } from "../types/domain";
 
 export interface SessionGroupFolder {
   kind: "folder";
@@ -85,6 +85,66 @@ export function sortSessionTree(
 }
 
 /**
+ * Saved session ids ranked by use, for the sidebar's "Recent" (last use) and "Frequent" (use
+ * count) sections. Ids missing from `sessions` (deleted ones) are dropped, as are entries whose
+ * ranking metric is 0. Ties fall back to the other metric, then to the session's place in
+ * `sessions`. `min` is the lowest use count kept (ignored for "recent", which only needs one).
+ */
+export function rankSessionsByUse(
+  sessions: Pick<SessionConfig, "id">[],
+  usage: SessionUsage = {},
+  mode: "recent" | "frequent" = "frequent",
+  limit = 5,
+  min = 1
+): string[] {
+  const index = new Map(sessions.map((s, i) => [s.id, i]));
+  const primary = (u: { count: number; lastUsed: number }) => (mode === "recent" ? u.lastUsed : u.count);
+  const secondary = (u: { count: number; lastUsed: number }) => (mode === "recent" ? u.count : u.lastUsed);
+  return Object.entries(usage)
+    .filter(([id, u]) => index.has(id) && primary(u) > 0 && (mode === "recent" || u.count >= min))
+    .sort((a, b) => {
+      const d = primary(b[1]) - primary(a[1]);
+      if (d !== 0) return d;
+      const d2 = secondary(b[1]) - secondary(a[1]);
+      if (d2 !== 0) return d2;
+      return (index.get(a[0]) ?? 0) - (index.get(b[0]) ?? 0);
+    })
+    .slice(0, limit)
+    .map(([id]) => id);
+}
+
+/** Manual choices take precedence. Fill remaining places with sessions opened at least twice. */
+export function frequentSessions<T extends Pick<SessionConfig, "id">>(
+  sessions: T[],
+  usage: SessionUsage,
+  sections: SessionSections
+) {
+  const byId = new Map(sessions.map((s) => [s.id, s]));
+  const pinned = new Set(Array.isArray(sections.pinned) ? sections.pinned : []);
+  const excluded = new Set(Array.isArray(sections.excluded) ? sections.excluded : []);
+  const rows: T[] = [];
+  for (const id of pinned) {
+    const session = byId.get(id);
+    if (session) rows.push(session);
+  }
+  if (rows.length < 5) {
+    const candidates = sessions.filter((s) => !pinned.has(s.id) && !excluded.has(s.id));
+    for (const id of rankSessionsByUse(candidates, usage, "frequent", 5 - rows.length, 2)) {
+      rows.push(byId.get(id)!);
+    }
+  }
+  return { rows, pinned };
+}
+
+export function setSessionFrequent(sections: SessionSections, id: string, add: boolean): SessionSections {
+  const pinned = (Array.isArray(sections.pinned) ? sections.pinned : []).filter((key) => key !== id);
+  const excluded = (Array.isArray(sections.excluded) ? sections.excluded : []).filter((key) => key !== id);
+  if (add) pinned.unshift(id);
+  else excluded.push(id);
+  return { ...sections, pinned, excluded };
+}
+
+/**
  * Build WindTerm-compatible hierarchical folder tree where `session.group` uses `>` as path separator
  * (e.g. `"Production>CN-East>Gateways"`). Folders the user created (`folders[path].keep`) show
  * even when empty, unless filtering.
@@ -99,7 +159,7 @@ export function buildSessionTree(
   const q = filterQuery.trim().toLowerCase();
   const filtered = q
     ? sessions.filter((s) => {
-        const hay = `${s.label} ${s.group} ${s.host} ${s.username} ${s.protocol}`.toLowerCase();
+        const hay = `${s.label} ${s.group} ${s.host} ${s.username} ${s.protocol} ${s.notes ?? ""}`.toLowerCase();
         return hay.includes(q);
       })
     : sessions;
@@ -200,6 +260,12 @@ export function remapGroupPath(group: string | undefined, from: string, to: stri
   if (!isInGroupPath(g, f)) return group ?? "";
   const rest = g.slice(f.length + 1);
   return [normalizeGroupPath(to), rest].filter(Boolean).join(">");
+}
+
+/** Keep collapsed descendants with a moved folder. Dissolving it leaves its parent unchanged. */
+export function remapCollapsedPaths(paths: string[], from: string, to: string): string[] {
+  const retained = to === parentGroup(from) ? paths.filter((path) => path !== from) : paths;
+  return [...new Set(retained.map((path) => remapGroupPath(path, from, to)))];
 }
 
 /** Why a new group name can't be used, or null. */

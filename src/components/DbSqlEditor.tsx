@@ -12,6 +12,7 @@ import { json } from "@codemirror/lang-json";
 import { tags } from "@lezer/highlight";
 import { changeCase, runText, type CaseMode, type Range, type RunMode } from "../utils/dbEditorRun";
 import { backend } from "../services/backend";
+import { sqlQuerySupport, type SqlQuery } from "./dbSqlQuery";
 
 export type EditorLanguage = "mysql" | "mariadb" | "postgres" | "sqlite" | "sqlserver" | "clickhouse" | "sql" | "json" | "mongo";
 
@@ -81,10 +82,10 @@ const highlight = HighlightStyle.define([
 
 const theme = EditorView.theme({
   // --db-editor-bg / --db-gutter-bg / --db-selection-bg are only set under a terminal background image (db.css).
-  "&": { height: "100%", fontSize: "13px", backgroundColor: "var(--db-editor-bg, var(--bg-base))", color: "var(--fg-primary)" },
+  "&": { height: "100%", fontSize: "13px", backgroundColor: "var(--db-editor-bg, var(--bg-canvas))", color: "var(--fg-primary)" },
   ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: "1.5" },
   ".cm-content": { caretColor: "var(--fg-strong)" },
-  ".cm-gutters": { backgroundColor: "var(--db-gutter-bg, var(--bg-panel))", color: "var(--fg-muted)", borderRight: "1px solid var(--border-subtle)" },
+  ".cm-gutters": { backgroundColor: "var(--db-gutter-bg, var(--bg-surface))", color: "var(--fg-muted)", borderRight: "1px solid var(--border-subtle)" },
   ".cm-activeLine": { backgroundColor: "var(--bg-hover)" },
   ".cm-activeLineGutter": { backgroundColor: "var(--bg-hover)" },
   "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": { backgroundColor: "var(--db-selection-bg, var(--bg-selected)) !important" },
@@ -121,12 +122,13 @@ interface DbSqlEditorProps {
   value: string;
   onChange: (text: string) => void;
   language: EditorLanguage;
-  /** Completion namespace (`utils/dbDialect.completionSchema`). */
-  schema?: Record<string, unknown>;
-  defaultSchema?: string;
+  schema?: { collections?: string[] };
+  query?: SqlQuery;
   placeholder?: string;
   /** Ctrl+Enter (statement), Ctrl+\ (line), Ctrl+Shift+\ (to cursor), F5 / Ctrl+Shift+Enter (all). */
   onRun?: (mode: RunMode) => void;
+  /** Alt+Enter: the selection or the statement at the cursor, its results in new tabs. */
+  onRunNewTab?: () => void;
   /** Ctrl+Shift+E. */
   onExplain?: () => void;
   onFormat?: () => void;
@@ -144,21 +146,21 @@ interface DbSqlEditorProps {
 
 /** A CodeMirror 6 editor for SQL or JSON. */
 export const DbSqlEditor: React.FC<DbSqlEditorProps> = ({
-  value, onChange, language, schema, defaultSchema, placeholder, onRun, onExplain, onFormat, onOpenFile, onSaveFile, onContextMenu, handle, readOnly, mark, autoFocus,
+  value, onChange, language, schema, query, placeholder, onRun, onExplain, onFormat, onOpenFile, onSaveFile, onRunNewTab, onContextMenu, handle, readOnly, mark, autoFocus,
 }) => {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const langSlot = useRef(new Compartment());
   const roSlot = useRef(new Compartment());
-  const cb = useRef({ onChange, onRun, onExplain, onFormat, onOpenFile, onSaveFile, onContextMenu });
-  cb.current = { onChange, onRun, onExplain, onFormat, onOpenFile, onSaveFile, onContextMenu };
+  const cb = useRef({ onChange, onRun, onRunNewTab, onExplain, onFormat, onOpenFile, onSaveFile, onContextMenu });
+  cb.current = { onChange, onRun, onRunNewTab, onExplain, onFormat, onOpenFile, onSaveFile, onContextMenu };
 
   const langExtension = (): Extension =>
     language === "json"
       ? json()
       : language === "mongo"
-        ? [javascript(), javascriptLanguage.data.of({ autocomplete: mongoCompletion(((schema as { collections?: string[] } | undefined)?.collections) ?? []) })]
-        : sql({ dialect: dialect(language), schema: schema as never, defaultSchema, upperCaseKeywords: true });
+        ? [javascript(), javascriptLanguage.data.of({ autocomplete: mongoCompletion(schema?.collections ?? []) })]
+        : [sql({ dialect: dialect(language), upperCaseKeywords: true }), query ? sqlQuerySupport(dialect(language), query) : []];
 
   useEffect(() => {
     if (!host.current) return;
@@ -167,7 +169,7 @@ export const DbSqlEditor: React.FC<DbSqlEditorProps> = ({
       cb.current.onRun(mode);
       return true;
     };
-    const call = (name: "onExplain" | "onFormat" | "onOpenFile" | "onSaveFile") => () => {
+    const call = (name: "onRunNewTab" | "onExplain" | "onFormat" | "onOpenFile" | "onSaveFile") => () => {
       const f = cb.current[name];
       if (!f) return false;
       f();
@@ -189,6 +191,7 @@ export const DbSqlEditor: React.FC<DbSqlEditorProps> = ({
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
         keymap.of([
           { key: "Mod-Enter", run: run("statement") },
+          { key: "Alt-Enter", run: call("onRunNewTab"), preventDefault: true },
           { key: "Mod-\\", run: run("line"), preventDefault: true },
           { key: "Shift-Mod-\\", run: run("toCursor"), preventDefault: true },
           { key: "F5", run: run("all") },
@@ -247,7 +250,7 @@ export const DbSqlEditor: React.FC<DbSqlEditorProps> = ({
   useEffect(() => {
     view.current?.dispatch({ effects: langSlot.current.reconfigure(langExtension()) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [language, schema, defaultSchema]);
+  }, [language, schema, query]);
 
   useEffect(() => {
     view.current?.dispatch({ effects: roSlot.current.reconfigure(EditorState.readOnly.of(Boolean(readOnly))) });

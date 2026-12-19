@@ -1,8 +1,13 @@
-import React, { useCallback, useEffect, useState } from "react";
+import { DockHeader } from "./sidebar/DockHeader";
+import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowRightLeft, Copy, Play, Save, Square, X } from "lucide-react";
+import { Copy, Play, Save, Square } from "lucide-react";
 import { backend, isTauriRuntime, type TunnelStatus } from "../services/backend";
+import { apiLinks, type ApiSshForward } from "../services/apiLinks";
 import type { TunnelConfig } from "../types/domain";
+import { apiRouteOf, type ServiceLinks } from "../services/serviceLinks";
+import { httpUrlFor } from "../utils/serviceGuess";
+import { useContextMenu } from "./ContextMenu";
 
 /** A connected SSH tab the panel can forward through. */
 export interface ForwardTarget {
@@ -43,12 +48,17 @@ function describe(c: TunnelConfig, boundPort?: number): { from: string; to: stri
 export const PortForwardPanel: React.FC<{
   targets: ForwardTarget[];
   preferredPaneId: string | null;
-  onClose: () => void;
   onSaveRule: (sessionId: string, rule: TunnelConfig) => void;
-}> = ({ targets, preferredPaneId, onClose, onSaveRule }) => {
+  visible?: boolean;
+  /** "Debug API through this session" on local forwards. */
+  links?: ServiceLinks;
+}> = ({ targets, preferredPaneId, onSaveRule, visible = true, links }) => {
   const { t } = useTranslation();
+  const openMenu = useContextMenu();
   const [paneId, setPaneId] = useState<string | null>(null);
   const [running, setRunning] = useState<TunnelStatus[]>([]);
+  /** "Open in browser" forwards of API panes whose route goes through this session. */
+  const [apiForwards, setApiForwards] = useState<ApiSshForward[]>([]);
   const [draft, setDraft] = useState<TunnelConfig>(EMPTY_RULE);
   const [saveToSession, setSaveToSession] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -64,24 +74,34 @@ export const PortForwardPanel: React.FC<{
 
   const target = targets.find((x) => x.paneId === paneId) ?? null;
 
-  const refresh = useCallback(async () => {
-    if (!paneId) {
-      setRunning([]);
-      return;
-    }
-    try {
-      setRunning(await backend.tunnelList(paneId));
-    } catch {
-      setRunning([]);
-    }
-  }, [paneId]);
-
   useEffect(() => {
     setError(null);
+    setRunning([]);
+    setApiForwards([]);
+  }, [paneId]);
+
+  const sessionId = target?.sessionId;
+  const refreshApi = async (alive = () => true) => {
+    if (!paneId) return;
+    const api = await apiLinks.forwardsViaSsh(paneId, sessionId).catch(() => []);
+    if (alive()) setApiForwards(api);
+  };
+  useEffect(() => {
+    if (!visible || !paneId) return;
+    let alive = true;
+    const refresh = async () => {
+      const list = await backend.tunnelList(paneId).catch(() => []);
+      if (alive) setRunning(list);
+      await refreshApi(() => alive);
+    };
     void refresh();
     const timer = window.setInterval(() => void refresh(), 2000);
-    return () => window.clearInterval(timer);
-  }, [refresh]);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, paneId, sessionId]);
 
   const start = async (rule: TunnelConfig, save: boolean) => {
     if (!paneId || !target) return;
@@ -108,17 +128,24 @@ export const PortForwardPanel: React.FC<{
   };
 
   const savedIdle = target ? target.saved.filter((s) => !running.some((r) => sameRule(r.config, s))) : [];
+
+  /**
+   * A local forward's menu: debug the target's API through the session itself, not through the
+   * local port, so the request's Host is the target's.
+   */
+  const ruleMenu = (e: React.MouseEvent, rule: TunnelConfig) => {
+    if (!links || !paneId || rule.kind !== "local" || !rule.targetHost.trim() || !rule.targetPort) return;
+    e.preventDefault();
+    // Through the session, or the pane itself when its session is not saved.
+    const via = apiRouteOf(links.paneVia(paneId));
+    if (!via) return;
+    openMenu(e, [{ label: t("apiLink.debugApiVia"), onClick: () => links.openApiDraft({ url: httpUrlFor(rule.targetHost.trim(), rule.targetPort) }, via) }]);
+  };
   const set = (patch: Partial<TunnelConfig>) => setDraft((d) => ({ ...d, ...patch }));
 
   return (
     <aside className="side-panel forward-panel">
-      <div className="side-panel-header">
-        <ArrowRightLeft size={14} />
-        <span>{t("forward.title")}</span>
-        <button type="button" className="icon-btn-xs" onClick={onClose} title={t("forward.close")}>
-          <X size={13} />
-        </button>
-      </div>
+      <DockHeader />
 
       {targets.length === 0 ? (
         <div className="side-panel-empty">{isTauriRuntime() ? t("forward.noSsh") : t("forward.preview")}</div>
@@ -141,7 +168,7 @@ export const PortForwardPanel: React.FC<{
             const d = describe(r.config, r.boundPort);
             const saved = target?.saved.some((s) => sameRule(s, { ...r.config, listenPort: r.boundPort })) ?? false;
             return (
-              <div key={r.id} className="fwd-row">
+              <div key={r.id} className="fwd-row" onContextMenu={(e) => ruleMenu(e, r.config)}>
                 <span className={`fwd-kind fwd-${r.config.kind}`}>{r.config.kind[0].toUpperCase()}</span>
                 <div className="fwd-text">
                   <span className="mono">{d.from}</span>
@@ -178,13 +205,45 @@ export const PortForwardPanel: React.FC<{
             );
           })}
 
+          {apiForwards.length > 0 && (
+            <>
+              <h4 className="section-heading">{t("apiLinks.forward.fromApi")}</h4>
+              {apiForwards.map((f) => (
+                <div key={f.id} className="fwd-row" title={t("apiLinks.forward.fromApiTip", { name: f.source ?? "" })}>
+                  <span className="fwd-kind fwd-api">A</span>
+                  <div className="fwd-text">
+                    <span className="mono">127.0.0.1:{f.localPort}</span>
+                    <span className="muted">→ {f.target}</span>
+                    {f.source && <span className="fwd-source">{f.source}</span>}
+                  </div>
+                  <button type="button" className="icon-btn-xs" title={t("forward.copyAddr")} onClick={() => void backend.writeClipboard(`127.0.0.1:${f.localPort}`)}>
+                    <Copy size={11} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn-xs danger-hover"
+                    title={t("forward.stop")}
+                    onClick={() =>
+                      void apiLinks
+                        .forwardStop(f.id)
+                        .catch(() => undefined)
+                        .then(() => refreshApi())
+                    }
+                  >
+                    <Square size={11} />
+                  </button>
+                </div>
+              ))}
+            </>
+          )}
+
           {savedIdle.length > 0 && (
             <>
               <h4 className="section-heading">{t("forward.saved")}</h4>
               {savedIdle.map((s, i) => {
                 const d = describe(s);
                 return (
-                  <div key={i} className="fwd-row idle">
+                  <div key={i} className="fwd-row idle" onContextMenu={(e) => ruleMenu(e, s)}>
                     <span className={`fwd-kind fwd-${s.kind}`}>{s.kind[0].toUpperCase()}</span>
                     <div className="fwd-text">
                       <span className="mono">{d.from}</span>

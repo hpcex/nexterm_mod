@@ -173,6 +173,64 @@ pub async fn db_object_info(ctx: State<'_, AppContext>, instance_id: String, pat
     }
 }
 
+/// Rows of a catalog query as objects keyed by lower-case column name (empty values left out).
+fn object_rows(set: &ResultSet) -> Vec<serde_json::Map<String, Value>> {
+    let names: Vec<String> = set.columns.iter().map(|c| c.name.to_lowercase()).collect();
+    set.rows
+        .iter()
+        .map(|row| names.iter().zip(row).filter(|(_, v)| !v.is_null() && v.as_str() != Some("")).map(|(k, v)| (k.clone(), v.clone())).collect())
+        .collect()
+}
+
+/// Every table / view (collection) of a database, or of one schema, with its details: what
+/// the objects tab lists when a database or schema is selected in the tree. Each object has
+/// `name`, `kind` and, with schemas, `schema`; the rest are keys of the information panel.
+#[tauri::command]
+pub async fn db_object_list(ctx: State<'_, AppContext>, instance_id: String, database: String, schema: String) -> R<Vec<serde_json::Map<String, Value>>> {
+    use futures_util::StreamExt;
+    let p = pane(&ctx, &instance_id)?;
+    let engine = p.engine();
+    match engine {
+        Engine::Redis => Ok(Vec::new()),
+        Engine::Mongodb => {
+            let client = p.mongo.as_ref().ok_or("未连接")?.clone();
+            let list = mongo::collections(&client, &database).await.map_err(err)?;
+            let handle = client.database(&database);
+            let stats = futures_util::stream::iter(list)
+                .map(|node| {
+                    let handle = handle.clone();
+                    async move {
+                        let mut row = serde_json::Map::new();
+                        row.insert("name".into(), Value::String(node.name.clone()));
+                        row.insert("kind".into(), Value::String(node.kind.to_string()));
+                        if node.kind == "collection" {
+                            // A collection the user may not read the stats of still gets listed.
+                            if let Ok(reply) = handle.run_command(mongodb::bson::doc! {"collStats": node.name.as_str()}).await {
+                                for (k, name) in MONGO_COLL_INFO {
+                                    if let Some(v) = reply.get(*k) {
+                                        row.insert((*name).into(), mongo::plain(v));
+                                    }
+                                }
+                            }
+                        }
+                        row
+                    }
+                })
+                .buffered(8)
+                .collect::<Vec<_>>()
+                .await;
+            Ok(stats)
+        }
+        _ => {
+            let Some(sql) = dialect::object_list(engine, &database, &schema) else { return Ok(Vec::new()) };
+            let meta = if engine == Engine::Postgres { database.clone() } else { String::new() };
+            let mut g = p.conn("meta", &meta).await.map_err(err)?;
+            let set = g.conn().query(&sql).await.map_err(err)?;
+            Ok(object_rows(&set))
+        }
+    }
+}
+
 fn meta_db(p: &PaneDb, t: &TableRef) -> String {
     if p.engine() == Engine::Postgres { t.database.clone() } else { String::new() }
 }

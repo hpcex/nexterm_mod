@@ -107,6 +107,19 @@ pub struct TauriSink {
     pub app: AppHandle,
 }
 
+/// Register the same trust prompt for operations without a terminal pane.
+pub(crate) fn request_host_key(app: &AppHandle, instance_id: &str, prompt: HostKeyPrompt) -> (String, oneshot::Receiver<HostKeyDecision>) {
+    let (tx, rx) = oneshot::channel();
+    let request_id = uuid::Uuid::new_v4().to_string();
+    lock(pending_host_keys()).insert(request_id.clone(), tx);
+    crate::remote::host_key_prompt(instance_id, &request_id, &prompt);
+    let mut payload = serde_json::to_value(&prompt).unwrap_or_default();
+    payload["requestId"] = request_id.clone().into();
+    payload["instanceId"] = instance_id.into();
+    let _ = app.emit("host-key-prompt", payload);
+    (request_id, rx)
+}
+
 impl TerminalSink for TauriSink {
     fn emit_output(&self, instance_id: &str, data: &[u8]) {
         crate::output::push(instance_id, data);
@@ -122,15 +135,7 @@ impl TerminalSink for TauriSink {
     }
 
     fn confirm_host_key(&self, instance_id: &str, prompt: HostKeyPrompt) -> oneshot::Receiver<HostKeyDecision> {
-        let (tx, rx) = oneshot::channel();
-        let request_id = uuid::Uuid::new_v4().to_string();
-        lock(pending_host_keys()).insert(request_id.clone(), tx);
-        crate::remote::host_key_prompt(instance_id, &request_id, &prompt);
-        let mut payload = serde_json::to_value(&prompt).unwrap_or_default();
-        payload["requestId"] = request_id.into();
-        payload["instanceId"] = instance_id.into();
-        let _ = self.app.emit("host-key-prompt", payload);
-        rx
+        request_host_key(&self.app, instance_id, prompt).1
     }
 
     fn emit_event(&self, name: &str, payload: serde_json::Value) {
@@ -171,6 +176,8 @@ impl ZState {
 /// Per-connection output path: drops output after disconnect, diverts ZModem
 /// transfers, converts the remote charset to UTF-8, and writes the session log.
 struct ScopedSink {
+    /// A PowerShell tab of an RDP pane (`desktop::console`).
+    linked_rdp: bool,
     inner: Arc<dyn TerminalSink>,
     cancelled: Arc<AtomicBool>,
     log: SharedLog,
@@ -257,7 +264,7 @@ impl ScopedSink {
             return;
         }
         let decoded;
-        let data = {
+        let shown = {
             let mut codec = lock(&self.codec);
             if codec.is_passthrough() {
                 data
@@ -266,16 +273,15 @@ impl ScopedSink {
                 &decoded[..]
             }
         };
-        self.emit_text(instance_id, data, data);
+        self.emit_text(instance_id, shown, data, shown);
     }
 
-    /// UTF-8 output to the pane; `log` is what the session log gets (they differ for
-    /// the hex dump, whose partly filled row is redrawn on screen but logged once full).
-    fn emit_text(&self, instance_id: &str, screen: &[u8], log: &[u8]) {
-        if !log.is_empty() {
-            if let Some(file) = lock(&self.log).as_mut() {
-                file.write(log);
-            }
+    /// UTF-8 output to the pane. The session log gets `received` (raw logs: the bytes in
+    /// the session's own charset) or `text` (transcripts: UTF-8; for the hex dump only the
+    /// completed rows, the partly filled one is redrawn on screen but logged once full).
+    fn emit_text(&self, instance_id: &str, screen: &[u8], received: &[u8], text: &[u8]) {
+        if let Some(file) = lock(&self.log).as_mut() {
+            file.write_output(received, text);
         }
         if screen.is_empty() {
             return;
@@ -370,6 +376,10 @@ impl TerminalSink for ScopedSink {
 
     fn emit_state(&self, instance_id: &str, status: &str, message: Option<String>) {
         if !self.cancelled.load(Ordering::Acquire) {
+            // A linked tab never comes back by itself: drop an agent's control with it.
+            if self.linked_rdp && matches!(status, "disconnected" | "error") {
+                crate::mcp::forget(instance_id);
+            }
             *lock(&self.status) = status.to_string();
             self.inner.emit_state(instance_id, status, message);
         }
@@ -392,7 +402,7 @@ impl ScopedSink {
         }
         if let Some(dump) = &self.binary {
             let out = lock(dump).feed(data, self.cols.load(Ordering::Relaxed));
-            self.emit_text(instance_id, &out.screen, &out.log);
+            self.emit_text(instance_id, &out.screen, data, &out.log);
             return;
         }
         if !self.zmodem_enabled {
@@ -439,6 +449,7 @@ impl ScopedSink {
 pub type SshSlot = Arc<Mutex<Option<SshLink>>>;
 
 struct ActiveEntry {
+    rdp_link: Option<crate::desktop::RdpTerminalLink>,
     control: RuntimeControl,
     cancelled: Arc<AtomicBool>,
     log: SharedLog,
@@ -446,19 +457,25 @@ struct ActiveEntry {
     ssh: SshSlot,
     /// The device of an ADB pane (file browser, monitor, mirror, logcat).
     adb: crate::adb::AdbSlot,
+    /// The session the pane was opened from (its ID): `via` finds connected SSH panes by it.
+    session_id: String,
+    node_files: crate::files::node::Slot,
     /// Session name, protocol ("ssh", "powershell" ...) and target ("me@host:22"), for the
     /// MCP pane list.
     label: String,
     protocol: String,
+    on_node: bool,
     target: String,
 }
 
 /// A pane's connection as the MCP tools see it.
 #[derive(Debug, Clone)]
 pub struct PaneRuntime {
+    pub rdp_link: Option<crate::desktop::RdpTerminalLink>,
     /// Session name ("一楼服务器", "Windows PowerShell").
     pub label: String,
     pub protocol: String,
+    pub on_node: bool,
     pub target: String,
     pub status: String,
     /// The shell reports commands (OSC 133): `run_command` knows when they end.
@@ -490,6 +507,28 @@ impl ConnectionManager {
         sink: Arc<dyn TerminalSink>,
         reuse_from: Option<&str>,
     ) -> Result<()> {
+        self.connect_with_parent(instance_id, config, cols, rows, sink, reuse_from, None)
+    }
+
+    /// `parent`: a PowerShell tab of an RDP pane instead of a new connection.
+    #[allow(clippy::too_many_arguments)]
+    pub fn connect_with_parent(
+        &self,
+        instance_id: String,
+        config: SessionConfig,
+        cols: u16,
+        rows: u16,
+        sink: Arc<dyn TerminalSink>,
+        reuse_from: Option<&str>,
+        parent: Option<crate::desktop::RdpParent>,
+    ) -> Result<()> {
+        match &parent {
+            Some(parent) => parent.link.validate(&config).map_err(anyhow::Error::msg)?,
+            None if config.id.starts_with(crate::desktop::RDP_CONSOLE_PREFIX) => {
+                anyhow::bail!("RDP 已断开，请在远程桌面中重新关联 PowerShell")
+            }
+            None => {}
+        }
         if config.protocol.is_desktop() {
             anyhow::bail!("RDP / VNC 会话是远程桌面窗格，不经过终端连接");
         }
@@ -509,11 +548,13 @@ impl ConnectionManager {
         };
         self.disconnect(&instance_id);
         let ssh_slot: SshSlot = Arc::default();
+        let node_files: crate::files::node::Slot = Arc::default();
         let adb_slot: crate::adb::AdbSlot = Arc::default();
 
         let cancelled = Arc::new(AtomicBool::new(false));
         let binary = config.binary_data();
         let scoped = Arc::new(ScopedSink {
+            linked_rdp: parent.is_some(),
             inner: sink,
             cancelled: Arc::clone(&cancelled),
             log: Arc::clone(&log),
@@ -544,6 +585,8 @@ impl ConnectionManager {
             .and_then(|v| v.as_str().map(str::to_string))
             .unwrap_or_default();
         let label = config.label.clone();
+        let session_id = config.id.clone();
+        let on_node = config.node.as_deref().is_some_and(|n| !n.trim().is_empty());
         let target = match config.protocol {
             ProtocolType::Ssh | ProtocolType::Telnet | ProtocolType::Tcp => {
                 let user = if config.username.is_empty() { String::new() } else { format!("{}@", config.username) };
@@ -553,6 +596,13 @@ impl ConnectionManager {
         };
         let scoped_sink: Arc<dyn TerminalSink> = scoped.clone();
 
+        if let Some(parent) = parent {
+            let rdp_link = Some(parent.link.clone());
+            let control = crate::desktop::console::attach(parent, instance_id.clone(), scoped_sink, cols, rows).map_err(anyhow::Error::msg)?;
+            lock(&self.sessions)
+                .insert(instance_id, ActiveEntry { rdp_link, control, cancelled, log, sink: scoped, ssh: ssh_slot, adb: adb_slot, node_files, session_id, label, protocol, on_node, target });
+            return Ok(());
+        }
         let control = match config.protocol {
             ProtocolType::Ssh => spawn_ssh_session(
                 instance_id.clone(),
@@ -585,11 +635,12 @@ impl ConnectionManager {
             | ProtocolType::Vnc
             | ProtocolType::Database
             | ProtocolType::Files
-                if config.node.as_deref().is_some_and(|n| !n.trim().is_empty())
-                    && !matches!(config.protocol, ProtocolType::Rdp | ProtocolType::Vnc | ProtocolType::Database | ProtocolType::Files) =>
+            | ProtocolType::Api
+                if on_node
+                    && !matches!(config.protocol, ProtocolType::Rdp | ProtocolType::Vnc | ProtocolType::Database | ProtocolType::Files | ProtocolType::Api) =>
             {
                 // The serial port / the shell is on the node's machine.
-                crate::node_session::spawn_node_session(instance_id.clone(), config, cols, rows, Arc::clone(&scoped_sink))
+                crate::node_session::spawn_node_session(instance_id.clone(), config, cols, rows, Arc::clone(&scoped_sink), Arc::clone(&node_files))
             }
             ProtocolType::Powershell
             | ProtocolType::Cmd
@@ -600,7 +651,8 @@ impl ConnectionManager {
             | ProtocolType::Rdp
             | ProtocolType::Vnc
             | ProtocolType::Database
-            | ProtocolType::Files => {
+            | ProtocolType::Files
+            | ProtocolType::Api => {
                 let is_serial = config.protocol == ProtocolType::Serial;
                 let spawned = if is_serial {
                     spawn_serial_session(instance_id.clone(), config, Arc::clone(&scoped_sink))
@@ -617,21 +669,25 @@ impl ConnectionManager {
                             msg
                         );
                         // Straight to the pane: not hex-dumped, not charset-decoded.
-                        scoped.emit_text(&instance_id, banner.as_bytes(), banner.as_bytes());
+                        scoped.emit_text(&instance_id, banner.as_bytes(), banner.as_bytes(), banner.as_bytes());
                         scoped_sink.emit_state(&instance_id, "error", Some(msg));
                         // Keep a placeholder entry so a started log survives the retry.
                         let (dead_tx, _) = std_mpsc::channel::<ControlMsg>();
                         lock(&self.sessions).insert(
                             instance_id,
                             ActiveEntry {
+                                rdp_link: None,
                                 control: RuntimeControl::Sync(dead_tx),
                                 cancelled,
                                 log,
                                 sink: scoped,
                                 ssh: ssh_slot,
                                 adb: adb_slot,
+                                session_id,
+                                node_files,
                                 label,
                                 protocol,
+                                on_node,
                                 target,
                             },
                         );
@@ -645,7 +701,7 @@ impl ConnectionManager {
             spawn_anti_idle(anti_idle, Arc::clone(&scoped), control.clone(), Arc::clone(&cancelled));
         }
         lock(&self.sessions)
-            .insert(instance_id, ActiveEntry { control, cancelled, log, sink: scoped, ssh: ssh_slot, adb: adb_slot, label, protocol, target });
+            .insert(instance_id, ActiveEntry { rdp_link: None, control, cancelled, log, sink: scoped, ssh: ssh_slot, adb: adb_slot, node_files, session_id, label, protocol, on_node, target });
         Ok(())
     }
 
@@ -663,7 +719,7 @@ impl ConnectionManager {
     pub fn broadcast_write(&self, instance_ids: &[String], data: &[u8]) -> Result<()> {
         let map = lock(&self.sessions);
         for id in instance_ids {
-            if let Some(entry) = map.get(id) {
+            if let Some(entry) = map.get(id).filter(|e| e.rdp_link.is_none()) {
                 Self::write_entry(entry, data);
             }
         }
@@ -700,8 +756,10 @@ impl ConnectionManager {
         };
         let status = lock(&entry.sink.status).clone();
         Some(PaneRuntime {
+            rdp_link: entry.rdp_link.clone(),
             label: entry.label.clone(),
             protocol: entry.protocol.clone(),
+            on_node: entry.on_node,
             target: entry.target.clone(),
             status,
             shell_integration,
@@ -749,6 +807,9 @@ impl ConnectionManager {
     pub fn inject_shell_integration(&self, instance_id: &str) -> Result<oneshot::Receiver<InjectOutcome>> {
         let map = lock(&self.sessions);
         let entry = map.get(instance_id).ok_or_else(|| anyhow::anyhow!("该窗格没有活动的连接"))?;
+        if entry.rdp_link.is_some() {
+            anyhow::bail!("RDP 关联终端使用自己的提示符集成");
+        }
         if entry.sink.transfer_busy() {
             anyhow::bail!("正在传输文件");
         }
@@ -789,6 +850,25 @@ impl ConnectionManager {
             .ok_or_else(|| anyhow::anyhow!("该窗格没有活动的连接"))?;
         let link = lock(&entry.ssh).clone();
         link.ok_or_else(|| anyhow::anyhow!("该窗格不是已连接的 SSH 会话"))
+    }
+
+    /// A pane where the saved session `session_id` is connected over SSH: its name and
+    /// connection (`via.rs` borrows it). Any of them when the session is open in several.
+    pub fn ssh_of_session(&self, session_id: &str) -> Option<(String, SshLink)> {
+        let map = lock(&self.sessions);
+        let mut panes: Vec<(&String, &ActiveEntry)> =
+            map.iter().filter(|(_, e)| e.session_id == session_id && e.protocol == "ssh").collect();
+        // The same pane every time, while it lasts.
+        panes.sort_by(|a, b| a.0.cmp(b.0));
+        panes.into_iter().find_map(|(_, e)| {
+            let link = lock(&e.ssh).clone()?;
+            (!link.is_closed()).then(|| (e.label.clone(), link))
+        })
+    }
+
+    pub fn node_files(&self, instance_id: &str) -> Option<Arc<crate::files::node::NodeFs>> {
+        let sessions = lock(&self.sessions);
+        Some(sessions.get(instance_id)?.node_files.get()?.clone())
     }
 
     /// The device behind a connected ADB pane.
@@ -1126,11 +1206,12 @@ fn send_input(sink: &ScopedSink, control: &RuntimeControl, data: &[u8]) {
         control.send_write(data);
         return;
     }
+    let encoded = lock(&sink.codec).encode(data);
     if sink.local_echo {
         let echo = crate::serial_conn::local_echo(data);
-        sink.emit_text(&sink.instance_id, &echo, &echo);
+        let echo_sent = crate::serial_conn::local_echo(&encoded);
+        sink.emit_text(&sink.instance_id, &echo, &echo_sent, &echo);
     }
-    let encoded = lock(&sink.codec).encode(data);
     control.send_write(&encoded);
 }
 

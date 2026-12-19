@@ -11,7 +11,7 @@ if [[ $- == *i* && -z ${__wt_si-} ]]; then
     __wt_prompt() {
       local ec=$?
       __wt_last=$(__wt_hist)
-      printf '\e]133;D;%s\a\e]7;file://%s%s\a\e]133;A\a' "$ec" "$HOSTNAME" "$PWD"
+      printf '\e]133;D;%s\a\e]7;file://%s%s\a\e]133;A\a' "$ec" "$HOSTNAME" "${PWD//%/%25}"
       return $ec
     }
     # Runs in a subshell (PS0): compares with the history number seen at the prompt, so a
@@ -28,8 +28,9 @@ if [[ $- == *i* && -z ${__wt_si-} ]]; then
     __wt_last=$(__wt_hist)
     PS0='$(__wt_preexec)'"${PS0-}"
   else
-    __wt_prompt() { local ec=$?; printf '\e]7;file://%s%s\a' "$HOSTNAME" "$PWD"; return $ec; }
+    __wt_prompt() { local ec=$?; printf '\e]7;file://%s%s\a' "$HOSTNAME" "${PWD//%/%25}"; return $ec; }
   fi
   PROMPT_COMMAND="__wt_prompt${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
 fi
 printf '\e]633;P;NextermShellIntegration=1\a'
+printf '\e]633;P;NextermShellPid=%s\a' "$$"

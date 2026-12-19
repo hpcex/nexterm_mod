@@ -19,6 +19,14 @@ export interface DbColumn {
   kind: ColKind;
 }
 
+/** What a table grid knows about a column beyond the result set (header comment, hover card). */
+export interface HeaderColumnInfo {
+  /** The declared type (`varchar(255)`, `int unsigned`). */
+  type: string;
+  comment?: string;
+  indexes: { name: string; role: "primary" | "unique" | "index"; columns: string[] }[];
+}
+
 export interface ResultSet {
   columns: DbColumn[];
   rows: Cell[][];
@@ -77,6 +85,8 @@ export interface DbInfo {
   readOnly: boolean;
   schemas: boolean;
   editable: boolean;
+  /** The saved SSH session gone through (`SessionConfig.via`) and how it was reached (`utils/apiRoute.ts` `viaRouteText`). */
+  route?: import("./domain").ViaRoute;
 }
 
 export interface BrowseRequest {

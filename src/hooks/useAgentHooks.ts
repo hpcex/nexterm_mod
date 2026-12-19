@@ -12,6 +12,8 @@ import {
   hookStatus,
   mergeAgyHooks,
   mergeClaudeSettings,
+  mergeContextLine,
+  contextLineState,
   mergeCodexHooks,
   parseRemoteRead,
   remoteWrite,
@@ -111,5 +113,29 @@ export function useAgentHooks(setToast: (message: string) => void) {
     }
   };
 
-  return { agentHookStatus, agentHooks };
+  // An explicit opt-in. Leave other status line commands and all CLI hooks intact.
+  const claudeContext = async (target:TerminalLeafNode|null) => {
+    try {
+      const f = target ? parseRemoteRead(await exec(target,REMOTE_READ)) : await backend.agentHooksReadLocal();
+      if (!f.claudeDir || !f.script || !hasOurHooks(f.claudeSettings)) {
+        return setToast(t("hub.installFirst"));
+      }
+      const state=contextLineState(f.claudeSettings);
+      if (state==="custom") return setToast(t("hub.keepStatus"));
+      const enable = state==="missing";
+      const claude = mergeContextLine(f.claudeSettings,enable,!target);
+      if (target) {
+        if (!("hasBase64" in f) || !f.hasBase64) throw new Error(t("agent.noBase64"));
+        const out=await exec(target,remoteWrite(AGENT_STATE_SCRIPT,claude,null));
+        if (!out.includes("WTN-OK")) throw new Error(out.trim() || "exec failed");
+        await agentHookStatus(target,true);
+      } else {
+        await backend.agentHooksWriteLocal({script:WINDOWS_AGENT_STATE_SCRIPT,claudeSettings:claude,codexHooks:null,agyHooks:null});
+      }
+      setToast(t(enable?"hub.contextEnabled":"hub.contextDisabled"));
+    } catch(e) {
+      setToast(t("agent.failed",{error:String(e)}));
+    }
+  };
+  return { agentHookStatus, agentHooks, claudeContext };
 }

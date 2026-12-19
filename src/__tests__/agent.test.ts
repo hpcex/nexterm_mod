@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import {contextLineState, mergeContextLine} from "../utils/agentHooks";
 import { agentDisplayName, detectFromScreen, parseOsc7501 } from "../utils/agentStatus";
 import { AGENT_STATE_SCRIPT, WINDOWS_AGENT_STATE_SCRIPT, anyInstalled, fromBase64, hasAgyHooks, hasOurHooks, hookStatus, mergeAgyHooks, mergeClaudeSettings, mergeCodexHooks, parseRemoteRead, posixHookCommand, remoteWrite, toBase64 } from "../utils/agentHooks";
 
@@ -36,6 +37,20 @@ describe("screen detection", () => {
 });
 
 describe("hook config merge", () => {
+  it("only writes the optional Claude context command on request and protects custom lines",()=>{
+    for(const windows of [false,true]) {
+      const installed=mergeClaudeSettings("{}",true,windows);
+      expect(contextLineState(installed)).toBe("missing");
+      const enabled=mergeContextLine(installed,true,windows);
+      expect(contextLineState(enabled)).toBe("installed");
+      expect(contextLineState(mergeClaudeSettings(enabled,false,windows))).toBe("missing");
+      expect(mergeContextLine(enabled,false,windows)).toBe(installed);
+      const custom=JSON.stringify({statusLine:{type:"command",command:"custom"}});
+      expect(contextLineState(custom)).toBe("custom");
+      expect(mergeContextLine(custom,true,windows)).toBe(custom);
+      expect(mergeContextLine(custom,false,windows)).toBe(custom);
+    }
+  });
   it("adds our hooks, keeps others, and removes cleanly", () => {
     const original = JSON.stringify({ model: "x", hooks: { Stop: [{ hooks: [{ type: "command", command: "say done" }] }] } });
     const installed = mergeClaudeSettings(original, true);

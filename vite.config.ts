@@ -8,7 +8,8 @@ import { patchXtermCore, XTERM_CORE_FILE } from "./scripts/xterm-core-patch.mjs"
 const host = process.env.TAURI_DEV_HOST;
 
 // Fixes applied to the published xterm.js bundles: the WebGL atlas-merge corruption
-// (scripts/xterm-webgl-patch.mjs) and the decoration leak (scripts/xterm-core-patch.mjs).
+// (scripts/xterm-webgl-patch.mjs), decoration leak and full-screen SU scrollback loss
+// (scripts/xterm-core-patch.mjs).
 // `transform` covers `vite build`; the esbuild plugin covers the dev-server dependency
 // pre-bundle (its name is part of Vite's optimizer hash, so a stale cache is rebuilt
 // automatically: bump it when a patch changes).
@@ -31,7 +32,7 @@ function xtermPatches(): Plugin {
 }
 
 const xtermEsbuildPatches = {
-  name: "nexterm-xterm-patches-v4",
+  name: "nexterm-xterm-patches-v5",
   setup(build: { onLoad: (o: { filter: RegExp }, cb: (a: { path: string }) => Promise<{ contents: string; loader: "js" }>) => void }) {
     for (const { file, patch } of XTERM_PATCHES) {
       build.onLoad({ filter: file }, async ({ path }) => ({
@@ -46,6 +47,22 @@ export default defineConfig(async () => ({
   plugins: [react(), xtermPatches()],
   optimizeDeps: { esbuildOptions: { plugins: [xtermEsbuildPatches] } },
   clearScreen: false,
+  build: {
+    rollupOptions: {
+      output: {
+        // graphql-language-service re-exports through modules that import each other. Split
+        // between the query editor (cm6-graphql) and the hover helper's chunk, the chunks would
+        // import each other and run out of order: keep the GraphQL tooling in one chunk.
+        // CodeMirror gets its own chunk, or it would be pulled into that one (cm6-graphql uses
+        // it) and the database pane would load the GraphQL libraries with it.
+        manualChunks(id: string) {
+          if (/[\\/]node_modules[\\/](graphql|graphql-language-service|cm6-graphql|vscode-languageserver-types|debounce-promise)[\\/]/.test(id)) return "graphql";
+          if (/[\\/]node_modules[\\/](@codemirror|@lezer|crelt|style-mod|w3c-keyname)[\\/]/.test(id)) return "codemirror";
+          return undefined;
+        },
+      },
+    },
+  },
   // relay/ is a separate Node project with its own node:test suite.
   test: { exclude: ["**/node_modules/**", "relay/**"] },
   server: {

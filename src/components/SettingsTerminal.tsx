@@ -82,10 +82,12 @@ export const TerminalSettings: React.FC<Props & { sessions: SessionConfig[] }> =
         <Check checked={ac.history} disabled={!ac.enabled} onChange={(v) => setAc({ history: v })} label={t("st.acHistory")} />
         <Check checked={ac.quickCommands} disabled={!ac.enabled} onChange={(v) => setAc({ quickCommands: v })} label={t("st.acQuick")} />
         <Check checked={ac.commandNames} disabled={!ac.enabled} onChange={(v) => setAc({ commandNames: v })} label={t("st.acNames")} />
+        <Check checked={Boolean(ac.directory)} disabled={!ac.enabled} onChange={(v) => setAc({ directory: v })} label={t("st.acDirectory")} />
         <Check checked={ac.commandOptions} disabled={!ac.enabled} onChange={(v) => setAc({ commandOptions: v })} label={t("st.acOptions")} />
         <Check checked={ac.preselect} disabled={!ac.enabled} onChange={(v) => setAc({ preselect: v })} label={t("st.acPreselect")} />
       </div>
       <p className="adv-hint">{t("st.acHint")}</p>
+      <p className="adv-hint">{t("st.acDirectoryHint")}</p>
 
       <h4 className="section-heading">{t("onekey.settingsTitle")}</h4>
       <div className="form-grid-2">

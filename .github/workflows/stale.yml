@@ -1,0 +1,42 @@
+name: Mark stale issues and pull requests
+
+on:
+  schedule:
+    - cron: '44 3 * * *'
+  workflow_dispatch:
+
+jobs:
+  stale:
+    runs-on: ubuntu-latest
+
+    permissions:
+      issues: write
+      pull-requests: write
+
+    steps:
+      - uses: actions/stale@v11
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+          # Issue: 3天后提醒，提醒后3天关闭
+          days-before-issue-stale: 3
+          days-before-issue-close: 3
+          stale-issue-label: 'no-issue-activity'
+          stale-issue-message: |
+            This issue has been inactive for 3 days.
+            Please provide an update within 3 days,
+            otherwise it will be automatically closed.
+          close-issue-message: |
+            This issue has been closed due to inactivity.
+            Feel free to reopen it if needed.
+
+          # PR: 3天后提醒，提醒后3天关闭
+          days-before-pr-stale: 3
+          days-before-pr-close: 3
+          stale-pr-label: 'no-pr-activity'
+          stale-pr-message: |
+            This pull request has been inactive for 3 days.
+            Please provide an update within 3 days,
+            otherwise it will be automatically closed.
+          close-pr-message: |
+            This pull request has been closed due to inactivity.

@@ -22,6 +22,8 @@ pub struct Http {
     pub host_header: String,
     forwarded: bool,
     _forward: Option<Listener>,
+    /// The saved SSH session gone through (`Dialer::via_route`).
+    pub route: Option<crate::via::ViaRoute>,
 }
 
 pub fn is_ip(host: &str) -> bool {
@@ -88,7 +90,8 @@ impl Http {
             }
         };
         let client = builder.build().context("无法创建 HTTP 客户端")?;
-        Ok(Self { client, https, url_host, forwarded: forward.is_some(), host_header, _forward: forward })
+        let route = dialer.via_route();
+        Ok(Self { client, https, url_host, forwarded: forward.is_some(), host_header, _forward: forward, route })
     }
 
     /// "https://host[:port]" for URLs (`host` overrides the server name, S3 buckets).

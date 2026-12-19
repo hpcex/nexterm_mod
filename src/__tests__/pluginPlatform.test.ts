@@ -304,6 +304,76 @@ describe("plugin lifecycle", () => {
   });
 });
 
+describe("plugin sidebar groups", () => {
+  async function withSidebar(id = "test.plugin") {
+    const packaged = bundle(id);
+    packaged.manifest.contributes.views!.push(
+      {id: "files", title: "Files", location: "sidebar", file: "view.html"},
+      {id: "output", title: "Output", location: "panel", file: "view.html"},
+    );
+    platform.install(packaged);
+    return platform.start(platform.entries.find(entry => entry.bundle.manifest.id === id)!);
+  }
+
+  it("resolves only running sidebar contributions and distinguishes equal view IDs", async () => {
+    const first = await withSidebar();
+    const second = await withSidebar("other.plugin");
+    const one = {id: "plugin:test.plugin:files", title: "Files"};
+    const two = {id: "plugin:other.plugin:files", title: "Files"};
+    expect(platform.sidebarPanels()).toEqual([one, two]);
+    expect(platform.sidebarView(one.id)?.runtime).toBe(first);
+    expect(platform.sidebarView(two.id)?.runtime).toBe(second);
+    for (const invalid of ["files", "plugin:test.plugin:output", "plugin:test.plugin:page", "plugin:test.plugin:settings", one.id + ":extra"]) {
+      expect(platform.sidebarView(invalid)).toBeUndefined();
+    }
+    platform.hide("test.plugin", "files");
+    expect(platform.sidebarPanels()).toEqual([two]);
+    expect(platform.sidebarView(one.id)).toBeUndefined();
+    platform.hide("test.plugin", "files");
+    platform.toggle("other.plugin", false);
+    expect(platform.sidebarPanels()).toEqual([one]);
+    expect(platform.sidebarView(two.id)).toBeUndefined();
+    platform.stop("test.plugin");
+    expect(platform.sidebarPanels()).toEqual([]);
+  });
+
+  it("delivers repeated SDK opens independently of active tabs, bottom panels and plugin updates", async () => {
+    const runtime = await withSidebar();
+    const open = vi.fn(), close = vi.fn();
+    platform.onSidebar = {open, close};
+    platform.open("test.plugin", "page");
+    platform.open("test.plugin", "output");
+    await platform.dispatch(runtime, "background", "views.open", {id: "files"});
+    await platform.dispatch(runtime, "view", "views.open", {id: "files"});
+    platform.emit();
+    expect(open.mock.calls).toEqual([["plugin:test.plugin:files"], ["plugin:test.plugin:files"]]);
+    platform.close("test.plugin:files");
+    expect(close).toHaveBeenCalledExactlyOnceWith("plugin:test.plugin:files");
+    expect(platform.opened.map(item => item.view.id)).toEqual(["page", "output"]);
+    expect(platform.active).toEqual({tab: "test.plugin:page", panel: "test.plugin:output"});
+    platform.close("test.plugin:output");
+    expect(close).toHaveBeenCalledOnce();
+    expect(platform.active).toEqual({tab: "test.plugin:page"});
+  });
+
+  it("ignores hidden contributions and stale or locked SDK requests", async () => {
+    const runtime = await withSidebar();
+    const open = vi.fn(), close = vi.fn();
+    platform.onSidebar = {open, close};
+    platform.hide("test.plugin", "files");
+    await platform.dispatch(runtime, "background", "views.open", {id: "files"});
+    platform.close("test.plugin:files");
+    platform.hide("test.plugin", "files");
+    platform.locked = true;
+    await expect(platform.dispatch(runtime, "view", "views.open", {id: "files"})).rejects.toThrow("locked");
+    platform.locked = false;
+    platform.stop("test.plugin");
+    await expect(platform.dispatch(runtime, "view", "views.open", {id: "files"})).rejects.toThrow("stopped");
+    expect(open).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+  });
+});
+
 describe("plugin dialogs", () => {
   it("opens content dialogs independently of docked views and replaces settings without stacking", async () => {
     const runtime = await activate();

@@ -8,6 +8,12 @@ import { looksLikePrompt } from "./commandWatch";
 export type AgentState = "idle" | "working" | "blocked" | "done" | "error";
 
 export interface AgentStatus {
+  sessionId?: string;
+  shellPid?: number;
+  manual?: boolean;
+  title?: string;
+  cwd?: string;
+  footer?: import("./agentUsage").FooterUsage;
   state: AgentState;
   /** For blocked: "permission" | "question". */
   kind?: string;
@@ -34,6 +40,7 @@ export function agentDisplayName(app: string): string {
     case "claude": return "Claude Code";
     case "codex": return "Codex";
     case "agy": return "Antigravity CLI";
+    case "opencode": return "OpenCode";
     default: return app;
   }
 }
@@ -42,7 +49,7 @@ export function agentDisplayName(app: string): string {
  * Parse the payload of OSC 7501 (`:state=working:kind=permission:app=claude-code`).
  * Returns state "clear" for state=clear, null for anything unknown.
  */
-export function parseOsc7501(data: string): { state: AgentState | "clear"; kind?: string; app: string } | null {
+export function parseOsc7501(data: string): { state: AgentState | "clear"; kind?: string; app: string; sessionId?: string } | null {
   const fields: Record<string, string> = {};
   for (const part of data.split(":")) {
     const i = part.indexOf("=");
@@ -51,7 +58,9 @@ export function parseOsc7501(data: string): { state: AgentState | "clear"; kind?
   const state = fields.state;
   if (state === "clear") return { state: "clear", app: normalizeApp(fields.app) };
   if (!STATES.has(state as AgentState)) return null;
-  return { state: state as AgentState, kind: fields.kind || undefined, app: normalizeApp(fields.app) };
+  const id = fields.sid;
+  return { state: state as AgentState, kind: fields.kind || undefined, app: normalizeApp(fields.app),
+    ...(id && /^[a-zA-Z0-9_-]{1,160}$/.test(id) ? { sessionId: id } : {}) };
 }
 
 const WORKING = /esc to interrupt|esc to cancel|ctrl\+c to interrupt/i;
@@ -70,6 +79,7 @@ const AGY_APPROVAL = /^\s*Allow calling this tool\?\s*$/m;
 /** Which agent the screen belongs to, if any. */
 function screenApp(text: string): string {
   if (AGY_BANNER.test(text)) return "agy";
+  if (/(?:^|\n)\s*gpt-\d[\w.-]*(?:\s+(?:low|medium|high|xhigh|minimal))?\s*[·•│|]|← for agents|Ask Codex to/i.test(text)) return "codex";
   if (/claude/i.test(text) || /[✻✽✢✳✶]/.test(text)) return "claude";
   if (/codex|openai/i.test(text)) return "codex";
   return "agent";

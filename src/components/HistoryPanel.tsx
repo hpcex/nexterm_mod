@@ -1,7 +1,8 @@
+import { DockHeader } from "./sidebar/DockHeader";
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Copy, History, Play, Trash2, X } from "lucide-react";
-import { commandHistory } from "../utils/commandHistory";
+import { Copy, Play, Trash2 } from "lucide-react";
+import { commandHistory, historyId } from "../utils/commandHistory";
 import { backend } from "../services/backend";
 import { confirmAsk } from "../utils/confirm";
 
@@ -14,36 +15,34 @@ export const HistoryPanel: React.FC<{
   perSessionDefault: boolean;
   /** Type the command into the active pane; `run` adds Enter. */
   onInsert: (command: string, run: boolean) => void;
-  onClose: () => void;
-}> = ({ hasActivePane, activeKey, activeLabel, perSessionDefault, onInsert, onClose }) => {
+  visible?: boolean;
+}> = ({ hasActivePane, activeKey, activeLabel, perSessionDefault, onInsert, visible = true }) => {
   const { t } = useTranslation();
   const [version, setVersion] = useState(0);
   const [query, setQuery] = useState("");
   const [onlyThis, setOnlyThis] = useState(perSessionDefault);
   const scoped = onlyThis && activeKey !== null;
-  useEffect(() => commandHistory.subscribe(() => setVersion((v) => v + 1)), []);
+  useEffect(() => {
+    if (!visible) return;
+    return commandHistory.subscribe(() => setVersion((v) => v + 1));
+  }, [visible]);
 
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
     const all = [...commandHistory.all()].reverse().filter((e) => !scoped || e.key === activeKey);
     return (q ? all.filter((e) => e.command.toLowerCase().includes(q)) : all).slice(0, 500);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, version, scoped, activeKey]);
+  }, [query, version, scoped, activeKey, visible]);
 
   return (
     <aside className="side-panel history-panel">
-      <div className="side-panel-header">
-        <History size={14} /> {t("history.title")}
-        <button type="button" className="icon-btn-xs" title={t("forward.close")} onClick={onClose}>
-          <X size={13} />
-        </button>
-      </div>
+      <DockHeader />
       <div className="side-panel-body">
         <input
           className="text-input input-sm"
           placeholder={t("history.search")}
           value={query}
-          autoFocus
+          autoFocus={visible}
           onChange={(e) => setQuery(e.target.value)}
         />
         <div className="history-scope">
@@ -62,13 +61,13 @@ export const HistoryPanel: React.FC<{
           <div className="history-list">
             {rows.map((e) => (
               <div
-                key={`${e.key ?? ""}\u0000${e.command}`}
+                key={historyId(e)}
                 className="history-row"
-                title={`${new Date(e.time).toLocaleString()} · ${t("history.times", { count: e.count })}${e.session ? ` · ${e.session}` : ""}`}
+                title={[new Date(e.time).toLocaleString(), t("history.times", { count: e.count }), e.session, e.cwd].filter(Boolean).join(" · ")}
                 onDoubleClick={() => hasActivePane && onInsert(e.command, true)}
               >
                 <span className="history-cmd mono">{e.command}</span>
-                {!scoped && e.session && <span className="history-session">{e.session}</span>}
+                {(e.cwd || (!scoped && e.session)) && <span className="history-session">{[!scoped && e.session, e.cwd].filter(Boolean).join(" · ")}</span>}
                 <span className="history-actions">
                   <button type="button" className="icon-btn-xs" title={t("history.insert")} disabled={!hasActivePane} onClick={() => onInsert(e.command, false)}>
                     <Copy size={11} />
@@ -76,7 +75,7 @@ export const HistoryPanel: React.FC<{
                   <button type="button" className="icon-btn-xs" title={t("history.run")} disabled={!hasActivePane} onClick={() => onInsert(e.command, true)}>
                     <Play size={11} />
                   </button>
-                  <button type="button" className="icon-btn-xs danger-hover" title={t("history.delete")} onClick={() => commandHistory.remove(e.command, e.key)}>
+                  <button type="button" className="icon-btn-xs danger-hover" title={t("history.delete")} onClick={() => commandHistory.remove(e.command, e.key, e.cwd)}>
                     <Trash2 size={11} />
                   </button>
                 </span>

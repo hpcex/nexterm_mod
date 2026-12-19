@@ -259,7 +259,7 @@ fn upsert(list: &mut Vec<Credential>, input: CredentialInput) -> Result<String, 
 fn takes_login(session: &SessionConfig) -> bool {
     matches!(
         session.protocol,
-        ProtocolType::Ssh | ProtocolType::Telnet | ProtocolType::Rdp | ProtocolType::Vnc | ProtocolType::Database | ProtocolType::Files
+        ProtocolType::Ssh | ProtocolType::Telnet | ProtocolType::Rdp | ProtocolType::Vnc | ProtocolType::Database | ProtocolType::Files | ProtocolType::Api
     )
 }
 
@@ -400,6 +400,22 @@ fn notify(app: &AppHandle, sessions_changed: bool) {
     if sessions_changed {
         let _ = app.emit("sessions-changed", ());
     }
+}
+
+/// One field of a saved credential (`password`, `passphrase` or `username`), for API secret
+/// variables that refer to it. Read straight from `credentials.json`: an unreadable file is
+/// left alone here (the session code sets it aside and tells the user).
+pub fn secret_field(id: &str, field: &str) -> Option<String> {
+    let path = crate::app_paths::data_dir().join("credentials.json");
+    let list: Vec<Credential> = crate::local_secrets::Kind::Credentials.read(&path, true).ok().flatten().and_then(|v| serde_json::from_value(v).ok())?;
+    let c = list.into_iter().find(|c| c.id == id)?;
+    match field {
+        "password" => c.password,
+        "passphrase" => c.passphrase,
+        "username" => Some(c.username),
+        _ => None,
+    }
+    .filter(|v| !v.is_empty())
 }
 
 /// What a OneKey sends into a pane.

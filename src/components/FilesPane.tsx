@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, ChevronDown, ChevronRight, Copy, FolderTree, KeyRound, Loader2, RotateCw, SquareTerminal, X } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronRight, Copy, FolderTree, KeyRound, Loader2, Route, RotateCw, SquareTerminal, X } from "lucide-react";
 import { backend } from "../services/backend";
 import type { SftpSettings, TerminalLeafNode } from "../types/domain";
 import { filesConfigOf, filesHostKey, filesTargetSummary, isSshFiles } from "../utils/filesSession";
@@ -11,6 +11,8 @@ import type { ConfirmAnswer, ConfirmRequest } from "./ConfirmDialog";
 import type { PreviewRequest } from "./FilePreview";
 import { AiControlBanner } from "./AiControlBanner";
 import "../styles/db.css";
+import { viaRouteText } from "../utils/apiRoute";
+import type { ViaRoute } from "../types/domain";
 
 /** What a file pane needs from the app besides the usual pane extras. */
 export interface FilesPaneHost {
@@ -44,6 +46,8 @@ export const FilesPane: React.FC<FilesPaneProps> = ({ leaf, visible, isActive, e
   const cfg = filesConfigOf(session);
   const ssh = isSshFiles(cfg);
   const [start, setStart] = useState<string | null>(null);
+  /** The saved SSH session gone through, as the backend reached it. */
+  const [route, setRoute] = useState<ViaRoute | undefined>(undefined);
   const [authOpen, setAuthOpen] = useState(false);
   const [userInput, setUserInput] = useState(session.username);
   const [passwordInput, setPasswordInput] = useState("");
@@ -58,7 +62,9 @@ export const FilesPane: React.FC<FilesPaneProps> = ({ leaf, visible, isActive, e
     void backend
       .filesConnect(paneId, session)
       .then((info) => {
-        if (alive) setStart(info.start || cfg.path || "");
+        if (!alive) return;
+        setStart(info.start || cfg.path || "");
+        setRoute(info.route);
       })
       // The pane shows failures from `terminal-state`; a superseded attempt is not one.
       .catch((e) => alive && console.warn("files connect failed", e));
@@ -126,11 +132,21 @@ export const FilesPane: React.FC<FilesPaneProps> = ({ leaf, visible, isActive, e
             onToast={extras.onToast}
             onPreview={host.onPreview}
             reloadKey={leaf.reconnectCount}
+            dualPane={ssh}
             toolbarExtra={
-              ssh && ready ? (
-                <button type="button" className="fx-cmd" title={t("files.openTerminal")} onClick={() => host.onOpenTerminal(leaf)}>
-                  <SquareTerminal size={15} /> {t("files.openTerminalShort")}
-                </button>
+              (ssh && ready) || route ? (
+                <>
+                  {route && (
+                    <span className="via-route-chip" title={t("via.route", { route: viaRouteText(t, route) })}>
+                      <Route size={13} /> <span>{t("via.route", { route: viaRouteText(t, route) })}</span>
+                    </span>
+                  )}
+                  {ssh && ready && (
+                    <button type="button" className="fx-cmd fx-labeled" title={t("files.openTerminal")} onClick={() => host.onOpenTerminal(leaf)}>
+                      <SquareTerminal size={15} /> <span>{t("files.openTerminalShort")}</span>
+                    </button>
+                  )}
+                </>
               ) : undefined
             }
           />

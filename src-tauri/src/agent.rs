@@ -19,6 +19,7 @@ static ENDPOINT: OnceLock<String> = OnceLock::new();
 #[serde(rename_all = "camelCase")]
 pub struct AgentStatePayload {
     pub pane_id: String,
+    pub session_id: Option<String>,
     pub state: String,
     pub kind: String,
     pub app: String,
@@ -66,6 +67,7 @@ fn decode(s: &str) -> String {
 
 /// Parse `GET /agent?token=..&pane=..&state=..` into a payload when the token matches.
 fn parse_request(line: &str, token: &str) -> Option<AgentStatePayload> {
+    let mut session_id = None;
     let target = line.strip_prefix("GET ")?.split_whitespace().next()?;
     let query = target.strip_prefix("/agent?")?;
     let (mut tok, mut pane, mut state, mut kind, mut app) = (None, None, None, String::new(), String::new());
@@ -75,6 +77,7 @@ fn parse_request(line: &str, token: &str) -> Option<AgentStatePayload> {
         match k {
             "token" => tok = Some(v),
             "pane" => pane = Some(v),
+            "sid" if !v.is_empty() && v.len() <= 160 && v.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) => session_id = Some(v),
             "state" => state = Some(v),
             "kind" => kind = v,
             "app" => app = v,
@@ -86,7 +89,7 @@ fn parse_request(line: &str, token: &str) -> Option<AgentStatePayload> {
     }
     let pane = pane.filter(|p| !p.is_empty() && p.len() < 128)?;
     let state = state.filter(|s| !s.is_empty() && s.len() < 32)?;
-    Some(AgentStatePayload { pane_id: pane, state, kind, app })
+    Some(AgentStatePayload { pane_id: pane, session_id, state, kind, app })
 }
 
 pub fn start(app: AppHandle) {
@@ -223,9 +226,55 @@ pub fn write_local(w: LocalHookWrite) -> Result<(), String> {
     Ok(())
 }
 
+/// Hook settings can easily exceed CreateProcessW's 32,767 UTF-16 code unit
+/// limit. Stream the POSIX script to sh and drain both pipes concurrently.
+pub async fn wsl_script(script: &str) -> Result<String, String> {
+    use std::process::Stdio;
+    use tokio::io::AsyncWriteExt;
+    let mut cmd = tokio::process::Command::new("wsl.exe");
+    // Read to EOF before running the script. WSL's pipe forwarding can stall
+    // when a large script starts producing output while stdin is still full.
+    cmd.args(["--exec", "sh", "-c", "nexterm_script=$(cat) || exit 1; printf '%s\\n' \"$nexterm_script\" | sh"])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
+    let mut child = cmd.spawn().map_err(|e| format!("无法启动 WSL: {e}"))?;
+    let mut stdin = child.stdin.take().ok_or("WSL 标准输入不可用")?;
+    let line = format!("{}\n", script.replace("\r\n", "\n"));
+    let (sent, result) = tokio::time::timeout(std::time::Duration::from_secs(30), async move {
+        let write = async move {
+            stdin.write_all(line.as_bytes()).await?;
+            stdin.shutdown().await?;
+            drop(stdin);
+            Ok::<_,std::io::Error>(())
+        };
+        tokio::join!(write, child.wait_with_output())
+    }).await.map_err(|_| "WSL 命令执行超时")?;
+    let output = result.map_err(|e| format!("读取 WSL 输出失败: {e}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("WSL 命令失败: {}", if stderr.trim().is_empty() { stdout.trim() } else { stderr.trim() }));
+    }
+    sent.map_err(|e| format!("向 WSL 发送脚本失败: {e}"))?;
+    Ok(stdout)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "requires a working default WSL distro"]
+    async fn large_wsl_script_and_output() {
+        let payload = "abcd".repeat(32768);
+        let cmd = format!("printf '%s' '{}'\r\n# {}\r\nprintf '%s' done", payload, payload);
+        let result = wsl_script(&cmd).await.unwrap();
+        assert_eq!(result.len(), payload.len()+4);
+        assert!(result.ends_with("done"));
+    }
 
     #[test]
     fn parses_hook_requests() {
@@ -234,6 +283,8 @@ mod tests {
         assert_eq!(p.state, "blocked");
         assert_eq!(p.kind, "permission");
         assert_eq!(p.app, "claude");
+        assert_eq!(parse_request("GET /agent?token=abc&pane=p&state=idle&sid=ses_123-a HTTP/1.1", "abc").unwrap().session_id.as_deref(), Some("ses_123-a"));
+        assert_eq!(parse_request("GET /agent?token=abc&pane=p&state=idle&sid=bad%0a HTTP/1.1", "abc").unwrap().session_id, None);
         assert!(parse_request("GET /agent?token=bad&pane=p&state=idle HTTP/1.1", "abc").is_none());
         assert!(parse_request("GET /agent?token=abc&state=idle HTTP/1.1", "abc").is_none());
         assert_eq!(decode("a%20b+c"), "a b c");

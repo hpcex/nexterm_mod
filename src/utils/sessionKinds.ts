@@ -3,9 +3,9 @@ import type { DbEngine, FilesBackend, ProtocolType } from "../types/domain";
 import { DB_ENGINES } from "./dbSession";
 import { FILES_BACKENDS } from "./filesSession";
 
-export type SessionCategory = "terminal" | "desktop" | "database" | "files";
+export type SessionCategory = "terminal" | "desktop" | "database" | "files" | "api";
 
-export const SESSION_CATEGORIES: SessionCategory[] = ["terminal", "desktop", "database", "files"];
+export const SESSION_CATEGORIES: SessionCategory[] = ["terminal", "desktop", "database", "files", "api"];
 
 /** One tile of the second row: a protocol, or a database engine / file protocol under theirs. */
 export type SessionKind =
@@ -19,6 +19,7 @@ const DESKTOPS: ProtocolType[] = ["rdp", "vnc"];
 export function categoryOf(protocol: ProtocolType): SessionCategory {
   if (protocol === "database") return "database";
   if (protocol === "files") return "files";
+  if (protocol === "api") return "api";
   if (DESKTOPS.includes(protocol)) return "desktop";
   return "terminal";
 }
@@ -29,6 +30,8 @@ export function kindsOf(category: SessionCategory): SessionKind[] {
       return DB_ENGINES.map((engine) => ({ protocol: "database", engine }));
     case "files":
       return FILES_BACKENDS.map((backend) => ({ protocol: "files", backend }));
+    case "api":
+      return [{ protocol: "api" }];
     case "desktop":
       return DESKTOPS.map((p) => ({ protocol: p as "rdp" | "vnc" }));
     default:

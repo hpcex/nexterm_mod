@@ -1,0 +1,63 @@
+type: collection.insomnia.rest/5.0
+name: Shop v5
+meta:
+  id: wrk_5
+  description: Version 5 export
+collection:
+  - name: Orders
+    meta:
+      id: fld_5
+      sortKey: -1
+    authentication:
+      type: bearer
+      token: "{{ _.token }}"
+    headers:
+      - name: X-Tenant
+        value: acme
+    children:
+      - url: "{{ _.baseUrl }}/orders/{{ _.orderId }}"
+        name: Get order
+        meta:
+          id: req_51
+          sortKey: -2
+        method: GET
+        headers:
+          - name: Accept
+            value: application/json
+        scripts:
+          afterResponse: |-
+            insomnia.test('ok', () => {
+              insomnia.expect(insomnia.response.code).to.eql(200);
+            });
+        settings:
+          encodeUrl: true
+          followRedirects: "off"
+      - url: wss://ws.example.com/orders
+        name: Order stream
+        meta:
+          id: ws_1
+          sortKey: -1
+  - url: "{{ _.baseUrl }}/ping"
+    name: Ping
+    meta:
+      id: req_52
+      sortKey: 5
+    method: GET
+    authentication:
+      type: apikey
+      key: X-Key
+      value: "{{ _.apiKey }}"
+      addTo: header
+environments:
+  name: Base Environment
+  meta:
+    id: env_5
+  data:
+    baseUrl: http://localhost:8080
+    token: dev-token
+  subEnvironments:
+    - name: Staging
+      meta:
+        id: env_51
+      data:
+        baseUrl: https://staging.example.com

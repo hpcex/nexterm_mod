@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { DEFAULT_FILES } from "./utils/filesSession";
 import { useTranslation } from "react-i18next";
 import { Folder, Minimize2 } from "lucide-react";
 import { applyThemeCssVars, BUILTIN_THEMES } from "./constants/themes";
 import { applyTerminalBackground } from "./services/terminalBackground";
 import { backend, currentWindowLabel, isTauriRuntime, type RemoteAuth, type RemoteTab } from "./services/backend";
-import { actionForCombo, comboFromEvent, resolveKeymap } from "./utils/actions";
+import { actionForCombo, comboFromEvent, requestTabShortcut, resolveKeymap } from "./utils/actions";
 import { terminalBus } from "./services/terminalBus";
 import { parseQuickConnectInput } from "./utils/quickConnect";
+import { apiQuickInput } from "./utils/apiLinks";
+import { apiSessionVia, makeServiceLinks } from "./services/serviceLinks";
 import {
   activeLeafOf,
   allGroups,
@@ -42,6 +45,7 @@ import type {
   ImportResult,
   ProtocolType,
   QuickCommand,
+  RdpTerminalLink,
   SessionConfig,
   SplitDirection,
   PaneGroup,
@@ -58,9 +62,23 @@ import { SessionSidebar, type SessionOpenState } from "./components/SessionSideb
 import { SplitWorkspace, TABBAR_H, type GroupActions } from "./components/SplitWorkspace";
 import { QuickBar } from "./components/QuickBar";
 import { QuickCommandManager, type QuickManagerTarget } from "./components/QuickCommandManager";
-import { quickPayload, rememberQuickBarGroup } from "./utils/quickCommands";
+import {
+  lastQuickValues,
+  quickBuiltinValue,
+  quickPayload,
+  quickVariables,
+  rememberQuickBarGroup,
+  rememberQuickValues,
+} from "./utils/quickCommands";
+import { QuickVarsDialog, type QuickVarsRequest } from "./components/QuickVarsDialog";
 import { syncTargets } from "./utils/syncInput";
 import { SessionModal } from "./components/SessionModal";
+import { AgentStatusBar } from "./components/AgentStatusBar";
+import { useAgentTasks } from "./hooks/useAgentTasks";
+import { useAgentLive } from "./hooks/useAgentLive";
+import { mergeAgentStatus } from "./utils/agentUsage";
+import { findOpenPane, historySources, projectTerminalConfig, resumeConfig, sourceKey } from "./utils/agentHistory";
+import { Bot as HubIcon } from "lucide-react";
 import { applyPaneSessionEdits, findSavedLogin, loginPatch, paneFormSession, hasSavedLogin, hasSavedPassword, rememberPaneLogin, savePaneProfile } from "./utils/paneSession";
 import { SessionManager } from "./components/SessionManager";
 import { CredentialManager } from "./components/CredentialManager";
@@ -84,8 +102,10 @@ import type { HighlightRule, StorageLocationInfo } from "./types/domain";
 import { ShareDialog } from "./components/ShareDialog";
 import { shareStore, useShareStore } from "./services/shares";
 import { nodeStore, useNodeStore } from "./services/nodes";
+import { insertLinkedTab, isSyncTerminal, linkedTab, RDP_CONSOLE_PREFIX, terminalForDesktop } from "./utils/rdpTerminal";
 import { NodeConnectDialog } from "./components/NodeConnectDialog";
 import { SenderPanel } from "./components/SenderPanel";
+import { BatchTasks } from "./components/BatchTasks";
 import { HistoryPanel } from "./components/HistoryPanel";
 import { TmuxPanel, type TmuxTarget } from "./components/TmuxPanel";
 import { commandHistory, historyKeyOf } from "./utils/commandHistory";
@@ -96,13 +116,21 @@ import type { AiControl, AiControlMode, AiControlRequest, AiOpenRequest, McpClie
 import { AiRequestDialog } from "./components/AiRequestDialog";
 import { PortForwardPanel, type ForwardTarget } from "./components/PortForwardPanel";
 import { ServerMonitorPanel } from "./components/ServerMonitor";
-import { SftpPanel, type SftpTarget } from "./components/SftpPanel";
+import { nodeFileAccess, nodeShell, withDropLock, sameDropSession, retainPendingDrops } from "./utils/nodeFiles";
+import { SftpPanel, collectDrop, enqueueDrop, type DropItem, type StageProgress, type SftpTarget } from "./components/SftpPanel";
 import { FilePreview, type PreviewRequest } from "./components/FilePreview";
 import { paneCwd } from "./utils/paneCwd";
 import { downloadDir as downloadDirPath } from "@tauri-apps/api/path";
 import { HighlightDialog, newHighlightRule } from "./components/HighlightEditor";
 import { sessionTargetSummary } from "./utils/sessionSummary";
 import { usePersistentUiState } from "./hooks/usePersistentUiState";
+import { useSidebarZoom } from "./components/sidebar/useSidebarZoom";
+import { SidebarWorkspace, builtinPanels, type PanelContent } from "./components/sidebar/SidebarWorkspace";
+import {
+  addPanels, availableLayout, defaultSidebarLayout, isDevicePanel, isPanelVisible, showPanel,
+  togglePanel, toggleSide, zoomLayout, type Side as DockSide,
+} from "./utils/sidebarLayout";
+import { useMonitorAlerts } from "./hooks/useMonitorAlerts";
 import { CommandPalette, type PalettePluginSession, type PaletteTab } from "./components/CommandPalette";
 import { ProtocolBadge } from "./components/ProtocolBadge";
 import {
@@ -114,6 +142,8 @@ import {
   moveGroupSessions,
   movedGroupPath,
   parentGroup,
+  rankSessionsByUse,
+  remapCollapsedPaths,
   remapTargets,
   removeGroupSessions,
   removeTargets,
@@ -121,6 +151,7 @@ import {
   type SessionTreeNode,
 } from "./utils/sessionTree";
 import { updateOnekeyTargets } from "./services/sessionGroups";
+import { clearViaReferences, referrerList, removeSessions, viaName, viaReferrers } from "./utils/viaSession";
 import {
   addFolder,
   allGroupPaths,
@@ -137,7 +168,7 @@ import { QuickIcon } from "./components/QuickIcon";
 import { MoveGroupDialog } from "./components/MoveGroupDialog";
 import { ACTIONS, DEFAULT_TOOLBAR_HIDDEN, TOOLBAR_LAYOUT_VERSION } from "./utils/actions";
 import { restoreWorkspace, snapshotWorkspace, type WorkspaceSnapshot } from "./utils/workspaceSnapshot";
-import { PluginActivity, PluginBadges, PluginHost, PluginToolbar, PluginViews, usePluginPlatform } from "./components/StatusPlugins";
+import { PluginSidebarPanel, useSidebarPlugins, PluginBadges, PluginHost, PluginToolbar, PluginViews, usePluginPlatform } from "./components/StatusPlugins";
 import { plugins } from "./plugins/platform";
 import { isContributedQuick } from "./plugins/model";
 import { pluginStores } from "./plugins/storeService";
@@ -157,6 +188,12 @@ function sameDropHint(a: DropHint | null, b: DropHint | null): boolean {
     a.rect.height === b.rect.height
   );
 }
+
+// These shortcuts also switch panels from their own search fields. Plain typing stays in the field.
+const SIDEBAR_ACTIONS = new Set([
+  "view.toggleSidebar", "view.toggleLeftSidebar", "view.toggleRightSidebar", "view.focusMode",
+  ...Object.values(builtinPanels).map(([, , action]) => action),
+]);
 
 const EMPTY_FOLDERS: SessionFolders = {};
 
@@ -193,6 +230,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   wheelScrollLines: 3,
 };
 
+const AgentHub = React.lazy(() => import("./components/AgentHub"));
+
 export const App: React.FC = () => {
   const { t, i18n } = useTranslation();
   const [sessions, setSessions] = useState<SessionConfig[]>([]);
@@ -221,19 +260,31 @@ export const App: React.FC = () => {
 
   const {
     ui,
-    setSidebarOpen,
-    setSidebarWidth,
+    setSidebarLayout,
     setQuickBarOpen,
     setQuickBarRows,
-    setSidebarCollapsed,
-    setSenderOpen,
-    setHistoryOpen,
-    setFilesOpen,
-    setMonitorOpen,
-    setPortForwardOpen,
-    setTmuxOpen,
+    setSidebarFrequentOpen,
+    setCollapsedSessionPaths,
+    setMonitorIntervalMs,
+    setMonitorAlerts,
+    setAgentTasks,
   } = usePersistentUiState(currentWindowLabel() === "main");
-  const { sidebarOpen, sidebarWidth, senderOpen, historyOpen, filesOpen, monitorOpen, portForwardOpen, tmuxOpen } = ui;
+  const [senderRunning, setSenderRunning] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [transferring, setTransferring] = useState(false);
+  const [filesRequest, setFilesRequest] = useState(0);
+  const [tmuxRequest, setTmuxRequest] = useState(0);
+  const { zoom, toggleZoom: toggleDockZoom, reveal } = useSidebarZoom(ui.sidebarLayout);
+  const openPanel = useCallback((id: string) => {
+    reveal(id);
+    setSidebarLayout(cur => showPanel(addPanels(cur, [id]), id));
+  }, [setSidebarLayout, reveal]);
+  const closePlugin = (id: string) => {
+    if (isPanelVisible(layout, id)) setSidebarLayout(cur => togglePanel(cur, id, layout));
+  };
+  const sidebarPlugins = useSidebarPlugins(openPanel, closePlugin);
+  const panelIds = useMemo(() => [...Object.keys(builtinPanels), ...sidebarPlugins.map(p => p.id)], [sidebarPlugins]);
+  useEffect(() => setSidebarLayout(cur => addPanels(cur, panelIds)), [panelIds, setSidebarLayout]);
   // With no quick commands the bar stays out of the way, unless asked for (to add one).
   const [quickBarAsked, setQuickBarAsked] = useState(false);
   const quickBarOpen = ui.quickBarOpen && (allQuickCommands.length > 0 || quickBarAsked);
@@ -259,9 +310,6 @@ export const App: React.FC = () => {
     const key = syncErrorKey(err);
     return key ? t(key) : String(err);
   };
-  /** Pane the forwarding panel was opened for (pane menu); falls back to the active pane. */
-  const [forwardPaneId, setForwardPaneId] = useState<string | null>(null);
-
   const [sessionModalState, setSessionModalState] = useState<{
     open: boolean;
     editing: SessionConfig | null;
@@ -299,16 +347,15 @@ export const App: React.FC = () => {
     (req: ConfirmRequest) => new Promise<ConfirmAnswer>((resolve) => setConfirmQueue((q) => [...q, { req, resolve }])),
     []
   );
+  const [quickVars, setQuickVars] = useState<(QuickVarsRequest & { paneId: string }) | null>(null);
   const [pasteRequest, setPasteRequest] = useState<{ text: string; paste: (text: string) => void } | null>(null);
-  // Panel open flags (sender, history, files, monitor, port forwarding, tmux) live in `ui`
-  // so they are restored on the next start.
-  const [senderPaneId, setSenderPaneId] = useState<string | null>(null);
   /** SFTP file browser: the pane it was opened on, and the open file previews. */
   const [filesPaneId, setFilesPaneId] = useState<string | null>(null);
   /** tmux sessions panel: the pane it was opened on from the pane menu. */
   const [tmuxPaneId, setTmuxPaneId] = useState<string | null>(null);
   const [previews, setPreviews] = useState<PreviewRequest[]>([]);
   const [senders, setSenders] = useState<SenderItem[]>([]);
+  const [batchTasksOpen, setBatchTasksOpen] = useState(false);
   /** paneId -> log paused. */
   const [pausedLogs, setPausedLogs] = useState<Record<string, boolean>>({});
 
@@ -405,6 +452,7 @@ export const App: React.FC = () => {
     });
 
     const unlistenStatePromise = backend.onTerminalState((payload) => {
+      if (payload.status === "disconnected" || payload.status === "error") onAgentState(payload.instanceId, null);
       setWs((prev) => {
         const root = updateLeaf(prev.root, payload.instanceId, (leaf) => ({
           ...leaf,
@@ -535,7 +583,7 @@ export const App: React.FC = () => {
       void backend.saveDataFile("last_workspace", snap);
       const known = new Set(ids);
       const list = allLeaves(wsRef.current.root)
-        .filter((l) => known.has(l.session.id))
+        .filter((l) => !l.rdpLink && known.has(l.session.id))
         .map((l) => ({ id: l.session.id, label: l.session.label }));
       void backend.saveDataFile("last_sessions", list);
     }, 800);
@@ -550,11 +598,7 @@ export const App: React.FC = () => {
   const [sessionUsage, setSessionUsage] = useState<Record<string, { count: number; lastUsed: number }>>({});
   /** Saved sessions, most recently opened first. */
   const recentSessionIds = useMemo(
-    () =>
-      Object.entries(sessionUsage)
-        .filter(([id]) => sessions.some((s) => s.id === id))
-        .sort((a, b) => b[1].lastUsed - a[1].lastUsed)
-        .map(([id]) => id),
+    () => rankSessionsByUse(sessions, sessionUsage, "recent", 5),
     [sessionUsage, sessions]
   );
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -604,11 +648,9 @@ export const App: React.FC = () => {
     activeTabId: leaf.paneId,
   });
 
-  /** Open a session as a new tab in a group (default: the active group). */
-  /** `reuseFrom`: an SSH pane whose connection the new tab opens a channel on. */
-  /** Returns the new tab's pane id. */
-  const openSessionInNewTab = useCallback((session: SessionConfig, groupId?: string, reuseFrom?: string): string => {
-    const leaf = { ...makeLeafFromSession(session), ...(reuseFrom ? { reuseFrom } : {}) };
+  /** Insert a prepared tab in a group (default: the active group). */
+  const insertSessionTab = useCallback((leaf: TerminalLeafNode, groupId?: string) => {
+    noteSessionUse(leaf.session);
     setWs((prev) => {
       if (!prev.root) {
         const group = makeGroup(leaf);
@@ -626,13 +668,21 @@ export const App: React.FC = () => {
         activeGroupId: target.id,
       };
     });
-    return leaf.paneId;
   }, []);
+
+  /** `reuseFrom`: an SSH pane whose connection the new tab opens a channel on. */
+  const openSessionInNewTab = useCallback((session: SessionConfig, groupId?: string, reuseFrom?: string): string => {
+    const leaf = { ...makeLeaf(session), ...(reuseFrom ? { reuseFrom } : {}) };
+    insertSessionTab(leaf, groupId);
+    return leaf.paneId;
+  }, [insertSessionTab]);
 
   /** Open a session in a new split group beside the active group. */
   const openSessionInSplit = useCallback(
-    (session: SessionConfig, direction: SplitDirection = "horizontal", besideGroupId?: string) => {
-      const leaf = makeLeafFromSession(session);
+    (session: SessionConfig, direction: SplitDirection = "horizontal", besideGroupId?: string, reuseFrom?: string) => {
+      // A linked tab only opens next to its RDP tab (insertLinkedTab).
+      if (session.id.startsWith(RDP_CONSOLE_PREFIX)) return "";
+      const leaf = { ...makeLeafFromSession(session), ...(reuseFrom ? {reuseFrom} : {}) };
       const group = makeGroup(leaf);
       setWs((prev) => {
         if (!prev.root) return { root: group, activeGroupId: group.id };
@@ -646,9 +696,20 @@ export const App: React.FC = () => {
           activeGroupId: group.id,
         };
       });
+      return leaf.paneId;
     },
     []
   );
+
+  /** API drafts and "through this session" connections from the monitor, forwards, terminal, session tree and quick connect. */
+  const serviceLinks = makeServiceLinks({
+    t,
+    sessions: () => sessionsRef.current,
+    paneSession: (paneId) => findLeaf(wsRef.current.root, paneId)?.session ?? null,
+    open: (session, split) => (split ? openSessionInSplit(session, "horizontal") : openSessionInNewTab(session)),
+    newId: uid,
+    toast: setToast,
+  });
 
   const openQuickShell = useCallback(
     (proto: ProtocolType, groupId?: string) => {
@@ -667,6 +728,7 @@ export const App: React.FC = () => {
         adb: "ADB",
         database: "Database",
         files: "Files",
+        api: "API",
       };
       openSessionInNewTab(
         {
@@ -698,6 +760,26 @@ export const App: React.FC = () => {
       };
     });
   }, []);
+
+  const prepareLinkedTerminal = (link: RdpTerminalLink) => {
+    const root = wsRef.current.root;
+    const shell = terminalForDesktop(root, link);
+    if (!shell || linkedTab(root, link.pane)) return null;
+    return { ...makeLeaf(shell), rdpLink: link };
+  };
+  const insertLinkedTerminal = (child: TerminalLeafNode) => {
+    noteSessionUse(child.session);
+    setWs((prev) => insertLinkedTab(prev, child));
+  };
+
+  const openPowerShellTab = async (pane: string) => {
+    const existing = linkedTab(wsRef.current.root, pane);
+    if (existing) return activatePane(existing.paneId);
+    const link = await backend.rdpTerminalLink(pane);
+    const child = prepareLinkedTerminal(link);
+    if (!child) throw new Error(t("desktop.shell.unavailable"));
+    insertLinkedTerminal(child);
+  };
 
   /** Close tabs (terminals). Emptied groups disappear from the layout. */
   const closePanes = useCallback((requested: string[]) => {
@@ -763,7 +845,7 @@ export const App: React.FC = () => {
   const relayConfigured = Boolean(remoteOf(settings).relayUrl.trim());
   useEffect(() => shareStore.setRelayConfigured(relayConfigured), [relayConfigured]);
   const { dialogPane: shareDialogPane } = useShareStore();
-  const { auth: nodeAuth, nodes: nodeList } = useNodeStore();
+  const { auth: nodeAuth, nodes: nodeList, status: nodeStatus } = useNodeStore();
   const shareDialogLeaf = shareDialogPane ? findLeaf(ws.root, shareDialogPane) : null;
   // "Manage text highlights" of one pane (its rules live on the leaf, not in the settings).
   const [highlightPane, setHighlightPane] = useState<string | null>(null);
@@ -853,7 +935,13 @@ export const App: React.FC = () => {
   }, []);
 
   const handleReconnectPane = useCallback((paneId: string, creds?: ReconnectCredentials) => {
-    const current = findLeaf(wsRef.current.root, paneId)?.session;
+    const source = findLeaf(wsRef.current.root, paneId);
+    if (source?.rdpLink) {
+      if (findLeaf(wsRef.current.root, source.rdpLink.pane)) activatePane(source.rdpLink.pane);
+      else setToast(t("desktop.shell.unavailable"));
+      return;
+    }
+    const current = source?.session;
     if (!current) return;
     const credentials = loginPatch(creds);
 
@@ -880,13 +968,19 @@ export const App: React.FC = () => {
   const dispatchTerminalInput = useCallback((sourcePaneId: string, data: string) => {
     const root = wsRef.current.root;
     const scope = syncScopeRef.current;
+    if (scope === "off" || findLeaf(root, sourcePaneId)?.rdpLink) {
+      void backend.writeTerminal(sourcePaneId, data);
+      return;
+    }
     const targets = syncTargets({
       scope,
       pausedAll: syncPausedRef.current,
       pausedPanes: syncPausedPanesRef.current,
       channels: syncChannelsRef.current,
-      allPanes: scope === "off" ? [] : allLeaves(root).filter((l) => isTerminalSession(l.session)).map((l) => l.paneId),
-      visiblePanes: scope === "visible" ? allGroups(root).map((g) => activeLeafOf(g)!.paneId) : [],
+      allPanes: scope === "visible" ? [] : allLeaves(root).filter(isSyncTerminal).map((l) => l.paneId),
+      visiblePanes: scope === "visible"
+        ? allGroups(root).map((g) => activeLeafOf(g)!).filter(isSyncTerminal).map((l) => l.paneId)
+        : [],
       sourcePaneId,
     });
     if (targets.length <= 1) void backend.writeTerminal(sourcePaneId, data);
@@ -953,7 +1047,32 @@ export const App: React.FC = () => {
   const adbTargets = allLeaves(ws.root)
     .filter((l) => l.session.protocol === "adb" && !isLogcatSession(l.session) && l.status === "connected")
     .map((l) => ({ paneId: l.paneId, title: tabTitle(l), summary: sessionTargetSummary(l.session), remote: Boolean(l.session.adb?.via) }));
+  // Only explicit opens bind a device. Restoring or reorganizing groups must not start mirroring a new target.
+  const adbDefault = adbTargets.find(x => x.paneId === activeLeaf?.paneId)?.paneId ?? adbTargets[0]?.paneId;
+  const devicesAvailable = !!(adbDefault || mirrorSerial || recording);
+  const layout = useMemo(() => availableLayout(ui.sidebarLayout, panelIds.filter(id =>
+    !isDevicePanel(id) || devicesAvailable || ui.sidebarLayout.pinned.includes(id)
+  )), [ui.sidebarLayout, panelIds, devicesAvailable]);
+  const displayed = useMemo(() => zoomLayout(layout, zoom), [layout, zoom]);
+  const toggleSidebar = (side: DockSide) => setSidebarLayout(cur => toggleSide(cur, side, layout[side]));
+  const toggleTool = (id: string) => {
+    const visible = isPanelVisible(displayed, id);
+    if (id === "agent" && !visible && waiting) setAgentTasks(true);
+    if (!visible && adbDefault) {
+      if (id === "mirror" && !mirrorPaneId) setMirrorPaneId(adbDefault);
+      if (id === "adb" && !adbPanelPaneId) setAdbPanelPaneId(adbDefault);
+    }
+    if (visible) setSidebarLayout(cur => togglePanel(cur, id, layout));
+    else openPanel(id);
+  };
   const monitorTargets = [...forwardTargets, ...adbTargets];
+  const alertTarget =
+    monitorTargets.find((x) => x.paneId === activeLeaf?.paneId) ?? monitorTargets[0] ?? null;
+  const monitorAlertLevel = useMonitorAlerts(
+    alertTarget?.paneId ?? null,
+    alertTarget?.title ?? "",
+    ui.monitorAlerts,
+  );
   const mirrorTargets = [
     ...adbTargets,
     ...(mirrorSerial ? [{ paneId: `serial:${mirrorSerial.serial}`, title: mirrorSerial.label, summary: mirrorSerial.serial, serial: mirrorSerial.serial }] : []),
@@ -961,6 +1080,7 @@ export const App: React.FC = () => {
   const openSerialMirror = (serial: string, label: string) => {
     setMirrorSerial({ serial, label });
     setMirrorPaneId(`serial:${serial}`);
+    openPanel("mirror");
   };
   /** ADB actions (palette / shortcuts): the active ADB tab, else the first connected one. */
   const runAdbAction = (tool: "mirror" | "apps" | "logcat") => {
@@ -973,25 +1093,38 @@ export const App: React.FC = () => {
       (tool === "logcat" ? active ?? shells[0] : undefined);
     if (tool === "logcat" && leaf) return openAdbTool(leaf, "logcat");
     if (!leaf || leaf.status !== "connected") return setToast(t("adb.noSession"));
-    if (tool === "mirror" && mirrorPaneId === leaf.paneId) return setMirrorPaneId(null);
-    if (tool === "apps" && adbPanelPaneId === leaf.paneId) return setAdbPanelPaneId(null);
+    if (tool === "mirror" && mirrorPaneId === leaf.paneId) return toggleTool("mirror");
+    if (tool === "apps" && adbPanelPaneId === leaf.paneId) return toggleTool("adb");
     openAdbTool(leaf, tool);
   };
   const openAdbTool = (leaf: TerminalLeafNode, tool: "mirror" | "apps" | "logcat" | "files") => {
-    if (tool === "mirror") setMirrorPaneId(leaf.paneId);
-    else if (tool === "apps") setAdbPanelPaneId(leaf.paneId);
-    else if (tool === "files") openFileBrowser(leaf.paneId);
+    if (tool === "mirror") {
+      setMirrorPaneId(leaf.paneId);
+      openPanel("mirror");
+    } else if (tool === "apps") {
+      setAdbPanelPaneId(leaf.paneId);
+      openPanel("adb");
+    } else if (tool === "files") openFileBrowser(leaf.paneId);
     else openSessionInNewTab(logcatSessionOf(leaf.session, uid("logcat"), `Logcat · ${tabTitle(leaf)}`));
   };
 
-  // SSH tabs in this window, for the file browser (offline ones stay listed while selected).
+  // Shells with a file browser. Node bookmarks belong to the node, never the empty host:22.
   const sftpTargets: SftpTarget[] = useMemo(
     () =>
       allLeaves(ws.root)
-        .filter((l) => l.session.protocol === "ssh" || (l.session.protocol === "adb" && !isLogcatSession(l.session)))
-        .map((l) => ({ paneId: l.paneId, title: tabTitle(l), connected: l.status === "connected", hostKey: hostKeyOf(l.session) })),
+        .flatMap((l): SftpTarget[] => {
+          const session = l.session;
+          const status = nodeStatus[session.node ?? ""];
+          const shell = nodeShell(session, status);
+          if (!shell && session.protocol !== "ssh" && !(session.protocol === "adb" && !isLogcatSession(session))) return [];
+          return [{
+            paneId: l.paneId, title: tabTitle(l), connected: l.status === "connected",
+            hostKey: shell ? "node:" + session.node : hostKeyOf(session),
+            nodeShell: shell, nodeAccess: shell ? nodeFileAccess(status) : undefined,
+          }];
+        }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ws.root]
+    [ws.root, nodeStatus]
   );
   const tmuxTargets: TmuxTarget[] = useMemo(
     () =>
@@ -1005,10 +1138,61 @@ export const App: React.FC = () => {
   );
   const openFileBrowser = useCallback((paneId: string | null) => {
     setFilesPaneId(paneId);
-    setFilesOpen(true);
-  }, []);
+    setFilesRequest(v => v + 1);
+    openPanel("files");
+  }, [openPanel]);
+  type PendingDrop = { leaf: TerminalLeafNode; items: DropItem[]; epoch: string };
+  const [pendingDrops, setPendingDrops] = useState<ReadonlyMap<string, PendingDrop>>(() => new Map());
+  const [terminalStages, setTerminalStages] = useState<Record<string, StageProgress>>({});
+  const sameNodePane = (leaf: TerminalLeafNode) => sameDropSession(findLeaf(wsRef.current.root, leaf.paneId), leaf);
+  useEffect(() => {
+    if (pendingDrops.size) setPendingDrops(prev => retainPendingDrops(prev, drop => sameNodePane(drop.leaf)));
+  }, [ws.root, pendingDrops]);
+  const prepareNodeDrop = async (leaf: TerminalLeafNode, action: (report: (p: StageProgress) => void) => Promise<void>) => {
+    const pane = leaf.paneId;
+    try {
+      const accepted = await withDropLock(pane, async () => {
+        openFileBrowser(pane);
+        const report = (p: StageProgress) => setTerminalStages(prev => ({ ...prev, [pane]: p }));
+        report({ done: 0, total: 0 });
+        try {
+          await action(report);
+        } finally {
+          setTerminalStages(prev => {
+            const next = { ...prev };
+            delete next[pane];
+            return next;
+          });
+        }
+      });
+      if (!accepted) setToast(t("sftp.nodeBusy"));
+    } catch (e) {
+      setToast(String(e));
+    }
+  };
+  const sendNodeDrop = ({ leaf, items, epoch }: PendingDrop, dir: string, report: (p: StageProgress) => void) =>
+    enqueueDrop(items, leaf.paneId, dir, sftpOf(settingsRef.current), report, {
+      epoch, current: () => sameNodePane(leaf), error: t("sftp.nodeReconnect"),
+    });
+  const finishNodeDrop = (drop: PendingDrop, dir: string) =>
+    prepareNodeDrop(drop.leaf, report => sendNodeDrop(drop, dir, report));
+  const nodeDrop = (leaf: TerminalLeafNode, dt: DataTransfer, dir?: string) => {
+    if (pendingDrops.has(leaf.paneId)) {
+      openFileBrowser(leaf.paneId);
+      return setToast(t("sftp.nodeChoose"));
+    }
+    // Read DataTransfer synchronously before yielding to the native session lookup.
+    return prepareNodeDrop(leaf, async report => {
+      const [items, { epoch }] = await Promise.all([collectDrop(dt), backend.nodeFileSession(leaf.paneId)]);
+      if (!items.length) return setToast(t("sftp.nodeNoFiles"));
+      if (!sameNodePane(leaf)) return setToast(t("sftp.nodeReconnect"));
+      const drop = { leaf, items, epoch };
+      if (dir) await sendNodeDrop(drop, dir, report);
+      else setPendingDrops(prev => new Map(prev).set(leaf.paneId, drop));
+    });
+  };
   const editLocalPreview = (req: PreviewRequest) =>
-    void backend.sftpEditStart(req.instanceId, req.path, sftpOf(settingsRef.current).editor).catch((e) => setToast(String(e)));
+    void backend.sftpEditStart(req.instanceId, req.path, sftpOf(settingsRef.current).editor, req.nodeEpoch).catch((e) => setToast(String(e)));
   const downloadPreview = async (req: PreviewRequest) => {
     const s = sftpOf(settingsRef.current);
     const dir = s.downloadDir || (await downloadDirPath().catch(() => ""));
@@ -1021,8 +1205,7 @@ export const App: React.FC = () => {
         remotePath: req.path,
         options: { conflict: s.conflict, preserveTimes: s.preserveTimes, protocol: s.protocol },
       },
-    ]);
-    setToast(t("sftp.queued", { name: req.name }));
+    ], req.nodeEpoch).then(() => setToast(t("sftp.queued", { name: req.name }))).catch(e => setToast(String(e)));
   };
 
   const saveTunnelRule = (sessionId: string, rule: TunnelConfig) => {
@@ -1162,6 +1345,8 @@ export const App: React.FC = () => {
     if (!leaf) return null;
     return {
       leaf: { ...leaf, attached: true, restoreContent: serializePane(paneId) },
+      cwd: paneCwd.get(paneId),
+      agent: agentStates[paneId],
       logPath: logPaths[paneId] ?? null,
       syncChannel: syncChannels[paneId] ?? null,
     };
@@ -1171,6 +1356,7 @@ export const App: React.FC = () => {
   /** Drop a tab from this window without closing its connection. */
   const detachPane = (paneId: string) => {
     terminalBus.clearPane(paneId);
+    paneCwd.forget(paneId);
     paneApis.current.delete(paneId);
     setWs((prev) => {
       const root = removeTab(prev.root, paneId);
@@ -1222,6 +1408,8 @@ export const App: React.FC = () => {
     if (!leaves.length) return;
     setWs((prev) => placeLeaves(prev.root, leaves, zone, prev.activeGroupId, { group: uid("group"), split: uid("split") }));
     for (const p of packs) {
+      if (p.cwd) paneCwd.set(p.leaf.paneId, p.cwd);
+      if (p.agent) setAgentStates(prev=>({...prev,[p.leaf.paneId]:p.agent}));
       if (p.logPath) setLogPaths((m) => ({ ...m, [p.leaf.paneId]: p.logPath! }));
       if (p.syncChannel) setSyncChannels((m) => ({ ...m, [p.leaf.paneId]: p.syncChannel as SyncChannel }));
     }
@@ -1514,7 +1702,8 @@ export const App: React.FC = () => {
 
   const openTmuxPanel = (paneId: string | null) => {
     setTmuxPaneId(paneId);
-    setTmuxOpen(true);
+    setTmuxRequest(v => v + 1);
+    openPanel("tmux");
   };
   /** A tmux line goes to that pane only (not to panes it is synced with). */
   const typeTmux = (paneId: string, line: string) => {
@@ -1537,8 +1726,15 @@ export const App: React.FC = () => {
       case "view.commandPalette":
         setPaletteOpen((v) => !v);
         return true;
+      case "view.toggleLeftSidebar":
+      case "view.toggleRightSidebar":
+        toggleSidebar(id === "view.toggleLeftSidebar" ? "left" : "right");
+        return true;
+      case "view.resetSidebars":
+        setSidebarLayout(addPanels(defaultSidebarLayout(), panelIds));
+        return true;
       case "view.toggleSidebar":
-        setSidebarOpen((v) => !v);
+        toggleTool("sessions");
         return true;
       case "view.toggleQuickBar":
         toggleQuickBar();
@@ -1556,7 +1752,7 @@ export const App: React.FC = () => {
         setCredentialsOpen(true);
         return true;
       case "view.portForward":
-        setPortForwardOpen((v) => !v);
+        toggleTool("forward");
         return true;
       case "adb.mirror":
         runAdbAction("mirror");
@@ -1568,7 +1764,7 @@ export const App: React.FC = () => {
         runAdbAction("apps");
         return true;
       case "view.serverMonitor":
-        setMonitorOpen((v) => !v);
+        toggleTool("monitor");
         return true;
       case "view.settings":
         openSettings("general");
@@ -1599,7 +1795,7 @@ export const App: React.FC = () => {
         return Boolean(leaf);
       case "terminal.tmux":
         setTmuxPaneId(null);
-        setTmuxOpen((v) => !v);
+        toggleTool("tmux");
         return true;
       case "tab.newShell":
         openQuickShell("powershell");
@@ -1690,15 +1886,20 @@ export const App: React.FC = () => {
         if (leaf && logPaths[leaf.paneId]) paneExtrasRef.current.onPauseLog(leaf.paneId, !pausedLogs[leaf.paneId]);
         return Boolean(leaf);
       case "view.sender":
-        setSenderPaneId(null);
-        setSenderOpen((v) => !v);
+        toggleTool("sender");
         return true;
       case "view.history":
-        setHistoryOpen((v) => !v);
+        toggleTool("history");
+        return true;
+      case "view.agentHistory":
+        setHubRequest(undefined);
+        openPanel("agent");
+        setAgentTasks(false);
+        setHistoryFocus(n=>n+1);
         return true;
       case "view.files":
         setFilesPaneId(null);
-        setFilesOpen((v) => !v);
+        toggleTool("files");
         return true;
       case "window.lock":
         setLocked(true);
@@ -1733,12 +1934,31 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    let lastApiKey = "";
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const inXterm = Boolean(target?.closest?.(".xterm"));
       const inField = !inXterm && Boolean(target?.closest?.("input, textarea, select, [contenteditable]"));
       // Capture phase runs before DesktopPane: don't execute a local action for a remote keystroke.
-      if (inField || locked || target?.matches("[data-desktop-input]")) return;
+      if (locked || target?.matches("[data-desktop-input]") || target?.closest(".rdp-drive-guide")) return;
+      // Let ApiPane handle request keys before the global close-session and new-shell bindings.
+      // Holding W across a session close must not then close the newly activated session.
+      if (!e.repeat) lastApiKey = "";
+      if (e.repeat && lastApiKey && e.code === lastApiKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (activeLeafRef.current?.session.protocol === "api" && requestTabShortcut(e)) {
+        lastApiKey = e.code;
+        return;
+      }
+      const combo = comboFromEvent(e);
+      const action = combo && actionForCombo(keymapRef.current, combo);
+      if (inField) {
+        if (!target?.closest(".sidebar-content") || !action || !SIDEBAR_ACTIONS.has(action)) return;
+        if (!e.ctrlKey && !e.altKey && !e.metaKey && !/^F[0-9]+$/.test(e.code)) return;
+      }
       // Alt+1..9: tab N of the active group.
       if (e.altKey && !e.ctrlKey && !e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
         const ws0 = wsRef.current;
@@ -1751,8 +1971,6 @@ export const App: React.FC = () => {
         }
         return;
       }
-      const combo = comboFromEvent(e);
-      const action = combo && actionForCombo(keymapRef.current, combo);
       if (action && runActionRef.current(action)) {
         e.preventDefault();
         e.stopPropagation();
@@ -1823,7 +2041,7 @@ export const App: React.FC = () => {
     if (syncScope === "off") return out;
     if (syncScope === "channels") {
       for (const [paneId, ch] of Object.entries(syncChannels)) {
-        out[paneId] = t("pane.syncChannel", { channel: ch });
+        if (!findLeaf(ws.root, paneId)?.rdpLink) out[paneId] = t("pane.syncChannel", { channel: ch });
       }
       return out;
     }
@@ -1831,7 +2049,7 @@ export const App: React.FC = () => {
       syncScope === "all"
         ? allLeaves(ws.root)
         : allGroups(ws.root).map((g) => activeLeafOf(g)!)
-    ).filter((l) => isTerminalSession(l.session));
+    ).filter(isSyncTerminal);
     if (leaves.length > 1) leaves.forEach((l) => (out[l.paneId] = t("pane.syncing")));
     return out;
   }, [syncScope, syncChannels, ws.root, t]);
@@ -1851,6 +2069,26 @@ export const App: React.FC = () => {
 
   const [tabMarks, setTabMarks] = useState<Record<string, TabMark>>({});
   const [agentStates, setAgentStates] = useState<Record<string, AgentStatus>>({});
+  const [hubRequest,setHubRequest] = useState<{source:import("./utils/agentHistory").HistorySource;status:AgentStatus}>();
+  const [historyFocus,setHistoryFocus] = useState(0);
+  const agentVisible = !locked && !nativeFullscreen && isPanelVisible(displayed,"agent");
+  useEffect(() => {
+    if (!agentVisible) { setHubRequest(undefined); setHistoryFocus(0); }
+  }, [agentVisible]);
+  const agentLeaves = useMemo(() => allLeaves(ws.root), [ws.root]);
+  const sources = useMemo(() => historySources(agentLeaves, nodeList, t("hub.here")), [agentLeaves, nodeList, t]);
+  const currentSource = activeLeaf && sources.find(s => s.key === sourceKey(activeLeaf.session));
+  const live = useAgentLive(agentLeaves,sources,agentStates,activeLeaf?.paneId,locked);
+  const activeAgent = activeLeaf && live.tasks[activeLeaf.paneId];
+  const jumpAgent = (id: string) => {
+    setZoomedGroupId(null);
+    activatePane(id);
+    requestAnimationFrame(() => paneApis.current.get(id)?.focus());
+  };
+  const {peers, focus:focusAgent} = useAgentTasks(agentLeaves,live.tasks,locked,jumpAgent);
+  const allAgents = [...Object.values(agentStates),...peers.map(p=>p.status)];
+  const waiting = allAgents.filter(s => ["blocked","done","error"].includes(s.state)).length;
+  const running = allAgents.filter(s => s.state === "working").length;
   const [winFocused, setWinFocused] = useState(() => document.hasFocus());
   useEffect(() => {
     const on = () => setWinFocused(true);
@@ -1955,8 +2193,8 @@ export const App: React.FC = () => {
         delete next[paneId];
         return next;
       }
-      if (old && old.state === status.state && old.kind === status.kind && old.app === status.app && old.source === status.source) return prev;
-      return { ...prev, [paneId]: status };
+      const next = mergeAgentStatus(old,status);
+      return next===old ? prev : { ...prev, [paneId]: next };
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -2032,9 +2270,14 @@ export const App: React.FC = () => {
 
   /** Agents asking to open a session (MCP open_session): answered in the main window. */
   const [aiOpenRequests, setAiOpenRequests] = useState<AiOpenRequest[]>([]);
+  const answerAiOpenRef = useRef<(req: AiOpenRequest, accept: boolean) => void>(() => {});
   useEffect(() => {
     if (currentWindowLabel() !== "main") return;
     const unReq = backend.onMcpOpenRequest((req) => {
+      if (req.autoAllow) {
+        answerAiOpenRef.current(req, true);
+        return;
+      }
       setAiOpenRequests((prev) => (prev.some((p) => p.requestId === req.requestId) ? prev : [...prev, req]));
       flashTaskbar();
     });
@@ -2045,10 +2288,19 @@ export const App: React.FC = () => {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const answerAiOpen = (req: AiOpenRequest, accept: boolean) => {
+  const answerAiOpen = async (req: AiOpenRequest, accept: boolean) => {
     setAiOpenRequests((prev) => prev.filter((r) => r.requestId !== req.requestId));
     if (!accept) {
-      void backend.mcpOpenRespond(req.requestId, { accept: false });
+      await backend.mcpOpenRespond(req.requestId, { accept: false });
+      return;
+    }
+    if (req.rdpLink) {
+      const existing = linkedTab(wsRef.current.root, req.rdpLink.pane);
+      const child = !existing && prepareLinkedTerminal(req.rdpLink);
+      const current = await backend.mcpOpenRespond(req.requestId, child
+        ? { accept: true, pane: child.paneId, title: tabTitle(child) }
+        : { accept: true, error: t(existing ? "desktop.shell.alreadyOpen" : "desktop.shell.unavailable") });
+      if (current && child) insertLinkedTerminal(child);
       return;
     }
     const session = req.sessionId
@@ -2059,16 +2311,23 @@ export const App: React.FC = () => {
     if (!session) {
       const error = req.sessionId ? t("ai.openMissing", { name: req.label }) : t("ai.openUnparsed", { target: req.target ?? "" });
       setToast(error);
-      void backend.mcpOpenRespond(req.requestId, { accept: true, error });
+      await backend.mcpOpenRespond(req.requestId, { accept: true, error });
       return;
     }
-    const pane = openSessionInNewTab(session);
+    // Occluded WebViews can receive a stale request after the backend has
+    // cancelled it. Commit the pane id before opening any connection.
+    const next = makeLeaf(session);
     // Same rule as the pane's own login prompt: no connection until the user types these
     // (an RDP pane with NLA asks for its credentials before connecting, too).
     const needsLogin =
       (session.protocol === "ssh" && (!session.username.trim() || (session.authType === "password" && !hasSavedLogin(session)))) ||
       missingDesktopCredentials(session) !== null;
-    void backend.mcpOpenRespond(req.requestId, { accept: true, pane, needsLogin, title: session.label });
+    if (await backend.mcpOpenRespond(req.requestId, { accept: true, pane: next.paneId, needsLogin, title: session.label })) {
+      insertSessionTab(next);
+    }
+  };
+  answerAiOpenRef.current = (req, accept) => {
+    void answerAiOpen(req, accept).catch((err) => setToast(backendErrorText(err)));
   };
 
   // A phone closes a tab (locked ones are skipped; the phone already asked).
@@ -2134,7 +2393,7 @@ export const App: React.FC = () => {
   const remoteTabsJson = JSON.stringify(
     allGroups(ws.root).flatMap((g) =>
       // Database and file panes have no screen to mirror on the phone.
-      g.tabs.filter((l) => l.session.protocol !== "database" && l.session.protocol !== "files").map((l) => ({
+      g.tabs.filter((l) => l.session.protocol !== "database" && l.session.protocol !== "files" && l.session.protocol !== "api").map((l) => ({
         id: l.paneId,
         title: tabTitle(l),
         status: l.status,
@@ -2269,13 +2528,13 @@ export const App: React.FC = () => {
       if (!findLeaf(wsRef.current.root, p.paneId)) return;
       onAgentState(
         p.paneId,
-        p.state === "clear" ? null : { state: p.state as AgentState, kind: p.kind || undefined, app: normalizeApp(p.app), source: "hook", since: Date.now() }
+        p.state === "clear" ? null : { state: p.state as AgentState, kind: p.kind || undefined, app: normalizeApp(p.app), sessionId: p.sessionId, source: "hook", since: Date.now() }
       );
     });
     return () => void un.then((f) => f());
   }, [onAgentState]);
 
-  const { agentHookStatus, agentHooks } = useAgentHooks(setToast);
+  const { agentHookStatus, agentHooks, claudeContext } = useAgentHooks(setToast);
 
   /** X / Y / ZModem from the pane menu. */
   const modemTransfer = async (leaf: TerminalLeafNode, protocol: "xmodem" | "ymodem" | "zmodem", send: boolean) => {
@@ -2320,6 +2579,8 @@ export const App: React.FC = () => {
   };
 
   const paneExtras: PaneExtras = {
+    onRdpPowerShell: openPowerShellTab,
+    linkedPowerShell: (pane) => linkedTab(ws.root, pane)?.paneId,
     onLogcatPrefs: (paneId: string, prefs: LogcatPrefs) =>
       setWs((prev) => ({
         ...prev,
@@ -2343,6 +2604,7 @@ export const App: React.FC = () => {
       const parsed = parseQuickConnectInput(target, nodeStore.nodes);
       if (parsed) openSessionInNewTab(parsed);
     },
+    serviceLinks,
     pausedLogs,
     onPauseLog: (paneId, paused) => {
       void backend
@@ -2378,6 +2640,7 @@ export const App: React.FC = () => {
     },
     onModemTransfer: (leaf, protocol, send) => void modemTransfer(leaf, protocol, send),
     onOpenFileBrowser: (paneId) => openFileBrowser(paneId),
+    onNodeDrop: (leaf, dt, dir) => void nodeDrop(leaf, dt, dir),
     filesHost: {
       settings: sftpOf(settings),
       onSettings: (patch) => saveSettings({ ...settingsRef.current, sftp: { ...sftpOf(settingsRef.current), ...patch } }),
@@ -2392,6 +2655,33 @@ export const App: React.FC = () => {
           port: leaf.session.port || 22,
           label: leaf.session.label || leaf.session.host,
         }),
+    },
+    apiHost: {
+      sessions,
+      openSessionIds: allLeaves(ws.root)
+        .filter((l) => l.session.protocol === "ssh" && l.status === "connected")
+        .map((l) => l.session.id),
+      sshPanes: allLeaves(ws.root)
+        .filter((l) => l.session.protocol === "ssh" && l.status === "connected")
+        .map((l) => ({ paneId: l.paneId, name: tabTitle(l), session: l.session })),
+      // "Run in terminal": a new tab (on an SSH pane's connection with `reuseFrom`).
+      openTerminal: (session, reuseFrom) => void openSessionInNewTab(session, undefined, reuseFrom),
+      ask,
+      onSaveSession: async (sessionId, patch, paneId) => {
+        const current = sessionsRef.current;
+        if (!current.some((s) => s.id === sessionId)) return false;
+        const saved = await persistSessions(current.map((s) => (s.id === sessionId ? { ...s, ...patch } : s)));
+        if (saved && paneId) {
+          // Keep the active API pane's default route and folder in sync with its profile.
+          setWs((prev) => ({
+            ...prev,
+            root: updateLeaf(prev.root, paneId, (leaf) =>
+              leaf.session.id === sessionId ? { ...leaf, session: { ...leaf.session, ...patch } } : leaf
+            ),
+          }));
+        }
+        return saved;
+      },
     },
     commandWatches,
     onToggleCommandWatch: toggleCommandWatch,
@@ -2410,6 +2700,7 @@ export const App: React.FC = () => {
     onAuthPrompt,
     onInjectShellIntegration: (paneId) => injectShellIntegration(paneId),
     onAgentHooks: (leaf, install) => void agentHooks(leaf, install),
+    onClaudeContext: (leaf) => void claudeContext(leaf),
     agentHookStatus: (leaf, fresh) => agentHookStatus(leaf, fresh),
     onToast: (message) => setToast(message),
     onAddOnekey: (paneId) => setCredentialsOpen({ paneId, name: findLeaf(wsRef.current.root, paneId)?.session.label ?? "" }),
@@ -2468,6 +2759,7 @@ export const App: React.FC = () => {
     onLogStarted: (paneId, path) => setLogPaths((prev) => ({ ...prev, [paneId]: path })),
     onRevealLog: (paneId) => void backend.revealLog(logPaths[paneId] ?? null),
     onDuplicateInNewTab: (leaf, reuse) => {
+      if (leaf.rdpLink) return activatePane(leaf.paneId);
       const group = findGroupOfPane(wsRef.current.root, leaf.paneId);
       // Menu items pass reuse explicitly; the shortcut and tab mouse action follow the setting.
       const useSsh = reuse === undefined ? duplicateReusesSsh(settingsRef.current.reuseSshConnection, leaf) : reuse && canReuseSsh(leaf);
@@ -2662,16 +2954,30 @@ export const App: React.FC = () => {
   };
 
   const handleDuplicateSession = (session: SessionConfig) => {
+    const id = uid("sess");
     const copy: SessionConfig = {
       ...session,
-      id: uid("sess"),
+      id,
       label: `${session.label} (${t("sidebar.copySuffix")})`,
+      ...(session.protocol === "api" ? { api: {} } : {}),
     };
     persistSessions([...sessions, copy]);
   };
 
-  const handleDeleteSession = (session: SessionConfig) => {
-    persistSessions(sessions.filter((s) => s.id !== session.id));
+  const handleDeleteSession = async (session: SessionConfig) => {
+    // Sessions going through this one lose their route: say which, before deleting.
+    const users = viaReferrers(sessionsRef.current, [session.id]);
+    if (users.length) {
+      const answer = await ask({
+        title: t("via.deleteTitle"),
+        message: t("via.deleteMessage", { name: viaName(session), count: users.length }),
+        detail: referrerList(users),
+        okLabel: t("via.deleteOk"),
+        danger: true,
+      });
+      if (!answer.ok) return;
+    }
+    void persistSessions(removeSessions(sessionsRef.current, [session.id]));
   };
 
   // ---------------------------------------------------------------- session groups
@@ -2722,6 +3028,7 @@ export const App: React.FC = () => {
     }
     if (!(await applyGroupEdit(moveGroupSessions(sessionsRef.current, from, to), (targets) => remapTargets(targets, from, to)))) return false;
     updateFolders((folders) => relocateFolders(folders, from, to));
+    setCollapsedSessionPaths((paths) => remapCollapsedPaths(paths, from, to));
     return true;
   };
 
@@ -2741,21 +3048,31 @@ export const App: React.FC = () => {
     if (!answer.ok) return;
     if (await applyGroupEdit(dissolveGroupSessions(before, path), (targets) => dissolveTargets(targets, before, path))) {
       updateFolders((folders) => dissolveFolders(folders, path));
+      setCollapsedSessionPaths((paths) => remapCollapsedPaths(paths, path, parent));
     }
   };
 
   const deleteGroup = async (path: string) => {
     const before = sessionsRef.current;
     const removed = new Set(before.filter((s) => isInGroupPath(s.group, path)).map((s) => s.id));
+    // Sessions outside the group going through an SSH session in it lose their route.
+    const users = viaReferrers(before, removed);
     const answer = await ask({
       title: t("sidebar.group.deleteTitle"),
       message: t("sidebar.group.deleteMessage", { name: groupLabel(path), count: removed.size }),
+      body: users.length ? (
+        <>
+          <p className="confirm-message">{t("via.groupNote", { count: users.length })}</p>
+          <pre className="confirm-detail mono">{referrerList(users)}</pre>
+        </>
+      ) : undefined,
       okLabel: t("sidebar.group.deleteOk"),
       danger: true,
     });
     if (!answer.ok) return;
-    if (await applyGroupEdit(removeGroupSessions(before, path), (targets) => removeTargets(targets, removed, path))) {
+    if (await applyGroupEdit(clearViaReferences(removeGroupSessions(before, path), removed), (targets) => removeTargets(targets, removed, path))) {
       updateFolders((folders) => removeFolders(folders, path));
+      setCollapsedSessionPaths((paths) => paths.filter((p) => !isInGroupPath(p, path)));
     }
   };
 
@@ -2820,6 +3137,17 @@ export const App: React.FC = () => {
   }, [sessions]);
 
   const handleQuickConnect = (raw: string, inSplit: boolean) => {
+    // A URL or a pasted curl / grpcurl / websocat command: an API draft.
+    const api = apiQuickInput(raw, nodeStore.nodes);
+    if (api) {
+      const options = { node: api.node, split: inSplit };
+      if ("url" in api) {
+        // The history is synced: not a URL with a login in it, nor a command (its headers may hold tokens).
+        if (!/^[a-z]+:\/\/[^/?#]*@/i.test(api.url)) rememberQuickConnect(raw);
+        serviceLinks.openApiDraft({ url: api.url }, null, options);
+      } else void serviceLinks.openApiCommand(api.command, null, options);
+      return;
+    }
     const parsed = parseQuickConnectInput(raw, nodeStore.nodes);
     if (!parsed) return;
     rememberQuickConnect(raw);
@@ -2886,29 +3214,259 @@ export const App: React.FC = () => {
       setToast(t("quickManager.noTerminal"));
       return;
     }
-    dispatchTerminalInput(leaf.paneId, quickPayload(qc));
-    paneApis.current.get(leaf.paneId)?.focus();
+    const vars = quickVariables(qc.command);
+    if (!vars.length) {
+      sendQuickCommand(leaf.paneId, qc, {});
+      return;
+    }
+    void (async () => {
+      const s = leaf.session;
+      const ctx = {
+        cwd: paneCwd.get(leaf.paneId),
+        host: s.host,
+        port: s.host ? s.port : undefined,
+        user: s.username,
+        session: tabTitle(leaf),
+        clipboard: vars.some((v) => v.builtin === "clipboard") ? await backend.readClipboard() : undefined,
+      };
+      const known: Record<string, string> = {};
+      const asked = vars.filter((v) => {
+        const value = v.builtin ? quickBuiltinValue(v.builtin, ctx) : undefined;
+        if (value === undefined) return true;
+        known[v.name] = value;
+        return false;
+      });
+      if (!asked.length) {
+        sendQuickCommand(leaf.paneId, qc, known);
+        return;
+      }
+      const last = lastQuickValues(qc.id);
+      const initial = Object.fromEntries(asked.map((v) => [v.name, last[v.name] ?? v.defaultValue ?? ""]));
+      setQuickVars({ command: qc, asked, known, initial, paneId: leaf.paneId });
+    })();
+  };
+  const sendQuickCommand = (paneId: string, qc: QuickCommand, values: Record<string, string>) => {
+    dispatchTerminalInput(paneId, quickPayload(qc, values));
+    paneApis.current.get(paneId)?.focus();
   };
   const runQuickCommandRef = useRef(runQuickCommand);
   runQuickCommandRef.current = runQuickCommand;
 
-  const handleSidebarResizeStart = (e: React.MouseEvent) => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const initialW = sidebarWidth;
-
-    const onMove = (ev: MouseEvent) => {
-      const next = Math.min(480, Math.max(190, initialW + (ev.clientX - startX)));
-      setSidebarWidth(next);
-    };
-    const onUp = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-      document.body.style.cursor = "";
-    };
-    document.body.style.cursor = "col-resize";
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+  const panelContent: PanelContent = {
+    agent: (visible) => !locked && (
+      <React.Suspense fallback={null}>
+        <AgentHub visible={visible} sources={sources} leaves={agentLeaves} states={live.tasks} initial={currentSource?.key ?? "local"}
+          searchFocus={historyFocus}
+          link={(paneId,item)=>setAgentStates(prev=>{
+            const s=prev[paneId];
+            if (!s || s.sessionId || s.app!==item.app) return prev;
+            return {...prev,[paneId]:{...s,manual:true,sessionId:item.id}};
+          })}
+          tasks={ui.agentTasks} setTasks={setAgentTasks} activeId={activeLeaf?.paneId}
+          request={hubRequest} consume={()=>setHubRequest(undefined)}
+          peers={peers} jump={focusAgent}
+          openProject={(source,dir,label)=>{
+            const session=projectTerminalConfig(source,dir,label,uid("quick"));
+            if (!session) return setToast(t("hub.invalidDir"));
+            openSessionInNewTab(session,undefined,session.protocol==="ssh" ? source.leaf?.paneId : undefined);
+            setZoomedGroupId(null);
+          }}
+          launch={(item, source, mode) => {
+            const open = findOpenPane(agentLeaves, live.tasks, source, item);
+            if (open && mode !== "fork") return jumpAgent(open.paneId);
+            const peer = peers.find(p=>p.key === source.key && p.status.app === item.app && p.status.sessionId === item.id);
+            if (peer && mode !== "fork") return focusAgent(peer.paneId);
+            const session = resumeConfig(source, item, mode === "fork", uid("quick"));
+            if (!session) return setToast(t("hub.invalid"));
+            const reuse = session.protocol === "ssh" ? source.leaf?.paneId : undefined;
+            const id = mode === "split" ? openSessionInSplit(session, "horizontal", undefined, reuse) : openSessionInNewTab(session, undefined, reuse);
+            if (mode !== "fork") onAgentState(id, {app:item.app, sessionId:item.id, state:"idle", since:Date.now(), source:"screen"});
+            setZoomedGroupId(null);
+          }}/>
+      </React.Suspense>
+    ),
+    sessions: (visible) => (
+      <SessionSidebar
+        visible={visible}
+        sessions={sessions}
+        showHoverActions={settings.sidebarHoverActions ?? true}
+        sortMode={settings.sessionSort ?? "default"}
+        usage={sessionUsage}
+        onChangeSort={(mode) => saveSettings({ ...settingsRef.current, sessionSort: mode })}
+        selectedSessionId={selectedSessionId}
+        onSelectSession={setSelectedSessionId}
+        onOpenSession={(s) => openSessionInNewTab(s)}
+        onFocusSession={focusSessionTab}
+        onFocusPluginSession={focusPluginSession}
+        openState={sessionOpenState}
+        sections={settings.sessionSections}
+        onChangeSections={(sessionSections) => saveSettings({ ...settingsRef.current, sessionSections })}
+        collapsedPaths={ui.collapsedSessionPaths}
+        setCollapsedPaths={setCollapsedSessionPaths}
+        frequentOpen={ui.sidebarFrequentOpen}
+        onToggleFrequent={() => setSidebarFrequentOpen((v) => !v)}
+        onOpenInSplit={(s) => openSessionInSplit(s, "horizontal")}
+        onOpenFilesTab={(s) =>
+          openSessionInNewTab({
+            ...s,
+            id: uid("files"),
+            protocol: "files",
+            files: { ...DEFAULT_FILES, backend: "sftp" },
+            port: s.port || 22,
+            label: s.label || s.host,
+          })
+        }
+        onDebugApi={(s) => serviceLinks.openApiDraft({ url: "http://127.0.0.1/" }, { id: s.id, name: viaName(s) })}
+        onNewApiSession={(s) => setSessionModalState({ open: true, editing: apiSessionVia(uid("api"), s), isNew: true })}
+        onCreateSession={() =>
+          setSessionModalState({ open: true, editing: null })
+        }
+        onEditSession={(s) =>
+          setSessionModalState({ open: true, editing: s })
+        }
+        onNewSessionFrom={(s) => setSessionModalState({ open: true, editing: s, isNew: true })}
+        onAdbMirror={openSerialMirror}
+        onDuplicateSession={handleDuplicateSession}
+        onDeleteSession={(s) => void handleDeleteSession(s)}
+        onOpenManager={openSessionManager}
+        onOpenCredentials={() => setCredentialsOpen(true)}
+        onNewSessionInGroup={(group) => setSessionModalState({ open: true, editing: null, group })}
+        onRelocateGroup={relocateGroup}
+        onMoveGroup={setMovingGroup}
+        onDissolveGroup={(group) => void dissolveGroup(group)}
+        onDeleteGroup={(group) => void deleteGroup(group)}
+        folders={sessionFolders}
+        onCreateGroup={(path) => updateFolders((folders) => addFolder(folders, path))}
+        onSetGroupIcon={(path, icon) => updateFolders((folders) => setFolderIcon(folders, path, icon))}
+        onSetSessionIcon={setSessionIcon}
+        onMoveSession={dragSession}
+        onPlaceGroup={placeGroup}
+      />
+    ),
+    files: (visible) => (
+      <SftpPanel
+        onTransferChange={setTransferring}
+        requestKey={filesRequest}
+        visible={visible}
+        targets={sftpTargets}
+        terminalStages={terminalStages}
+        pendingDropFor={(id) => {
+          const drop = pendingDrops.get(id);
+          if (!drop) return undefined;
+          return {
+            count: drop.items.length,
+            finish: (dir) => {
+              setPendingDrops(prev => retainPendingDrops(prev, item => item !== drop));
+              if (dir && sameNodePane(drop.leaf)) void finishNodeDrop(drop, dir);
+            },
+          };
+        }}
+        preferredPaneId={
+          filesPaneId && sftpTargets.some((x) => x.paneId === filesPaneId)
+            ? filesPaneId
+            : activeLeaf && sftpTargets.some((x) => x.paneId === activeLeaf.paneId)
+            ? activeLeaf.paneId
+            : null
+        }
+        settings={sftpOf(settings)}
+        onSettings={(patch) => saveSettings({ ...settingsRef.current, sftp: { ...sftpOf(settingsRef.current), ...patch } })}
+        ask={ask}
+        onToast={setToast}
+        onPreview={(req) =>
+          setPreviews((list) => [...list.filter((x) => !(x.instanceId === req.instanceId && x.path === req.path)), req])
+        }
+        onTerminalInput={(paneId, text) => {
+          void backend.writeTerminal(paneId, text);
+          paneApis.current.get(paneId)?.focus();
+        }}
+      />
+    ),
+    monitor: (visible) => (
+      <ServerMonitorPanel
+        visible={visible}
+        targets={monitorTargets}
+        preferredPaneId={
+          (activeLeaf?.session.protocol === "ssh" || activeLeaf?.session.protocol === "adb") && activeLeaf.status === "connected"
+            ? activeLeaf.paneId
+            : null
+        }
+        intervalMs={ui.monitorIntervalMs}
+        onIntervalChange={setMonitorIntervalMs}
+        alerts={ui.monitorAlerts}
+        onAlertsChange={setMonitorAlerts}
+        links={serviceLinks}
+      />
+    ),
+    forward: (visible) => (
+      <PortForwardPanel
+        visible={visible}
+        targets={forwardTargets}
+        preferredPaneId={activeLeaf?.session.protocol === "ssh" ? activeLeaf.paneId : null}
+        onSaveRule={saveTunnelRule}
+        links={serviceLinks}
+      />
+    ),
+    sender: () => (
+      <SenderPanel
+        onRunningChange={setSenderRunning}
+        items={senders}
+        targets={allLeaves(ws.root).filter((l) => isTerminalSession(l.session)).map((l) => ({ paneId: l.paneId, title: tabTitle(l), visible: visiblePaneIds.has(l.paneId) }))}
+        activePaneId={activeLeaf?.paneId ?? null}
+        onChange={(next) => {
+          setSenders(next);
+          void backend.saveDataFile("senders", next);
+        }}
+        onSend={(ids, text) => {
+          if (ids.length === 1) void backend.writeTerminal(ids[0], text);
+          else void backend.broadcastTerminal(ids, text);
+        }}
+      />
+    ),
+    history: (visible) => (
+      <HistoryPanel
+        visible={visible}
+        hasActivePane={Boolean(activeLeaf)}
+        activeKey={activeLeaf ? historyKeyOf(activeLeaf.session) : null}
+        activeLabel={activeLeaf ? tabTitle(activeLeaf) : ""}
+        perSessionDefault={historyOf(settings).perSession}
+        onInsert={(command, run) => {
+          if (!activeLeaf) return;
+          dispatchTerminalInput(activeLeaf.paneId, run ? `${command}\r` : command);
+          paneApis.current.get(activeLeaf.paneId)?.focus();
+        }}
+      />
+    ),
+    tmux: (visible) => (
+      <TmuxPanel
+        requestKey={tmuxRequest}
+        visible={visible}
+        targets={tmuxTargets}
+        activePaneId={activeLeaf?.paneId ?? null}
+        preferredPaneId={tmuxPaneId}
+        onType={typeTmux}
+        onOpenInNewTab={openTmuxInNewTab}
+      />
+    ),
+    adb: (visible) => (
+      <AdbDevicePanel
+        visible={visible}
+        targets={adbTargets}
+        paneId={adbPanelPaneId ?? ""}
+        onPane={setAdbPanelPaneId}
+        ask={ask}
+        onToast={setToast}
+      />
+    ),
+    mirror: (visible) => (
+      <AdbScreenPanel
+        onRecordingChange={setRecording}
+        visible={visible}
+        targets={mirrorTargets}
+        paneId={mirrorPaneId ?? ""}
+        onPane={setMirrorPaneId}
+        onToast={setToast}
+      />
+    ),
   };
 
   const windowTitle = isMainWindow ? "Nexterm" : `${activeLeaf ? tabTitle(activeLeaf) + " - " : ""}Nexterm`;
@@ -2919,15 +3477,28 @@ export const App: React.FC = () => {
       {isMainWindow && <PluginHost locked={locked} />}
       <TitleBar
         title={windowTitle}
-        status={isMainWindow && !locked && <PluginBadges />}
+        status={!locked && <>
+          {!nativeFullscreen && (waiting > 0 || running > 0) && <button className="hub-launcher"
+            aria-pressed={agentVisible && ui.agentTasks} onClick={()=>{
+              if (agentVisible && ui.agentTasks) toggleTool("agent");
+              else { openPanel("agent"); setAgentTasks(true); }
+            }} title={t("hub.tasks")}>
+            <HubIcon size={16}/> Agent
+            {running > 0 && <span title={t("hub.running")}>{running}</span>}
+            {waiting > 0 && <b title={t("hub.attention")}>{waiting}</b>}
+          </button>}
+          {isMainWindow && <PluginBadges />}
+        </>}
         pinned={Boolean(settings.alwaysOnTop)}
         onTogglePin={() => saveSettings({ ...settingsRef.current, alwaysOnTop: !settingsRef.current.alwaysOnTop })}
       >
         {!focusMode ? (
           <>
           <Toolbar
-            sidebarOpen={sidebarOpen}
+            sidebars={layout}
             quickBarOpen={quickBarOpen}
+            filesOpen={isPanelVisible(layout, "files")}
+            onToggleFiles={() => toggleTool("files")}
             focusMode={focusMode}
             syncScope={syncScope}
             syncPaused={syncPaused}
@@ -2935,7 +3506,7 @@ export const App: React.FC = () => {
             syncMembers={syncMembers}
             onToggleSyncPausePane={toggleSyncPausePane}
             hasActivePane={Boolean(activeLeaf)}
-            onToggleSidebar={() => setSidebarOpen((v) => !v)}
+            onToggleSidebar={toggleSidebar}
             onToggleQuickBar={toggleQuickBar}
             onToggleFocusMode={toggleFocusMode}
             onChangeSyncScope={changeSyncScope}
@@ -2958,27 +3529,7 @@ export const App: React.FC = () => {
             onOpenPalette={() => setPaletteOpen(true)}
             quickHistory={quickHistory}
             keymap={keymap}
-            portForwardOpen={portForwardOpen}
-            onTogglePortForward={() => setPortForwardOpen((v) => !v)}
-            monitorOpen={monitorOpen}
-            onToggleMonitor={() => setMonitorOpen((v) => !v)}
-            senderOpen={senderOpen}
-            onToggleSender={() => {
-              setSenderPaneId(null);
-              setSenderOpen((v) => !v);
-            }}
-            historyOpen={historyOpen}
-            onToggleHistory={() => setHistoryOpen((v) => !v)}
-            tmuxOpen={tmuxOpen}
-            onToggleTmux={() => {
-              setTmuxPaneId(null);
-              setTmuxOpen((v) => !v);
-            }}
-            filesOpen={filesOpen}
-            onToggleFiles={() => {
-              setFilesPaneId(null);
-              setFilesOpen((v) => !v);
-            }}
+            onOpenBatchTasks={() => setBatchTasksOpen(true)}
             remoteEnabled={remoteOf(settings).enabled}
             remoteConfigured={Boolean(remoteOf(settings).relayUrl.trim())}
             onToggleRemote={() => {
@@ -3004,59 +3555,27 @@ export const App: React.FC = () => {
         )}
       </TitleBar>
 
-      <div className="main-body">
-        {!focusMode && isMainWindow && <PluginActivity />}
-        {!focusMode && sidebarOpen && (
-          <>
-            <div style={{ width: `${sidebarWidth}px`, flexShrink: 0, display: "flex" }}>
-              <SessionSidebar
-                sessions={sessions}
-                showHoverActions={settings.sidebarHoverActions ?? true}
-                sortMode={settings.sessionSort ?? "default"}
-                usage={sessionUsage}
-                onChangeSort={(mode) => saveSettings({ ...settingsRef.current, sessionSort: mode })}
-                selectedSessionId={selectedSessionId}
-                onSelectSession={setSelectedSessionId}
-                onOpenSession={(s) => openSessionInNewTab(s)}
-                onFocusSession={focusSessionTab}
-                onFocusPluginSession={focusPluginSession}
-                openState={sessionOpenState}
-                onOpenInSplit={(s) => openSessionInSplit(s, "horizontal")}
-                onCreateSession={() =>
-                  setSessionModalState({ open: true, editing: null })
-                }
-                onEditSession={(s) =>
-                  setSessionModalState({ open: true, editing: s })
-                }
-                onNewSessionFrom={(s) => setSessionModalState({ open: true, editing: s, isNew: true })}
-                onAdbMirror={openSerialMirror}
-                onDuplicateSession={handleDuplicateSession}
-                onDeleteSession={handleDeleteSession}
-                onOpenManager={openSessionManager}
-                onOpenCredentials={() => setCredentialsOpen(true)}
-                onNewSessionInGroup={(group) => setSessionModalState({ open: true, editing: null, group })}
-                onRelocateGroup={relocateGroup}
-                onMoveGroup={setMovingGroup}
-                onDissolveGroup={(group) => void dissolveGroup(group)}
-                onDeleteGroup={(group) => void deleteGroup(group)}
-                folders={sessionFolders}
-                onCreateGroup={(path) => updateFolders((folders) => addFolder(folders, path))}
-                onSetGroupIcon={(path, icon) => updateFolders((folders) => setFolderIcon(folders, path, icon))}
-                onSetSessionIcon={setSessionIcon}
-                onMoveSession={dragSession}
-                onPlaceGroup={placeGroup}
-                collapsedPaths={ui.sidebarCollapsed}
-                onCollapsedPathsChange={setSidebarCollapsed}
-              />
-            </div>
-            <div
-              className="sidebar-resizer"
-              onMouseDown={handleSidebarResizeStart}
-            />
-          </>
-        )}
-
-        {!focusMode && isMainWindow && <PluginViews location="sidebar" />}
+      <SidebarWorkspace
+        saved={ui.sidebarLayout}
+        layout={displayed}
+        zoom={zoom}
+        toggleZoom={toggleDockZoom}
+        edit={setSidebarLayout}
+        toggle={toggleTool}
+        mainWindow={isMainWindow}
+        plugins={sidebarPlugins}
+        keymap={keymap}
+        suppressed={nativeFullscreen}
+        badges={{
+          agent: waiting ? "warn" : running ? "busy" : "",
+          monitor: monitorAlertLevel,
+          mirror: recording ? "recording" : "",
+          sender: senderRunning ? "busy" : "",
+          files: transferring ? "busy" : "",
+        }}
+        panels={panelContent}
+        pluginPanel={id => <PluginSidebarPanel id={id} />}
+      >
         <main className="center-column">
           {isMainWindow && <PluginViews location="tab" />}
           <div className={`plugin-terminal-workspace${desktopFullscreen ? " desktop-fullscreen-workspace" : ""}`} hidden={isMainWindow && Boolean(plugins.active.tab)}>
@@ -3094,133 +3613,20 @@ export const App: React.FC = () => {
           />
           </div>
           {!focusMode && isMainWindow && <PluginViews location="panel" />}
+          {!locked && !nativeFullscreen && activeAgent && activeLeaf && !plugins.active.tab &&
+            <AgentStatusBar key={activeLeaf.paneId} status={activeAgent} record={live.active} retry={live.canRetry?live.retry:undefined}
+              unlink={()=>setAgentStates(prev=>{
+                const s=prev[activeLeaf.paneId];
+                return s?.manual ? {...prev,[activeLeaf.paneId]:{...s,manual:undefined,sessionId:undefined}} : prev;
+              })}
+              open={status=>{
+                openPanel("agent");
+                if (currentSource) setHubRequest({status,source:currentSource});
+                else setAgentTasks(true);
+              }}/>}
         </main>
 
-        {monitorOpen && (
-          <ServerMonitorPanel
-            targets={monitorTargets}
-            preferredPaneId={
-              (activeLeaf?.session.protocol === "ssh" || activeLeaf?.session.protocol === "adb") && activeLeaf.status === "connected"
-                ? activeLeaf.paneId
-                : null
-            }
-            onClose={() => setMonitorOpen(false)}
-          />
-        )}
-        {mirrorPaneId && (
-          <AdbScreenPanel
-            targets={mirrorTargets}
-            paneId={mirrorPaneId}
-            onPane={setMirrorPaneId}
-            onToast={setToast}
-            onClose={() => {
-              setMirrorPaneId(null);
-              setMirrorSerial(null);
-            }}
-          />
-        )}
-        {adbPanelPaneId && (
-          <AdbDevicePanel
-            targets={adbTargets}
-            paneId={adbPanelPaneId}
-            onPane={setAdbPanelPaneId}
-            ask={ask}
-            onToast={setToast}
-            onClose={() => setAdbPanelPaneId(null)}
-          />
-        )}
-        {portForwardOpen && (
-          <PortForwardPanel
-            targets={forwardTargets}
-            preferredPaneId={
-              forwardPaneId && forwardTargets.some((x) => x.paneId === forwardPaneId)
-                ? forwardPaneId
-                : activeLeaf?.session.protocol === "ssh"
-                ? activeLeaf.paneId
-                : null
-            }
-            onClose={() => {
-              setPortForwardOpen(false);
-              setForwardPaneId(null);
-            }}
-            onSaveRule={saveTunnelRule}
-          />
-        )}
-        {senderOpen && (
-          <SenderPanel
-            items={senders}
-            targets={allLeaves(ws.root).filter((l) => isTerminalSession(l.session)).map((l) => ({ paneId: l.paneId, title: tabTitle(l), visible: visiblePaneIds.has(l.paneId) }))}
-            activePaneId={activeLeaf?.paneId ?? null}
-            preferredPaneId={senderPaneId}
-            onChange={(next) => {
-              setSenders(next);
-              void backend.saveDataFile("senders", next);
-            }}
-            onSend={(ids, text) => {
-              if (ids.length === 1) void backend.writeTerminal(ids[0], text);
-              else void backend.broadcastTerminal(ids, text);
-            }}
-            onClose={() => {
-              setSenderOpen(false);
-              setSenderPaneId(null);
-            }}
-          />
-        )}
-        {filesOpen && (
-          <SftpPanel
-            targets={sftpTargets}
-            preferredPaneId={
-              filesPaneId && sftpTargets.some((x) => x.paneId === filesPaneId)
-                ? filesPaneId
-                : activeLeaf?.session.protocol === "ssh"
-                ? activeLeaf.paneId
-                : null
-            }
-            settings={sftpOf(settings)}
-            onSettings={(patch) => saveSettings({ ...settingsRef.current, sftp: { ...sftpOf(settingsRef.current), ...patch } })}
-            ask={ask}
-            onToast={setToast}
-            onPreview={(req) =>
-              setPreviews((list) => [...list.filter((x) => !(x.instanceId === req.instanceId && x.path === req.path)), req])
-            }
-            onTerminalInput={(paneId, text) => {
-              void backend.writeTerminal(paneId, text);
-              paneApis.current.get(paneId)?.focus();
-            }}
-            onClose={() => {
-              setFilesOpen(false);
-              setFilesPaneId(null);
-            }}
-          />
-        )}
-        {tmuxOpen && (
-          <TmuxPanel
-            targets={tmuxTargets}
-            activePaneId={activeLeaf?.paneId ?? null}
-            preferredPaneId={tmuxPaneId}
-            onType={typeTmux}
-            onOpenInNewTab={openTmuxInNewTab}
-            onClose={() => {
-              setTmuxOpen(false);
-              setTmuxPaneId(null);
-            }}
-          />
-        )}
-        {historyOpen && (
-          <HistoryPanel
-            hasActivePane={Boolean(activeLeaf)}
-            activeKey={activeLeaf ? historyKeyOf(activeLeaf.session) : null}
-            activeLabel={activeLeaf ? tabTitle(activeLeaf) : ""}
-            perSessionDefault={historyOf(settings).perSession}
-            onInsert={(command, run) => {
-              if (!activeLeaf) return;
-              dispatchTerminalInput(activeLeaf.paneId, run ? `${command}\r` : command);
-              paneApis.current.get(activeLeaf.paneId)?.focus();
-            }}
-            onClose={() => setHistoryOpen(false)}
-          />
-        )}
-      </div>
+      </SidebarWorkspace>
 
       {!focusMode && quickBarOpen && (() => {
         const sessionKey = activeLeaf
@@ -3306,6 +3712,7 @@ export const App: React.FC = () => {
           initialTab={settingsTab}
           sessions={sessions}
           onAgentHooksLocal={(install) => agentHooks(null, install)}
+          onClaudeContext={()=>claudeContext(null)}
           localHookStatus={() => agentHookStatus(null)}
           onTestNotification={() => void backend.showNotification(t("agent.notify.done", { app: "Claude Code" }), t("agent.testNotifyBody"), "test")}
           onClose={() => setSettingsModalOpen(false)}
@@ -3479,6 +3886,23 @@ export const App: React.FC = () => {
         />
       )}
 
+      {quickVars && (
+        <QuickVarsDialog
+          request={quickVars}
+          onCancel={() => {
+            const paneId = quickVars.paneId;
+            setQuickVars(null);
+            paneApis.current.get(paneId)?.focus();
+          }}
+          onSend={(values) => {
+            const { command, known, paneId } = quickVars;
+            setQuickVars(null);
+            const typed = Object.fromEntries(quickVars.asked.filter((v) => !v.builtin).map((v) => [v.name, values[v.name] ?? ""]));
+            rememberQuickValues(command.id, typed);
+            sendQuickCommand(paneId, command, { ...known, ...values });
+          }}
+        />
+      )}
       {pasteRequest && (
         <PasteDialog
           text={pasteRequest.text}
@@ -3554,10 +3978,16 @@ export const App: React.FC = () => {
           })()}
           allowLabel={t("ai.openAllow")}
           more={aiOpenRequests.length - 1}
-          onAnswer={(accept) => answerAiOpen(aiOpenRequests[0], accept)}
+          onAnswer={(accept) => answerAiOpenRef.current(aiOpenRequests[0], accept)}
         />
       )}
 
+      <BatchTasks
+        open={batchTasksOpen}
+        sessions={sessions}
+        connected={allLeaves(ws.root).filter((leaf) => leaf.session.protocol === "ssh" && leaf.status === "connected").map((leaf) => ({ paneId: leaf.paneId, session: leaf.session }))}
+        onClose={() => setBatchTasksOpen(false)}
+      />
       <HostKeyDialog
         labelFor={(id) => (findLeaf(ws.root, id) ? tabTitle(findLeaf(ws.root, id)!) : id)}
         owns={(id) => Boolean(findLeaf(wsRef.current.root, id))}

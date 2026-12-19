@@ -51,6 +51,7 @@ interface SettingsModalProps {
   sessions?: SessionConfig[];
   /** Install / remove agent status hooks on this computer. */
   onAgentHooksLocal: (install: boolean) => Promise<void>;
+  onClaudeContext: () => Promise<void>;
   /** Hook install status on this computer (null: could not be read). */
   localHookStatus: () => Promise<HookStatus | null>;
   onTestNotification: () => void;
@@ -68,6 +69,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   initialTab = "general",
   navigationVersion = 0,
   onAgentHooksLocal,
+  onClaudeContext,
   localHookStatus,
   onTestNotification,
   onConfigApplied,
@@ -570,6 +572,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             >
               {hooksOn ? t("agent.reinstallLocal") : t("agent.installLocal")}
             </button>
+            <button type="button" className="btn-secondary" disabled={hookStatus?.claude!=="installed"}
+              onClick={()=>void onClaudeContext().then(refreshHooks)}>{t("hub.contextLine")}</button>
             <button
               type="button"
               className="btn-ghost"

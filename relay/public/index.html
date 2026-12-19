@@ -58,6 +58,7 @@
         <button data-pane="tabs" class="on">标签页</button>
         <button data-pane="sessions">会话</button>
         <button data-pane="files">文件</button>
+        <button id="agents-tab" class="hidden" data-pane="agents">Agent</button>
       </nav>
       <div id="pane-tabs" class="pane">
         <ul id="tab-list" class="list"></ul>
@@ -70,6 +71,19 @@
         </div>
         <ul id="session-list" class="list"></ul>
         <p id="session-empty" class="muted center hidden">没有保存的会话</p>
+      </div>
+      <div id="pane-agents" class="pane hidden">
+        <div class="pane-tools">
+          <button id="agents-back" class="chip hidden">← 列表</button>
+          <input id="agents-filter" class="search" type="search" placeholder="搜索本机 Agent 会话" autocomplete="off" />
+          <button id="agents-refresh" class="chip">刷新</button>
+        </div>
+        <ul class="list" id="agents-list"></ul>
+        <div class="pane-tools">
+          <button id="agents-prev" class="chip">上一页</button>
+          <span class="muted small" id="agents-page"></span>
+          <button id="agents-next" class="chip">下一页</button>
+        </div>
       </div>
       <div id="pane-files" class="pane hidden">
         <p class="muted small pad">选择一个已连接的 SSH 标签页浏览它的文件：</p>

@@ -20,7 +20,9 @@ export function AdbDeviceSource({
   onOpen,
   onSave,
   onMirror,
+  visible = true,
 }: {
+  visible?: boolean;
   filter: string;
   sessions: SessionConfig[];
   onOpen: (session: SessionConfig) => void;
@@ -33,6 +35,7 @@ export function AdbDeviceSource({
   const openMenu = useContextMenu();
 
   useEffect(() => {
+    if (!visible) return;
     let un: (() => void) | undefined;
     let alive = true;
     void adb.watchDevices((list) => alive && setDevices(list)).then((u) => {
@@ -43,7 +46,7 @@ export function AdbDeviceSource({
       alive = false;
       un?.();
     };
-  }, []);
+  }, [visible]);
 
   const saved = new Set(sessions.filter((s) => s.protocol === "adb").map(adbSerialOf).filter(Boolean));
   const keyword = filter.trim().toLowerCase();

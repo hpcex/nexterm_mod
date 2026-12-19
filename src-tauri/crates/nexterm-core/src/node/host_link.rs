@@ -655,6 +655,7 @@ fn describe_open(req: &OpenRequest) -> (&'static str, String) {
     match req {
         OpenRequest::Tcp { host, port, .. } => ("tcp", fmt_target(host, *port)),
         OpenRequest::Serial { port, serial } => ("serial", format!("{} @{}", port.trim(), serial.baud_rate)),
+        OpenRequest::Files { request } => ("files", format!("{request:?}")),
         OpenRequest::Adb => ("adb", "adb server".into()),
         OpenRequest::Pty { shell, command, .. } => (
             "pty",
@@ -726,6 +727,10 @@ impl OpenHandler for HostOpener {
                     Ok(()) => host_open::open_serial(&port, &serial).await,
                     Err(d) => Err(d.into()),
                 },
+                #[cfg(windows)]
+                OpenRequest::Files { request } => super::host_files::open(policy, request, inner.clone(), &dev, &auth).await,
+                #[cfg(not(windows))]
+                OpenRequest::Files { .. } => Err(OpenErr::new(OpenErr::UNSUPPORTED, "节点不支持文件通道")),
                 OpenRequest::Adb => match policy.check_adb() {
                     Ok(()) => host_open::open_adb(inner.store.dir()).await,
                     Err(d) => Err(d.into()),
@@ -783,6 +788,27 @@ impl RpcHandler for HostRpc {
                 "device.trust" => trust_device(&inner, sid, &args),
                 "serial.list" => Ok(host_open::list_serial()),
                 "shell.list" => Ok(host_open::list_shells()),
+                #[cfg(windows)]
+                "files" => {
+                    let (policy, dev, auth) = {
+                        let st = inner.lock();
+                        let s = st.sessions.get(&sid).ok_or("连接已结束")?;
+                        (st.policy_for(s), s.device.as_ref().map(device_id_hex).unwrap_or_default(), s.auth.as_str().to_string())
+                    };
+                    let req = serde_json::from_value(args).map_err(|e| e.to_string())?;
+                    let target = format!("{req:?}");
+                    let result = super::host_files::rpc(policy, req, inner.clone()).await.map_err(|e| format!("{e:#}"));
+                    inner.audit.record(&AuditEvent::open(&dev, &auth, "files", &target, result.as_ref().map(|_| ()).map_err(String::as_str)));
+                    result
+                }
+                "agent.history" => {
+                    {
+                        let st = inner.lock();
+                        let s = st.sessions.get(&sid).ok_or("连接已结束")?;
+                        st.policy_for(s).check_pty(false).map_err(|d| d.message)?;
+                    }
+                    crate::agent_access::transport_page(crate::agent_access::read(args).await?)
+                }
                 "adb.pair" => {
                     let policy = {
                         let st = inner.lock();

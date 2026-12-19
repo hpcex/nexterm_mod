@@ -1,0 +1,197 @@
+[
+ {
+  "name": "should return the original URL when query string is empty",
+  "url": "https://example.com/path?",
+  "expected": "https://example.com/path?"
+ },
+ {
+  "name": "should preserve URLs without query parameters",
+  "url": "https://api.example.com/v1/users",
+  "expected": "https://api.example.com/v1/users"
+ },
+ {
+  "name": "should handle a single query parameter",
+  "url": "https://example.com/api?name=john",
+  "expected": "https://example.com/api?name=john"
+ },
+ {
+  "name": "should handle simple query parameters",
+  "url": "https://example.com/api?name=john&age=25",
+  "expected": "https://example.com/api?name=john&age=25"
+ },
+ {
+  "name": "should encode query parameters with special characters",
+  "url": "https://example.com/api?name=john doe&email=john@example.com",
+  "expected": "https://example.com/api?name=john%20doe&email=john%40example.com"
+ },
+ {
+  "name": "should encode query parameters with special URL characters",
+  "url": "https://example.com/api?path=/users/123&redirect=https://other.com",
+  "expected": "https://example.com/api?path=%2Fusers%2F123&redirect=https%3A%2F%2Fother.com"
+ },
+ {
+  "name": "should encode query parameters with unicode characters",
+  "url": "https://example.com/api?name=José&city=München",
+  "expected": "https://example.com/api?name=Jos%C3%A9&city=M%C3%BCnchen"
+ },
+ {
+  "name": "should handle query parameters with empty values",
+  "url": "https://example.com/api?name=&age=25&active=",
+  "expected": "https://example.com/api?name=&age=25&active="
+ },
+ {
+  "name": "should handle query parameters without values (no = sign)",
+  "url": "https://example.com/api?flag&age=25&verbose",
+  "expected": "https://example.com/api?flag&age=25&verbose"
+ },
+ {
+  "name": "should handle mixed empty-value and no-value parameters",
+  "url": "https://example.com/api?seat=&table=2&flag",
+  "expected": "https://example.com/api?seat=&table=2&flag"
+ },
+ {
+  "name": "should encode query parameters with pipe operator",
+  "url": "https://example.com/api?filter=status|active&sort=name|asc&tags=frontend|backend|api",
+  "expected": "https://example.com/api?filter=status%7Cactive&sort=name%7Casc&tags=frontend%7Cbackend%7Capi"
+ },
+ {
+  "name": "should encode query parameters with pipe operator and spaces",
+  "url": "https://example.com/api?categories=web development|mobile apps|data science&status=in progress|completed",
+  "expected": "https://example.com/api?categories=web%20development%7Cmobile%20apps%7Cdata%20science&status=in%20progress%7Ccompleted"
+ },
+ {
+  "name": "should encode spaces in path segments",
+  "url": "https://example.com/api/v1/path with spaces/users",
+  "expected": "https://example.com/api/v1/path%20with%20spaces/users"
+ },
+ {
+  "name": "should encode unicode in path segments",
+  "url": "https://example.com/api/José/profile",
+  "expected": "https://example.com/api/Jos%C3%A9/profile"
+ },
+ {
+  "name": "should encode square brackets in path segments",
+  "url": "https://example.com/list[123]",
+  "expected": "https://example.com/list%5B123%5D"
+ },
+ {
+  "name": "should leave separators between segments alone (slashes are structural)",
+  "url": "https://example.com/api/v1/users",
+  "expected": "https://example.com/api/v1/users"
+ },
+ {
+  "name": "should encode angle brackets, quotes, pipes in the path",
+  "url": "https://example.com/api/a<b>c/\"hi\"/a|b/{x}",
+  "expected": "https://example.com/api/a%3Cb%3Ec/%22hi%22/a%7Cb/%7Bx%7D"
+ },
+ {
+  "name": "should encode the path even when there is no query string",
+  "url": "https://example.com/path with spaces",
+  "expected": "https://example.com/path%20with%20spaces"
+ },
+ {
+  "name": "should preserve the origin (scheme + authority) verbatim",
+  "url": "https://user:pass@example.com:8080/path with space",
+  "expected": "https://user:pass@example.com:8080/path%20with%20space"
+ },
+ {
+  "name": "encodes # in a query value to %23 alongside other special chars",
+  "url": "https://example.com/api?name=john doe#section1",
+  "expected": "https://example.com/api?name=john%20doe%23section1"
+ },
+ {
+  "name": "encodes # alongside pipe operator in query value",
+  "url": "https://example.com/api?filter=status|active#results",
+  "expected": "https://example.com/api?filter=status%7Cactive%23results"
+ },
+ {
+  "name": "encodes a bare # following a single-char value",
+  "url": "https://jsonplaceholder.typicode.com/todos/1?name=a#b",
+  "expected": "https://jsonplaceholder.typicode.com/todos/1?name=a%23b"
+ },
+ {
+  "name": "encodes # in a path segment (no query) to %23",
+  "url": "https://example.com/foo#bar",
+  "expected": "https://example.com/foo%23bar"
+ },
+ {
+  "name": "should handle URLs with multiple question marks",
+  "url": "https://example.com/api?name=john?age=25",
+  "expected": "https://example.com/api?name=john%3Fage%3D25"
+ },
+ {
+  "name": "should handle complex query parameters with multiple special characters",
+  "url": "https://example.com/api?search=hello world!@#$%^&*()&filter=active&sort=name asc",
+  "expected": "https://example.com/api?search=hello%20world!%40%23%24%25%5E&*()&filter=active&sort=name%20asc"
+ },
+ {
+  "name": "should handle already encoded URLs",
+  "url": "https://example.com/api?name=john%20doe&email=john%40example.com",
+  "expected": "https://example.com/api?name=john%2520doe&email=john%2540example.com"
+ },
+ {
+  "name": "should handle pipe operator in already encoded URLs",
+  "url": "https://example.com/api?filter=status%7Cactive&sort=name%7Casc",
+  "expected": "https://example.com/api?filter=status%257Cactive&sort=name%257Casc"
+ },
+ {
+  "name": "should double-encode pre-encoded space in query value (%20 → %2520)",
+  "url": "https://example.com/api?name=John%20Doe",
+  "expected": "https://example.com/api?name=John%2520Doe"
+ },
+ {
+  "name": "should double-encode pre-encoded @ in query value (%40 → %2540)",
+  "url": "https://example.com/api?email=john%40example.com",
+  "expected": "https://example.com/api?email=john%2540example.com"
+ },
+ {
+  "name": "should double-encode pre-encoded pipe in query value (%7C → %257C)",
+  "url": "https://example.com/api?filter=status%7Cactive&sort=name%7Casc",
+  "expected": "https://example.com/api?filter=status%257Cactive&sort=name%257Casc"
+ },
+ {
+  "name": "should double-encode redirect URL with pre-encoded chars (the canonical #5507 case)",
+  "url": "https://auth.example.com/login?redirect=https%3A%2F%2Fother.com%2Fcb",
+  "expected": "https://auth.example.com/login?redirect=https%253A%252F%252Fother.com%252Fcb"
+ },
+ {
+  "name": "should double-encode pre-encoded %25 → %2525 (single % → %25 same source bytes)",
+  "url": "https://example.com/api?coupon=50%25",
+  "expected": "https://example.com/api?coupon=50%2525"
+ },
+ {
+  "name": "should encode bare % once to %25 in query value",
+  "url": "https://example.com/api?discount=50%",
+  "expected": "https://example.com/api?discount=50%25"
+ },
+ {
+  "name": "should handle API URLs with complex query parameters",
+  "url": "https://api.github.com/search/repositories?q=language:javascript&sort=stars&order=desc&per_page=10",
+  "expected": "https://api.github.com/search/repositories?q=language%3Ajavascript&sort=stars&order=desc&per_page=10"
+ },
+ {
+  "name": "should handle OAuth callback URLs",
+  "url": "https://myapp.com/callback?code=abc123&state=xyz789&redirect_uri=https://myapp.com/dashboard",
+  "expected": "https://myapp.com/callback?code=abc123&state=xyz789&redirect_uri=https%3A%2F%2Fmyapp.com%2Fdashboard"
+ },
+ {
+  "name": "should handle GraphQL queries with pipe operator",
+  "url": "https://api.example.com/graphql?query=query{users(status:active|pending){id,name}}&variables={\"filter\":\"status|active\"}",
+  "expected": "https://api.example.com/graphql?query=query%7Busers(status%3Aactive%7Cpending)%7Bid%2Cname%7D%7D&variables=%7B%22filter%22%3A%22status%7Cactive%22%7D"
+ },
+ {
+  "name": "should handle search APIs with complex queries",
+  "url": "https://api.example.com/search?q=react typescript tutorial&type=article,code&language=en&date_range=2023-01-01:2023-12-31&sort=relevance:desc",
+  "expected": "https://api.example.com/search?q=react%20typescript%20tutorial&type=article%2Ccode&language=en&date_range=2023-01-01%3A2023-12-31&sort=relevance%3Adesc"
+ },
+ {
+  "name": "should handle e-commerce API filters",
+  "url": "https://api.shop.com/products?category=electronics&brand=apple|samsung|google&price_range=100:1000&rating=4.5:5.0&availability=in_stock&sort=price:asc&limit=50",
+  "expected": "https://api.shop.com/products?category=electronics&brand=apple%7Csamsung%7Cgoogle&price_range=100%3A1000&rating=4.5%3A5.0&availability=in_stock&sort=price%3Aasc&limit=50"
+ },
+ {
+  "name": "should handle a JSON-shaped array value (canonical #7913 reproducer)",
+  "url": "https://example.com/api?testArray=[[1, 2, 3], [\"string\", \"string\"]]",
+  "expected": "https://example.com/api?testArray=%5B%5B1%2C%202%2C%203%5D%2C%20%5B%22string%22%2C%20%22string%22%5D%5D"
+ }
+]

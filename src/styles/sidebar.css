@@ -1,0 +1,176 @@
+/* All tools share one grid so changing stacks never detaches their DOM or reloads plugin iframes. */
+.main-body.dock-workspace {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  position: relative;
+  padding: 0 4px 4px;
+}
+.dock-workspace > * { grid-row: 1; min-width: 0; min-height: 0; }
+.dock-workspace > [hidden] { display: none; }
+.dock-workspace > .center-column { grid-column: 4; }
+.dock-rail, .dock-icons, .dock-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+.dock-stack { gap: 2px; flex: none; }
+.dock-rail { padding: 1px 0; user-select: none; }
+.dock-left { grid-column: 1; margin-right: 4px; }
+.dock-right { grid-column: 7; margin-left: 4px; }
+.dock-icons { min-height: 0; flex: 1; width: 100%; overflow: auto; scrollbar-width: none; }
+.dock-stack + .dock-stack::before, .dock-stack + .plugin-activity::before {
+  content: "";
+  width: 22px;
+  margin: 5px auto;
+  border-top: 1px solid var(--border-strong);
+}
+.dock-icons .plugin-activity { background: none; border: 0; }
+.dock-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  background: transparent;
+  border: none;
+  color: var(--fg-muted);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+.dock-icon[data-dock-icon] { cursor: grab; touch-action: none; }
+.dock-icon:hover { background-color: var(--bg-hover); color: var(--fg-strong); }
+.dock-icon:focus-visible { outline-offset: -2px; }
+.dock-icon[aria-pressed=true] { color: var(--fg-strong); }
+.dock-stack .dock-icon[aria-pressed=true] { background: var(--accent-soft); }
+.dock-stack .dock-icon[aria-pressed=true]::before {
+  content: "";
+  position: absolute;
+  inset-block: 6px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.dock-left .dock-icon::before { left: 0; }
+.dock-right .dock-icon::before { right: 0; }
+.dock-badge {
+  position: absolute;
+  right: 3px;
+  top: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--bg-base);
+  background: var(--success);
+}
+.dock-badge.warn { background: var(--warning); }
+.dock-badge.crit, .dock-badge.recording { background: var(--danger); }
+.dock-height, .dock-width {
+  display: grid;
+  place-items: center;
+  touch-action: none;
+  cursor: col-resize;
+  user-select: none;
+}
+.dock-height { align-self: start; cursor: row-resize; }
+.dock-width::before, .dock-height::before {
+  content: "";
+  height: calc(100% - 16px);
+  width: 2px;
+  border-radius: 2px;
+}
+.dock-height::before { width: calc(100% - 16px); height: 2px; background: var(--border-subtle); }
+.dock-height:hover::before, .dock-width:hover::before,
+.dock-height:active::before, .dock-width:active::before { background: var(--accent); }
+
+.dock-stack[data-drop-target] {
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+.sidebar-content {
+  align-self: start;
+  position: relative;
+  overflow: hidden;
+  container-type: inline-size;
+}
+.sidebar-content > :is(.side-panel, .session-sidebar) {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  min-width: 0;
+  overflow-y: auto;
+}
+.sidebar-content .side-panel-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg-panel);
+  gap: 4px;
+  flex: none;
+  cursor: grab;
+  user-select: none;
+  white-space: nowrap;
+  touch-action: none;
+}
+.session-sidebar .side-panel-header { border-bottom: 0; }
+.dock-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sftp-panel .dock-title { flex: 0 1 auto; margin-right: auto; }
+.dock-tools { display: flex; align-items: center; flex: none; gap: inherit; }
+.sidebar-content .side-panel-body { min-height: 84px; }
+.sidebar-content .sidebar-tree { min-height: 85px; }
+.sidebar-content .mirror-area { min-height: 100px; }
+.sidebar-content .form-grid-2 { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.sidebar-content .field, .sidebar-content .text-input { min-width: 0; }
+.sidebar-content .sender-mode, .sidebar-content .sender-actions, .sidebar-content .sender-list { flex-shrink: 0; }
+.sidebar-content .sender-text { min-height: 100px; }
+@container (max-width: 290px) {
+  .sidebar-content .form-grid-2 { grid-template-columns: minmax(0,1fr); }
+  .sidebar-content .fwd-kinds, .sidebar-content .sender-actions { flex-wrap: wrap; }
+  .sidebar-content .sender-actions .btn-primary { width: 100%; }
+}
+@container (max-width: 320px) {
+  .session-sidebar .side-panel-header .btn-primary { width: 24px; padding: 0; }
+  .session-sidebar .side-panel-header .btn-primary span { display: none; }
+  .sidebar-content .side-panel-header .icon-btn-xs:not(.mon-rate-btn) { width: 20px; }
+  .sidebar-content .side-panel-header { padding-right: 4px; gap: 3px; }
+}
+@container (max-width: 255px) {
+  .sidebar-content .side-panel-header { padding-left: 7px; gap: 1px; }
+  .session-sidebar .side-panel-header { gap: 2px; padding-inline: 6px; }
+  .sidebar-content .mon-rate-label { display: none; }
+}
+
+.dock-dragging, .dock-dragging * { cursor: grabbing !important; user-select: none; }
+.dock-dragging iframe { pointer-events: none; }
+.dock-rail[data-empty=true] {
+  position: absolute;
+  width: 40px;
+  inset-block: 0;
+  background: var(--bg-panel);
+  border-radius: var(--r-md);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+  z-index: 8;
+}
+.dock-rail.dock-left[data-empty=true] { left: 0; }
+.dock-rail.dock-right[data-empty=true] { right: 0; }
+.dock-preview, .dock-ghost { position: fixed; z-index: 90; pointer-events: none; }
+.dock-preview { border-radius: var(--r-lg); background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
+.dock-ghost {
+  padding: 6px 10px;
+  color: var(--fg-strong);
+  font-size: 12px;
+  max-width: 220px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  border-radius: var(--r-sm);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-pop);
+}

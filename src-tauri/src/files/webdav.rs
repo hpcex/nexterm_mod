@@ -173,6 +173,10 @@ impl RemoteFs for DavFs {
         "webdav"
     }
 
+    fn route(&self) -> Option<crate::via::ViaRoute> {
+        self.http.route.clone()
+    }
+
     fn home(&self) -> Fut<'_, String> {
         Box::pin(async move { Ok(self.start.clone()) })
     }

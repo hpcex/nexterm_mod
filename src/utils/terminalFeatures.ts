@@ -1,9 +1,12 @@
 import type { IDisposable, Terminal } from "@xterm/xterm";
 import type { SerializeAddon } from "@xterm/addon-serialize";
-import type { AppSettings, AutofillField, ClipboardPermission, QuickCommand, TerminalOptions } from "../types/domain";
+import type { AppSettings, AutofillField, ClipboardPermission, QuickCommand, SessionConfig, TerminalOptions } from "../types/domain";
 import { metaKeyOf } from "../types/domain";
 import { backend } from "../services/backend";
-import { commandHistory } from "./commandHistory";
+import { commandHistory, sameDirectory } from "./commandHistory";
+import { paneCwd } from "./paneCwd";
+import { safeForCompletion, sensitivePrompt } from "./completionSafety";
+import { DirectoryCache, directoryMatches, directoryTarget, normalizeCwd, windowsPromptCwd } from "./directoryCompletion";
 import { InputTracker, logicalStart } from "./inputTracker";
 import {
   decideAction,
@@ -75,6 +78,8 @@ export interface FeatureContext {
   sessionLabel: () => string;
   /** historyKeyOf(the pane's session). */
   sessionKey: () => string;
+  session: () => SessionConfig;
+  connected: () => boolean;
   quickCommands: () => QuickCommand[];
   colors: () => { fg: string; bg: string };
   /** Send as if typed (key options + sync input apply). */
@@ -113,6 +118,7 @@ export interface TerminalFeatures extends IDisposable {
   appOwnsRightClick: (ev: { shiftKey: boolean }) => boolean;
   acceptSuggestion: (index: number) => void;
   closeSuggestions: () => void;
+  resetCompletion: () => void;
   /** Send the listed OneKey value at `index`. */
   acceptOnekey: (index: number) => void;
   /** List every OneKey of the session at the cursor (just "Add OneKey" when it has none). */
@@ -181,16 +187,35 @@ export function installTerminalFeatures(
   let options: CommandOption[] = [];
   let optionsFor = "";
   let suggestions: SuggestionState | null = null;
+  const directories = new DirectoryCache();
+  let suggestedInput = "";
+  let active = false;
+  let privateInput = false;
+  let disposed = false;
   let frame = 0;
+  const cwd = () => normalizeCwd(paneCwd.get(ctx.paneId));
 
   const emit = () => ctx.onSuggestions(suggestions ? { ...suggestions } : null);
-  const closeSuggestions = () => {
+  const hideSuggestions = () => {
     window.clearTimeout(frame);
     if (suggestions) {
       suggestions = null;
       emit();
     }
   };
+  const closeSuggestions = () => {
+    active = false;
+    hideSuggestions();
+  };
+  const resetCompletion = () => {
+    closeSuggestions();
+    tracker.reset();
+    directories.clear();
+    privateInput = false;
+  };
+  subs.push({ dispose: paneCwd.subscribe((id) => {
+    if (id === ctx.paneId) closeSuggestions();
+  }) });
 
   const ensureCatalog = () => {
     const scheme = ctx.scheme();
@@ -207,7 +232,7 @@ export function installTerminalFeatures(
   const compute = () => {
     const cfg = autoCompleteOf(ctx.settings());
     const buf = term.buffer.active;
-    if (!cfg.enabled || !tracker.typed || buf.type !== "normal" || document.activeElement !== term.textarea) {
+    if (!cfg.enabled || !ctx.connected() || privateInput || !tracker.typed || buf.type !== "normal" || document.activeElement !== term.textarea) {
       closeSuggestions();
       return;
     }
@@ -216,8 +241,8 @@ export function installTerminalFeatures(
       return;
     }
     const input = tracker.read(true);
-    if (input === null || !input.trim()) {
-      closeSuggestions();
+    if (input === null || input.trim().length < Math.max(1, cfg.threshold) || !safeForCompletion(input)) {
+      hideSuggestions();
       return;
     }
     ensureCatalog();
@@ -235,13 +260,26 @@ export function installTerminalFeatures(
         });
       }
     }
+    const history = historyOf(ctx.settings());
+    const scope = { key: ctx.sessionKey(), cwd: cwd(), perSession: history.perSession };
+    const matches = cfg.history && history.enabled ? commandHistory.search(input, 40, scope) : [];
+    const target = cfg.directory && scope.cwd && directoryTarget(input, ctx.session());
+    let directory: string[] = [];
+    if (target && scope.cwd) {
+      const path = scope.cwd;
+      const names = directories.get(
+        JSON.stringify([scope.key, path]),
+        () => backend.directoryCommands(ctx.paneId, path),
+        () => { if (cwd() === path && ctx.sessionKey() === scope.key) refreshSoon(); }
+      );
+      directory = directoryMatches(target, names).slice(0, 16);
+    }
     const items = computeCandidates(
       input,
       {
-        history:
-          cfg.history && historyOf(ctx.settings()).enabled
-            ? commandHistory.search(input, 40, historyOf(ctx.settings()).perSession ? ctx.sessionKey() : undefined)
-            : [],
+        localHistory: matches.filter((e) => sameDirectory(e, scope)),
+        history: matches.filter((e) => !sameDirectory(e, scope)),
+        directory,
         quickCommands: ctx.quickCommands(),
         catalog,
         options,
@@ -250,7 +288,7 @@ export function installTerminalFeatures(
       MAX_SUGGESTIONS
     );
     if (!items.length) {
-      closeSuggestions();
+      hideSuggestions();
       return;
     }
     const screen = term.element?.querySelector(".xterm-screen") as HTMLElement | null;
@@ -268,6 +306,7 @@ export function installTerminalFeatures(
     if (selected < 0 && cfg.preselect) selected = 0;
     // Start the list at the input's first column, like WindTerm.
     const startCol = Math.max(0, buf.cursorX - input.length);
+    suggestedInput = input;
     suggestions = {
       items,
       selected,
@@ -281,6 +320,7 @@ export function installTerminalFeatures(
   };
 
   function refreshSoon() {
+    if (!active || disposed) return;
     window.clearTimeout(frame);
     frame = window.setTimeout(compute, 16);
   }
@@ -289,26 +329,47 @@ export function installTerminalFeatures(
     const item = suggestions?.items[index];
     if (!item) return;
     closeSuggestions();
+    if (!ctx.connected() || !tracker.atLineEnd() || tracker.read(true) !== suggestedInput || !safeForCompletion(suggestedInput + item.insert)) return;
     ctx.sendInput(item.insert);
     term.focus();
   };
 
   subs.push(
     term.onData((data) => {
+      if (!tracker.inputStart && term.buffer.active.type === "normal") {
+        const prompt = promptLine()?.text ?? "";
+        privateInput = sensitivePrompt(prompt) || promptField(prompt, ctx.onekeys()) === "password";
+        const protocol = ctx.session().protocol;
+        if (protocol === "powershell" || protocol === "cmd" || protocol === "custom") {
+          const path = windowsPromptCwd(prompt);
+          if (path) paneCwd.set(ctx.paneId, path);
+          else if (protocol === "cmd" || /^PS [^>]+>\s*$/.test(prompt)) paneCwd.forget(ctx.paneId);
+        }
+      }
+      // InputTracker splits pastes into lines. If one line contains a credential
+      // (e.g. a PEM header), don't retain the surrounding lines independently.
+      if (/[\r\n]/.test(data) && data.length > 1) {
+        const lines = data.replace(/\x1b\[20[01]~/g, "").split(/[\r\n]+/);
+        if (lines.some((line) => line && !safeForCompletion(line))) privateInput = true;
+      }
       const done = tracker.input(data);
       if (done) {
         closeSuggestions();
         for (const d of done) {
-          if (historyOf(ctx.settings()).enabled) commandHistory.add(d.command, ctx.sessionLabel(), ctx.sessionKey());
+          if (!privateInput && historyOf(ctx.settings()).enabled) commandHistory.add(d.command, ctx.sessionLabel(), ctx.sessionKey(), cwd());
           if (d.line >= 0) folder.markCommand(d.line);
         }
         return;
       }
-      if (suggestions || tracker.typed) refreshSoon();
+      // An unhandled Esc also reaches onData while the first directory read is pending.
+      active = !privateInput && tracker.typed && data !== "\x1b";
+      if (active) refreshSoon();
       else closeSuggestions();
     }),
     term.onWriteParsed(() => {
-      if (tracker.typed) refreshSoon();
+      if (!active) return;
+      if (!tracker.typed) closeSuggestions();
+      else refreshSoon();
     }),
     term.onCursorMove(() => {
       if (suggestions) refreshSoon();
@@ -504,6 +565,7 @@ export function installTerminalFeatures(
     }
 
     // Suggestion list navigation.
+    if (!suggestions && plain && ev.key === "Escape") closeSuggestions();
     if (suggestions && plain) {
       const n = suggestions.items.length;
       switch (ev.key) {
@@ -758,6 +820,7 @@ export function installTerminalFeatures(
     appOwnsRightClick: (ev) => tracking() && !ev.shiftKey && mouseOf(ctx.settings()).tracking.rightClick,
     acceptSuggestion,
     closeSuggestions,
+    resetCompletion,
     acceptOnekey,
     openOnekey,
     update,
@@ -766,10 +829,12 @@ export function installTerminalFeatures(
     recordCommand: (command) => {
       const cmd = command.trim();
       if (!cmd) return;
-      if (historyOf(ctx.settings()).enabled) commandHistory.add(cmd, ctx.sessionLabel(), ctx.sessionKey());
+      if (historyOf(ctx.settings()).enabled) commandHistory.add(command, ctx.sessionLabel(), ctx.sessionKey(), cwd());
       if (term.buffer.active.type === "normal") folder.markCommand(term.buffer.active.baseY + term.buffer.active.cursorY);
     },
     dispose: () => {
+      disposed = true;
+      directories.clear();
       window.clearTimeout(frame);
       window.clearTimeout(promptTimer);
       window.clearTimeout(sentTimer);

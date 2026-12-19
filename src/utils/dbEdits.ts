@@ -1,6 +1,7 @@
 // Pending grid edits of a table page, and the change list sent to `db_edit_apply`.
-import type { Cell, RowEdit } from "../types/db";
+import type { Cell, ResultSet, RowEdit } from "../types/db";
 import { sameCell } from "./dbCell";
+import type { GridBatch } from "./dbGrid";
 
 export interface PendingEdits {
   /** Changed cells of loaded rows: row index → column → new value. */
@@ -21,12 +22,16 @@ export function editCount(e: PendingEdits): number {
   return n;
 }
 
+function changeColumn(cols: Map<string, Cell>, column: string, value: Cell, original: Cell) {
+  if (sameCell(value, original)) cols.delete(column);
+  else cols.set(column, value);
+}
+
 /** Set a loaded row's cell; setting it back to the original drops the change. */
 export function setCell(e: PendingEdits, row: number, column: string, value: Cell, original: Cell): PendingEdits {
   const updates = new Map(e.updates);
   const cols = new Map(updates.get(row) ?? []);
-  if (sameCell(value, original)) cols.delete(column);
-  else cols.set(column, value);
+  changeColumn(cols, column, value, original);
   if (cols.size) updates.set(row, cols);
   else updates.delete(row);
   return { ...e, updates };
@@ -35,6 +40,32 @@ export function setCell(e: PendingEdits, row: number, column: string, value: Cel
 export function setInsertCell(e: PendingEdits, index: number, column: string, value: Cell): PendingEdits {
   const inserts = e.inserts.map((r, i) => (i === index ? { ...r, [column]: value } : r));
   return { ...e, inserts };
+}
+
+/** Apply a rectangle in one state update. Deleted rows consume their position in
+ * the rectangle so values from later clipboard rows never shift up. */
+export function setCells(e: PendingEdits, page: ResultSet, start: number, batch: GridBatch): PendingEdits {
+  const first = start + batch.row;
+  const loaded = page.rows.length;
+  if (first < 0 || first + batch.values.length > loaded + e.inserts.length) return e;
+  const names = batch.columns.map((i) => page.columns[i]?.name);
+  if (names.some((name) => name === undefined || name === "__rowid__")) return e;
+  const updates = new Map(e.updates);
+  const inserts = first + batch.values.length > loaded ? e.inserts.slice() : e.inserts;
+  batch.values.forEach((values, i) => {
+    const r = first + i;
+    if (e.deletes.has(r)) return;
+    if (r >= loaded) {
+      const fields = Object.fromEntries(names.map((name, j) => [name, values[j]]));
+      inserts[r - loaded] = { ...inserts[r - loaded], ...fields };
+    } else {
+      const cols = new Map(updates.get(r));
+      names.forEach((name, j) => changeColumn(cols, name, values[j], page.rows[r][batch.columns[j]]));
+      if (cols.size) updates.set(r, cols);
+      else updates.delete(r);
+    }
+  });
+  return { ...e, updates, inserts };
 }
 
 export function addInsert(e: PendingEdits, defaults: Record<string, Cell> = {}): PendingEdits {

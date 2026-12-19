@@ -12,7 +12,8 @@ export type ProtocolType =
   | "vnc"
   | "adb"
   | "database"
-  | "files";
+  | "files"
+  | "api";
 
 /** RDP / VNC: graphical panes (`DesktopPane`), not terminals. */
 export function isDesktopProtocol(protocol: ProtocolType | undefined): boolean {
@@ -65,10 +66,36 @@ export interface FilesConfig {
   insecure: boolean;
 }
 
+/** API requests live under the session ID unless the user chooses a local folder. */
+export interface ApiConfig {
+  /** Quick debugging only. Saved profiles never use the shared scratch area. */
+  drafts?: boolean;
+  folder?: string;
+  /**
+   * A quick draft opened from an SSH pane whose session is not saved: the pane its requests go
+   * through at first (the API pane starts with the route `{ kind: "pane", paneId }`).
+   */
+  pane?: string;
+}
+
+/** How a connection through a saved SSH session was reached (Rust `via::ViaRoute`). */
+export interface ViaRoute {
+  /** The session's name. */
+  name: string;
+  /** The SSH pane whose connection is borrowed; absent: a background login. */
+  pane?: string;
+}
+
 /** Panes that are not terminals: no input, no broadcast, no screen to mirror or share. */
 export function isTerminalSession(s: Pick<SessionConfig, "protocol" | "adb"> | undefined): boolean {
   if (!s) return true;
-  return !isDesktopProtocol(s.protocol) && s.protocol !== "database" && s.protocol !== "files" && !(s.protocol === "adb" && s.adb?.view === "logcat");
+  return (
+    !isDesktopProtocol(s.protocol) &&
+    s.protocol !== "database" &&
+    s.protocol !== "files" &&
+    s.protocol !== "api" &&
+    !(s.protocol === "adb" && s.adb?.view === "logcat")
+  );
 }
 
 /** RDP / VNC session options (Rust `DesktopConfig`). */
@@ -256,6 +283,8 @@ export interface SessionConfig {
   group: string;
   /** Icon in the session sidebar instead of the protocol mark, "<shape>-<color>" as quick commands. */
   icon?: string;
+  /** Free-form notes (what runs on the server, environment, ...). Frontend only: kept by the backend's `extra`. */
+  notes?: string;
   protocol: ProtocolType;
   host: string;
   port: number;
@@ -274,11 +303,20 @@ export interface SessionConfig {
   db?: DbConfig | null;
   /** File manager protocol and options (protocol "files"). */
   files?: FilesConfig | null;
+  /** The collection of an API workbench session (protocol "api"). */
+  api?: ApiConfig | null;
   /** Remote node (10-digit ID) the first hop goes through (SSH / Telnet / TCP). */
   node?: string | null;
+  /**
+   * A saved SSH session (its id) this session goes through (database, file and remote desktop
+   * sessions; Rust `via.rs`). Replaces the jump host, proxy and node. See `utils/viaSession.ts`.
+   */
+  via?: string;
   term: string;
   keepAliveSecs: number;
   startupCommand?: string;
+  /** SSH: run this on an exec channel to serve SFTP instead of the `sftp` subsystem (e.g. `sudo /usr/lib/openssh/sftp-server`, to browse as root). Read by the backend from the session's extra fields. */
+  sftpCommand?: string;
   /** Exported into the shell by shell integration (SSH, WSL, Git Bash); values are literal. */
   env?: EnvVar[];
   workingDir?: string;
@@ -612,6 +650,11 @@ export interface AppSettings {
   agentScreenDetect?: boolean;
   /** Windows notification when an agent finishes, needs approval or fails (default on). */
   agentNotify?: boolean;
+  /** API workbench: record sent requests in this computer's history (default on; read by the backend from settings.extra). */
+  apiHistory?: boolean;
+  /** API workbench: requests kept in the history (default 500, 10 - 100000). */
+  apiHistoryLimit?: number;
+
   // ---- WindTerm parity (see utils/settingsDefaults.ts for the defaults) ----
 
   /** Ask before closing a tab with a live connection (terminal.askBeforeCloseTab). */
@@ -692,8 +735,19 @@ export interface AppSettings {
 
   /** Session sidebar order: saved order, name, most recently used, most used. */
   sessionSort?: "default" | "name" | "recent" | "frequent";
+  /** Sections above the session tree. Visibility is independent of folding. */
+  sessionSections?: SessionSections;
   /** Session sidebar folders by group path ("A>B"): created empty, dragged order, icon. */
   sessionFolders?: Record<string, SessionFolderMeta>;
+}
+
+export interface SessionSections {
+  showRecent?: boolean;
+  showFrequent?: boolean;
+  /** Saved session IDs, most recently pinned first. */
+  pinned?: string[];
+  /** Removed sessions stay out of the automatic ranking until added again. */
+  excluded?: string[];
 }
 
 export interface SessionFolderMeta {
@@ -706,7 +760,7 @@ export interface SessionFolderMeta {
 }
 
 /** What export / import / sync carry. Mirrors Rust `sync::CATEGORIES`. */
-export type SyncCategory = "sessions" | "quickCommands" | "themes" | "settings" | "senders" | "history" | "plugins" | "credentials";
+export type SyncCategory = "sessions" | "quickCommands" | "themes" | "settings" | "senders" | "history" | "plugins" | "api" | "credentials";
 
 export type SyncProvider = "none" | "s3" | "webdav" | "gist" | "folder";
 
@@ -787,6 +841,7 @@ export interface SyncStateInfo {
 
 /** Mirrors Rust `remote::RemoteConfig`. */
 export interface RemoteSettings {
+  agentHistory?: boolean;
   enabled: boolean;
   /** Base address of the relay, e.g. https://relay.example.com */
   relayUrl: string;
@@ -823,6 +878,8 @@ export interface AutoCompleteSettings {
   history: boolean;
   quickCommands: boolean;
   commandNames: boolean;
+  /** On-demand completion of executables and scripts in the current directory. */
+  directory?: boolean;
   commandOptions: boolean;
 }
 
@@ -916,6 +973,8 @@ export interface HistoryEntry {
   session?: string;
   /** Session it belongs to (historyKeyOf); absent in entries from older versions. */
   key?: string;
+  /** Directory at submission, when reported by the shell. */
+  cwd?: string;
 }
 
 /** A saved text in the Sender panel. */
@@ -1018,9 +1077,12 @@ export interface AiControlRequest {
 
 /** An agent asking to open a session in a new tab (MCP open_session; mcp.rs OpenRequest). */
 export interface AiOpenRequest {
+  rdpLink?: RdpTerminalLink | null;
   requestId: string;
   client: string;
   reason: string;
+  /** MCP auto-approval is enabled in Nexterm settings. */
+  autoAllow: boolean;
   /** A saved session ... */
   sessionId: string | null;
   /** ... or a quick connect line. */
@@ -1053,7 +1115,15 @@ export interface McpScreenSnapshot {
 
 export type SplitDirection = "horizontal" | "vertical";
 
+/** A runtime link to a specific RDP login. Never restored on startup. */
+export interface RdpTerminalLink {
+  pane: string;
+  connection: string;
+  console: string;
+}
+
 export interface TerminalLeafNode {
+  rdpLink?: RdpTerminalLink;
   kind: "leaf";
   paneId: string;
   session: SessionConfig;

@@ -5,47 +5,31 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
-  ChevronDown,
   ChevronRight,
   Clock,
   Copy,
   Download,
   Eye,
   EyeOff,
-  File as FileIcon,
-  FileArchive,
-  FileAudio,
-  FileCode,
-  FileCog,
-  FileImage,
-  FileJson,
-  FileKey,
   FilePlus,
-  FileSpreadsheet,
-  FileTerminal,
-  FileText,
-  FileVideo,
   Folder,
   FolderInput,
   FolderOpen,
   FolderPlus,
   FolderUp,
-  LayoutGrid,
+  Columns2,
   PanelRight,
   Link2,
-  List,
   Loader2,
   PencilLine,
   RefreshCw,
   RotateCcw,
-  Search,
   Settings2,
   Square,
   Star,
   Trash2,
   Upload,
   X,
-  type LucideIcon,
 } from "lucide-react";
 import { backend, type SftpEditInfo, type TransferInfo, type TransferRequest } from "../services/backend";
 import type { SftpBookmark, SftpSettings } from "../types/domain";
@@ -54,7 +38,8 @@ import type { ConfirmAnswer, ConfirmRequest } from "./ConfirmDialog";
 import type { PreviewRequest } from "./FilePreview";
 import { PermissionEditor, ROW_DRAG, TransferRow, collectDrop, isFileDrag, joinLocal, localName, type DropItem } from "./SftpPanel";
 import { browserCaps } from "../utils/filesSession";
-import { fileKind, typeLabel, type FileKind } from "../utils/fileTypes";
+import { LOCAL_DRAG, LocalFilePane, REMOTE_DRAG, localParent, type LocalDragItem } from "./LocalFilePane";
+import { FileEntries, FileSearch, FileViewSwitch, entryType, fileViewMenu, useFileCursor, type ColKey, type FileSort, type FileView } from "./FileEntries";
 import {
   baseName,
   crumbs,
@@ -63,7 +48,6 @@ import {
   isDirLike,
   joinRemote,
   modeOctal,
-  modeString,
   parentOf,
   parseOctal,
   previewKind,
@@ -71,11 +55,11 @@ import {
   sortEntries,
   validName,
   type RemoteEntry,
-  type SortKey,
 } from "../utils/sftpPaths";
 import { addBookmark, bookmarksFor, expandHome, findBookmark, parseRecent, pushRecent, removeBookmark, tildePath, type RecentMap } from "../utils/sftpBookmarks";
 import { FolderTree } from "./FolderTree";
 import { DetailsPane } from "./DetailsPane";
+import { SftpSyncButton, SyncLocalDirectory } from "./SftpSync";
 import "../styles/explorer.css";
 
 /** Recent folders of every server (shared with the SSH file panel, this machine only). */
@@ -83,24 +67,20 @@ const RECENT_KEY = "nexterm.sftp.recent";
 /** View options of the explorer (this machine only). */
 const VIEW_KEY = "nexterm.explorer.view";
 
-type ViewMode = "details" | "icons";
-interface ViewPrefs {
-  mode: ViewMode;
-  /** Icon size of the icons view. */
-  iconSize: "medium" | "large";
+interface ViewPrefs extends FileView {
   navOpen: boolean;
   queueOpen: boolean;
   /** Width of the navigation pane (px). */
   navWidth: number;
   /** The details pane on the right (facts and a preview of the selection). */
   detailsOpen: boolean;
+  dualDetailsOpen?: boolean;
   detailsWidth: number;
   /** Collapsed sections of the navigation pane. */
   navFolded: { bookmarks?: boolean; recent?: boolean };
   /** Column widths of the details view (px). */
   cols: Record<ColKey, number>;
 }
-type ColKey = "name" | "mtime" | "kind" | "size" | "perm" | "owner";
 const DEFAULT_COLS: Record<ColKey, number> = { name: 320, mtime: 150, kind: 110, size: 90, perm: 100, owner: 110 };
 const DEFAULT_VIEW: ViewPrefs = { mode: "details", iconSize: "medium", navOpen: true, queueOpen: true, navWidth: 240, detailsOpen: true, detailsWidth: 300, navFolded: {}, cols: DEFAULT_COLS };
 
@@ -112,36 +92,6 @@ function loadView(): ViewPrefs {
     return DEFAULT_VIEW;
   }
 }
-
-const KIND_ICON: Record<FileKind, LucideIcon> = {
-  folder: Folder,
-  image: FileImage,
-  video: FileVideo,
-  audio: FileAudio,
-  archive: FileArchive,
-  code: FileCode,
-  text: FileText,
-  json: FileJson,
-  sheet: FileSpreadsheet,
-  pdf: FileText,
-  doc: FileText,
-  exec: FileTerminal,
-  key: FileKey,
-  config: FileCog,
-  file: FileIcon,
-};
-
-/** The icon of a file or folder, coloured by type. */
-export const EntryIcon: React.FC<{ entry: RemoteEntry; size: number }> = ({ entry, size }) => {
-  const kind = fileKind(entry.name, isDirLike(entry));
-  const Icon = KIND_ICON[kind];
-  return (
-    <span className={`fx-icon fx-kind-${kind}`}>
-      <Icon size={size} strokeWidth={size > 28 ? 1.3 : 1.7} />
-      {entry.kind === "link" && <Link2 size={Math.max(9, Math.round(size / 3))} className="fx-link-badge" />}
-    </span>
-  );
-};
 
 type Prompt =
   | { kind: "mkdir" | "touch"; value: string }
@@ -166,6 +116,8 @@ export interface FileExplorerProps {
   reloadKey: number;
   /** Extra buttons at the right end of the toolbar (open SSH terminal). */
   toolbarExtra?: React.ReactNode;
+  /** This session can show this computer's folders beside the server's (SFTP / SCP). */
+  dualPane?: boolean;
 }
 
 /**
@@ -174,7 +126,18 @@ export interface FileExplorerProps {
  * details or icons view, and the transfer queue at the bottom. Uses the same `sftp_*`
  * commands and transfer queue as the SSH side panel (`SftpPanel`).
  */
-export const FileExplorer: React.FC<FileExplorerProps> = ({
+export const FileExplorer: React.FC<FileExplorerProps> = (props) => {
+  // The two browsers are siblings. Keep the local selection scoped to this
+  // explorer even when several panes are open in the same window.
+  const localDir = useRef("");
+  return (
+    <SyncLocalDirectory.Provider value={localDir}>
+      <ExplorerContent {...props} />
+    </SyncLocalDirectory.Provider>
+  );
+};
+
+const ExplorerContent: React.FC<FileExplorerProps> = ({
   paneId,
   title,
   connected,
@@ -187,6 +150,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   onPreview,
   reloadKey,
   toolbarExtra,
+  dualPane,
 }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
@@ -203,13 +167,40 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const anchor = useRef<string | null>(null);
-  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "name", desc: false });
+  const [sort, setSort] = useState<FileSort>({ key: "name", desc: false });
   const [filter, setFilter] = useState("");
   const [address, setAddress] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ path: string; value: string } | null>(null);
   const [prompt, setPrompt] = useState<Prompt | null>(null);
   const [props, setProps] = useState<{ entries: RemoteEntry[]; mode: string } | null>(null);
   const [dropOver, setDropOver] = useState<string | null>(null);
+  const [localWidth, setLocalWidth] = useState(() => {
+    try {
+      const n = Number(localStorage.getItem("nexterm.explorer.localWidth"));
+      return Number.isFinite(n) && n >= 240 ? n : null;
+    } catch {
+      return null;
+    }
+  });
+  const [dualOpen, setDualOpen] = useState(() => {
+    try {
+      return localStorage.getItem("nexterm.explorer.dualPane") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleDual = () => {
+    setDualOpen((v) => {
+      const next = !v;
+      try {
+        localStorage.setItem("nexterm.explorer.dualPane", next ? "1" : "0");
+      } catch {
+        /* storage unavailable */
+      }
+      return next;
+    });
+  };
+  const [downloadedDirs, setDownloadedDirs] = useState<string[]>([]);
   const [staging, setStaging] = useState<{ done: number; total: number } | null>(null);
   const [transfers, setTransfers] = useState<TransferInfo[]>([]);
   const [edits, setEdits] = useState<SftpEditInfo[]>([]);
@@ -226,6 +217,9 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
       }
       return next;
     });
+  const split = Boolean(dualPane && dualOpen);
+  const detailsOpen = split ? Boolean(view.dualDetailsOpen) : view.detailsOpen;
+  const toggleDetails = () => setView(split ? { dualDetailsOpen: !detailsOpen } : { detailsOpen: !detailsOpen });
   const [recentMap, setRecentMap] = useState<RecentMap>(() => parseRecent(localStorage.getItem(RECENT_KEY)));
   // Back / forward like a browser: `back` ends with the folder before this one.
   const nav = useRef<{ back: string[]; forward: string[] }>({ back: [], forward: [] });
@@ -331,15 +325,18 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
     };
   }, []);
 
-  // Uploads into the folder on screen refresh it when they finish.
+  // Refresh the destination pane once per batch of completed transfers.
   const doneSeen = useRef(new Set<string>());
   useEffect(() => {
     let again = false;
+    const dirs = new Set<string>();
     for (const x of transfers) {
       if (x.state !== "done" || doneSeen.current.has(x.id)) continue;
       doneSeen.current.add(x.id);
+      if (x.direction === "download" && x.localPath) dirs.add(localParent(x.localPath));
       if (x.direction === "upload" && x.instanceId === paneId && parentOf(x.remotePath) === cwdRef.current) again = true;
     }
+    if (dirs.size) setDownloadedDirs([...dirs]);
     if (again) void load(cwdRef.current, { keepSelection: true, history: "none" });
   }, [transfers, paneId, load]);
 
@@ -422,6 +419,29 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
       }))
     );
     showQueue("transfers");
+  };
+
+  /** Rows dragged from the local pane (or its Upload button) go to the folder shown here. */
+  const uploadFromLocal = (paths: string[], dir = cwd) => {
+    if (!connected) return onToast(t("sftp.notConnected"));
+    void uploadPaths(paths, dir).catch(fail);
+  };
+
+  /** Rows dragged from the server's list onto the local pane. */
+  const downloadInto = (items: LocalDragItem[], dir: string) => {
+    void backend
+      .transferEnqueue(
+        items.map((e) => ({
+          instanceId: paneId,
+          direction: "download" as const,
+          localPath: joinLocal(dir, localName(e.name)),
+          remotePath: e.path,
+          isDir: e.isDir,
+          options: options(),
+        }))
+      )
+      .then(() => showQueue("transfers"))
+      .catch(fail);
   };
 
   const uploadFiles = async () => uploadPaths(await backend.pickFiles(t("sftp.uploadFiles")));
@@ -613,7 +633,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
 
   const clickEntry = (e: React.MouseEvent, entry: RemoteEntry) => {
     const path = entry.path;
-    if (e.shiftKey && anchor.current) {
+    if (e.shiftKey && visible.some((x) => x.path === anchor.current)) {
       const a = visible.findIndex((x) => x.path === anchor.current);
       const b = visible.findIndex((x) => x.path === path);
       const [lo, hi] = a < b ? [a, b] : [b, a];
@@ -623,10 +643,18 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
     }
     // A second click on the only selected item renames it (like Explorer).
     if (!e.ctrlKey && !e.metaKey && selected.size === 1 && selected.has(path) && e.detail === 1) {
-      const timer = window.setTimeout(() => startRename(entry), 500);
-      const cancel = () => window.clearTimeout(timer);
-      window.addEventListener("dblclick", cancel, { once: true, capture: true });
-      window.addEventListener("mousedown", cancel, { once: true, capture: true });
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => {
+        controller.abort();
+        startRename(entry);
+      }, 500);
+      const cancel = () => {
+        window.clearTimeout(timer);
+        controller.abort();
+      };
+      for (const event of ["dragstart", "dblclick", "mousedown"]) {
+        window.addEventListener(event, cancel, { signal: controller.signal, capture: true });
+      }
       return;
     }
     anchor.current = path;
@@ -638,71 +666,24 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
     } else setSelected(new Set([path]));
   };
 
-  /** Items per row of the icons view, for the arrow keys. */
-  const perRow = () => {
-    if (view.mode !== "icons" || !listRef.current) return 1;
-    const items = listRef.current.querySelectorAll<HTMLElement>("[data-index]");
-    if (items.length < 2) return 1;
-    const top = items[0].offsetTop;
-    let n = 0;
-    while (n < items.length && items[n].offsetTop === top) n++;
-    return Math.max(1, n);
-  };
-
-  const moveCursor = (delta: number, extend: boolean) => {
-    if (!visible.length) return;
-    const i = visible.findIndex((x) => x.path === anchor.current);
-    const n = i < 0 ? 0 : Math.max(0, Math.min(visible.length - 1, i + delta));
-    const target = visible[n];
-    if (extend && anchor.current) {
-      const a = Math.max(0, i);
-      const [lo, hi] = a < n ? [a, n] : [n, a];
-      setSelected(new Set([...selected, ...visible.slice(lo, hi + 1).map((x) => x.path)]));
-    } else setSelected(new Set([target.path]));
-    anchor.current = target.path;
-    listRef.current?.querySelector(`[data-index="${n}"]`)?.scrollIntoView({ block: "nearest" });
-  };
-
-  // Typing a name jumps to it (like Explorer).
-  const typeAhead = useRef<{ text: string; at: number }>({ text: "", at: 0 });
-  const jumpTo = (ch: string) => {
-    const now = Date.now();
-    const text = (now - typeAhead.current.at < 900 ? typeAhead.current.text : "") + ch.toLowerCase();
-    typeAhead.current = { text, at: now };
-    const hit = visible.findIndex((x) => x.name.toLowerCase().startsWith(text));
-    if (hit >= 0) {
-      anchor.current = visible[hit].path;
-      setSelected(new Set([visible[hit].path]));
-      listRef.current?.querySelector(`[data-index="${hit}"]`)?.scrollIntoView({ block: "nearest" });
-    }
-  };
-
+  const cursorKey = useFileCursor(listRef, anchor, view, visible, setSelected);
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if ((e.target as HTMLElement).tagName === "INPUT") return;
+    if ((e.target as HTMLElement).closest("input") || (e.key === "Enter" && (e.target as HTMLElement).closest("button"))) return;
     const one = selectedEntries.length === 1 ? selectedEntries[0] : null;
     const ctrl = e.ctrlKey || e.metaKey;
     if (e.key === "Enter" && one) open(one);
     else if (e.key === "Backspace" || (e.altKey && e.key === "ArrowUp")) goUp();
     else if (e.altKey && e.key === "ArrowLeft") goBack();
     else if (e.altKey && e.key === "ArrowRight") goForward();
-    else if (e.altKey && e.key.toLowerCase() === "p") setView({ detailsOpen: !view.detailsOpen });
+    else if (e.altKey && e.key.toLowerCase() === "p") toggleDetails();
     else if (e.key === "Delete") void remove(selectedEntries);
     else if (e.key === "F2" && one) startRename(one);
     else if (e.key === "F5" || (ctrl && e.key.toLowerCase() === "r")) refresh();
-    else if (ctrl && e.key.toLowerCase() === "a") setSelected(new Set(visible.map((x) => x.path)));
     else if (ctrl && e.key.toLowerCase() === "d") toggleBookmark();
     else if (ctrl && e.key.toLowerCase() === "l") setAddress(cwd);
     else if (ctrl && e.shiftKey && e.key.toLowerCase() === "n") setPrompt({ kind: "mkdir", value: "" });
     else if (ctrl && e.key.toLowerCase() === "f") rootRef.current?.querySelector<HTMLInputElement>(".fx-search input")?.focus();
-    else if (e.key === "ArrowDown") moveCursor(perRow(), e.shiftKey);
-    else if (e.key === "ArrowUp") moveCursor(-perRow(), e.shiftKey);
-    else if (e.key === "ArrowRight" && view.mode === "icons") moveCursor(1, e.shiftKey);
-    else if (e.key === "ArrowLeft" && view.mode === "icons") moveCursor(-1, e.shiftKey);
-    else if (e.key === "Home") moveCursor(-visible.length, e.shiftKey);
-    else if (e.key === "End") moveCursor(visible.length, e.shiftKey);
-    else if (e.key === "Escape") setSelected(new Set());
-    else if (e.key.length === 1 && !ctrl && !e.altKey && e.key !== " ") jumpTo(e.key);
-    else return;
+    else if (!cursorKey(e)) return;
     e.preventDefault();
   };
 
@@ -720,19 +701,6 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
       ],
     };
   };
-
-  const viewItems = (): MenuItem[] => [
-    { label: t("explorer.viewDetails"), icon: <List size={13} />, checked: view.mode === "details", onClick: () => setView({ mode: "details" }) },
-    { label: t("explorer.viewIcons"), icon: <LayoutGrid size={13} />, checked: view.mode === "icons" && view.iconSize === "medium", onClick: () => setView({ mode: "icons", iconSize: "medium" }) },
-    { label: t("explorer.viewLargeIcons"), icon: <LayoutGrid size={13} />, checked: view.mode === "icons" && view.iconSize === "large", onClick: () => setView({ mode: "icons", iconSize: "large" }) },
-  ];
-
-  const sortItems = (): MenuItem[] =>
-    (["name", "mtime", "kind", "size"] as SortKey[]).map((key) => ({
-      label: t(`explorer.sort.${key}`),
-      checked: sort.key === key,
-      onClick: () => setSort((s) => ({ key, desc: s.key === key ? !s.desc : false })),
-    }));
 
   const entryMenu = (ev: React.MouseEvent, entry: RemoteEntry | null) => {
     ev.preventDefault();
@@ -768,8 +736,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
       );
     } else {
       items.push(
-        { label: t("explorer.view"), icon: <LayoutGrid size={13} />, children: viewItems() },
-        { label: t("explorer.sortBy"), children: sortItems() },
+        ...fileViewMenu(t, view, setView, sort, setSort),
         { label: t("sftp.refresh"), shortcut: "F5", icon: <RefreshCw size={13} />, onClick: refresh },
         { type: "separator" },
         { label: t("sftp.newFolder"), icon: <FolderPlus size={13} />, shortcut: "Ctrl+Shift+N", onClick: () => setPrompt({ kind: "mkdir", value: "" }) },
@@ -793,7 +760,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
       { label: t("sftp.showHidden"), checked: settings.showHidden, onClick: () => onSettings({ showHidden: !settings.showHidden }) },
       { label: t("explorer.navPane"), checked: view.navOpen, onClick: () => setView({ navOpen: !view.navOpen }) },
       { label: t("explorer.queuePane"), checked: view.queueOpen, onClick: () => setView({ queueOpen: !view.queueOpen }) },
-      { label: t("explorer.detailsPane"), checked: view.detailsOpen, onClick: () => setView({ detailsOpen: !view.detailsOpen }) },
+      { label: t("explorer.detailsPane"), checked: detailsOpen, onClick: toggleDetails },
       { type: "separator" },
       { label: t("sftp.preserveTimes"), checked: settings.preserveTimes, onClick: () => onSettings({ preserveTimes: !settings.preserveTimes }) },
       { label: t("sftp.conflictTitle"), children: [conflict("ask"), conflict("overwrite"), conflict("newer"), conflict("rename"), conflict("skip")] },
@@ -808,13 +775,14 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
 
   const dropProps = (dir: string) => ({
     onDragEnter: (e: React.DragEvent) => {
-      if (!isFileDrag(e) && !e.dataTransfer.types.includes(ROW_DRAG)) return;
+      if (!isFileDrag(e) && !e.dataTransfer.types.includes(ROW_DRAG) && !e.dataTransfer.types.includes(LOCAL_DRAG)) return;
       e.preventDefault();
       e.stopPropagation();
       setDropOver(dir);
     },
     onDragOver: (e: React.DragEvent) => {
-      const files = isFileDrag(e);
+      const local = e.dataTransfer.types.includes(LOCAL_DRAG);
+      const files = isFileDrag(e) || local;
       if (!files && !e.dataTransfer.types.includes(ROW_DRAG)) return;
       e.preventDefault();
       e.stopPropagation();
@@ -826,6 +794,8 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
       e.stopPropagation();
       setDropOver(null);
       if (!connected) return onToast(t("sftp.notConnected"));
+      const localRows = e.dataTransfer.getData(LOCAL_DRAG);
+      if (localRows) return uploadFromLocal((JSON.parse(localRows) as LocalDragItem[]).map((x) => x.path), dir);
       const rows = e.dataTransfer.getData(ROW_DRAG);
       if (rows) return void moveInto(JSON.parse(rows) as string[], dir);
       if (isFileDrag(e)) void uploadDropped(e.dataTransfer, dir);
@@ -839,21 +809,15 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   const shownTransfers = [...transfers].reverse();
   const totalSpeed = transfers.reduce((n, x) => n + (x.state === "running" ? x.speed : 0), 0);
   const selBytes = selectedEntries.filter((x) => !isDirLike(x)).reduce((n, x) => n + x.size, 0);
-  const iconPx = view.iconSize === "large" ? 64 : 40;
   const cols = view.cols;
   const unix = caps.unixMeta;
-  const colKeys: ColKey[] = unix ? ["name", "mtime", "kind", "size", "perm", "owner"] : ["name", "mtime", "kind", "size"];
-  const gridCols = colKeys.map((k) => `${cols[k]}px`).join(" ");
-
-  const typeText = (e: RemoteEntry) => {
-    const l = typeLabel(e.name, isDirLike(e), e.kind === "link");
-    return l.key ? t(`explorer.type.${l.key}`) : t("explorer.type.ext", { ext: l.ext });
-  };
 
   const dragStart = (ev: React.DragEvent, e: RemoteEntry) => {
     const paths = selected.has(e.path) ? selectedEntries.map((x) => x.path) : [e.path];
     ev.dataTransfer.setData(ROW_DRAG, JSON.stringify(paths));
-    ev.dataTransfer.effectAllowed = "move";
+    const items: LocalDragItem[] = (selected.has(e.path) ? selectedEntries : [e]).map((x) => ({ name: x.name, path: x.path, isDir: isDirLike(x) }));
+    ev.dataTransfer.setData(REMOTE_DRAG, JSON.stringify(items));
+    ev.dataTransfer.effectAllowed = "copyMove";
   };
 
   /** Drag a column's right edge to resize it. */
@@ -861,7 +825,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
     ev.preventDefault();
     ev.stopPropagation();
     const x0 = ev.clientX;
-    const w0 = cols[key];
+    const w0 = ev.currentTarget.parentElement?.getBoundingClientRect().width ?? cols[key];
     const move = (e: MouseEvent) => setViewState((v) => ({ ...v, cols: { ...v.cols, [key]: Math.max(60, w0 + e.clientX - x0) } }));
     const up = () => {
       window.removeEventListener("mousemove", move);
@@ -883,7 +847,9 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   const resizePane = (which: "navWidth" | "detailsWidth") => (ev: React.MouseEvent) => {
     ev.preventDefault();
     const x0 = ev.clientX;
-    const w0 = view[which];
+    const edge = ev.currentTarget;
+    const pane = which === "navWidth" ? edge.previousElementSibling : edge.nextElementSibling;
+    const w0 = pane?.getBoundingClientRect().width ?? view[which];
     const sign = which === "navWidth" ? 1 : -1;
     const [min, max] = which === "navWidth" ? [150, 520] : [220, 720];
     const move = (e: MouseEvent) => setViewState((v) => ({ ...v, [which]: Math.max(min, Math.min(max, w0 + sign * (e.clientX - x0))) }));
@@ -916,23 +882,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   const foldSection = (key: "bookmarks" | "recent") => setView({ navFolded: { ...view.navFolded, [key]: !view.navFolded[key] } });
   const currentListing = useMemo(() => (cwd ? { path: cwd, entries } : null), [cwd, entries]);
 
-  const sortKeyOf: Partial<Record<ColKey, SortKey>> = { name: "name", mtime: "mtime", kind: "kind", size: "size" };
-  const header = (key: ColKey) => {
-    const sk = sortKeyOf[key];
-    return (
-      <div
-        key={key}
-        className={`fx-th fx-col-${key} ${sk && sort.key === sk ? "sorted" : ""}`}
-        onClick={sk ? () => setSort((s) => ({ key: sk, desc: s.key === sk ? !s.desc : false })) : undefined}
-      >
-        <span className="fx-th-label">{t(`explorer.col.${key}`)}</span>
-        {sk && sort.key === sk && <ChevronDown size={11} className={`fx-sort-arrow ${sort.desc ? "" : "up"}`} />}
-        <span className="fx-th-resize" onMouseDown={resizeCol(key)} onClick={(e) => e.stopPropagation()} />
-      </div>
-    );
-  };
-
-  const nameCell = (e: RemoteEntry, size: number) =>
+  const renameInput = (e: RemoteEntry) =>
     renaming?.path === e.path ? (
       <input
         className="fx-rename"
@@ -955,12 +905,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
           }
         }}
       />
-    ) : (
-      <>
-        <EntryIcon entry={e} size={size} />
-        <span className="fx-name">{e.name}</span>
-      </>
-    );
+    ) : null;
 
   const empty = !error && !loading && visible.length === 0;
   // A short listing does not flash the overlay; a slow one shows it after 150 ms.
@@ -971,8 +916,8 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
     return () => window.clearTimeout(timer);
   }, [loading]);
 
-  return (
-    <div className="fx" ref={rootRef} tabIndex={-1} onKeyDown={onKeyDown}>
+  const explorer = (
+    <div className="fx fx-remote" ref={rootRef} tabIndex={-1} onKeyDown={onKeyDown}>
       <div className="fx-toolbar">
         <div className="fx-nav-btns">
           <button type="button" className="fx-btn" title={`${t("sftp.back")} (Alt+←)`} disabled={!nav.current.back.length} onClick={goBack}>
@@ -1048,71 +993,81 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
           )}
         </div>
 
-        <label className="fx-search">
-          <Search size={13} />
-          <input placeholder={t("explorer.search")} value={filter} onChange={(e) => setFilter(e.target.value)} onKeyDown={(e) => e.key === "Escape" && (setFilter(""), focusList())} />
-          {filter && (
-            <button type="button" className="fx-search-clear" onClick={() => setFilter("")}>
-              <X size={12} />
-            </button>
-          )}
-        </label>
+        <FileSearch value={filter} onChange={setFilter} focusList={focusList} />
       </div>
 
       <div className={`fx-progress ${loading ? "on" : ""}`} />
 
       <div className="fx-commands">
-        <button type="button" className="fx-cmd" onClick={() => setPrompt({ kind: "mkdir", value: "" })} disabled={!connected}>
-          <FolderPlus size={15} /> {t("sftp.newFolder")}
+        <button type="button" className="fx-cmd fx-labeled" title={t("sftp.newFolder")} onClick={() => setPrompt({ kind: "mkdir", value: "" })} disabled={!connected}>
+          <FolderPlus size={15} /> <span>{t("sftp.newFolder")}</span>
         </button>
-        <button type="button" className="fx-cmd" onClick={() => void uploadFiles()} disabled={!connected}>
-          <Upload size={15} /> {t("explorer.upload")}
+        <button type="button" className="fx-cmd fx-transfer fx-labeled" title={t("explorer.upload")} onClick={() => void uploadFiles()} disabled={!connected}>
+          <Upload size={15} /> <span>{t("explorer.upload")}</span>
         </button>
-        <button type="button" className="fx-cmd fx-cmd-icon" title={t("sftp.uploadFolders")} onClick={() => void uploadFolders()} disabled={!connected}>
+        <button type="button" className="fx-cmd fx-cmd-icon fx-secondary" title={t("sftp.uploadFolders")} onClick={() => void uploadFolders()} disabled={!connected}>
           <FolderUp size={15} />
         </button>
         <span className="fx-cmd-sep" />
-        <button type="button" className="fx-cmd" disabled={!selectedEntries.length} onClick={() => void download(selectedEntries)}>
-          <Download size={15} /> {t("sftp.download")}
+        <button type="button" className="fx-cmd fx-transfer fx-labeled" title={t("sftp.download")} disabled={!selectedEntries.length} onClick={() => void download(selectedEntries)}>
+          <Download size={15} /> <span>{t("sftp.download")}</span>
         </button>
-        <button type="button" className="fx-cmd fx-cmd-icon" title={t("sftp.rename")} disabled={selectedEntries.length !== 1} onClick={() => selectedEntries[0] && startRename(selectedEntries[0])}>
+        <button type="button" className="fx-cmd fx-cmd-icon fx-file-action" title={t("sftp.rename")} disabled={selectedEntries.length !== 1} onClick={() => selectedEntries[0] && startRename(selectedEntries[0])}>
           <PencilLine size={15} />
         </button>
-        <button type="button" className="fx-cmd fx-cmd-icon" title={t("sftp.copyPath")} disabled={!selectedEntries.length} onClick={() => copyText(selectedEntries.map((e) => e.path).join("\n"))}>
+        <button type="button" className="fx-cmd fx-cmd-icon fx-file-action" title={t("sftp.copyPath")} disabled={!selectedEntries.length} onClick={() => copyText(selectedEntries.map((e) => e.path).join("\n"))}>
           <Copy size={15} />
         </button>
-        <button type="button" className="fx-cmd fx-cmd-icon danger" title={t("sftp.delete")} disabled={!selectedEntries.length} onClick={() => void remove(selectedEntries)}>
+        <button type="button" className="fx-cmd fx-cmd-icon fx-file-action danger" title={t("sftp.delete")} disabled={!selectedEntries.length} onClick={() => void remove(selectedEntries)}>
           <Trash2 size={15} />
         </button>
         <span className="fx-spacer" />
-        <button type="button" className={`fx-cmd fx-cmd-icon ${settings.showHidden ? "active" : ""}`} title={t("sftp.showHidden")} onClick={() => onSettings({ showHidden: !settings.showHidden })}>
+        <button type="button" className={`fx-cmd fx-cmd-icon fx-secondary ${settings.showHidden ? "active" : ""}`} title={t("sftp.showHidden")} onClick={() => onSettings({ showHidden: !settings.showHidden })}>
           {settings.showHidden ? <Eye size={15} /> : <EyeOff size={15} />}
         </button>
-        <div className="fx-viewseg" role="radiogroup" aria-label={t("explorer.view")}>
-          <button type="button" className={view.mode === "details" ? "active" : ""} title={t("explorer.viewDetails")} onClick={() => setView({ mode: "details" })}>
-            <List size={15} />
+        <FileViewSwitch view={view} onChange={setView} />
+        {dualPane && (
+          <button
+            type="button"
+            className={`fx-cmd fx-cmd-icon ${dualOpen ? "active" : ""}`}
+            aria-pressed={dualOpen}
+            aria-label={t("explorer.dualPane")}
+            title={t("explorer.dualPane")}
+            onClick={toggleDual}
+          >
+            <Columns2 size={15} />
           </button>
-          <button type="button" className={view.mode === "icons" ? "active" : ""} title={t("explorer.viewIcons")} onClick={() => setView({ mode: "icons" })}>
-            <LayoutGrid size={15} />
-          </button>
-        </div>
+        )}
         <button
           type="button"
-          className={`fx-cmd fx-cmd-icon ${view.detailsOpen ? "active" : ""}`}
+          className={`fx-cmd fx-cmd-icon ${detailsOpen ? "active" : ""}`}
+          aria-pressed={detailsOpen}
           title={`${t("explorer.detailsPane")} (Alt+P)`}
-          onClick={() => setView({ detailsOpen: !view.detailsOpen })}
+          onClick={toggleDetails}
         >
           <PanelRight size={15} />
         </button>
         <button type="button" className="fx-cmd fx-cmd-icon" title={t("sftp.options")} onClick={optionsMenu}>
           <Settings2 size={15} />
         </button>
+        {connected && (
+          <SftpSyncButton
+            key={`${paneId}:${reloadKey}`}
+            paneId={paneId}
+            title={title}
+            cwd={cwd}
+            protocol={mode}
+            localDir={settings.downloadDir}
+            transfers={transfers}
+            onQueued={() => showQueue("transfers")}
+          />
+        )}
         {toolbarExtra}
       </div>
 
       <div className="fx-main">
         {view.navOpen && (
-          <nav className="fx-navpane" style={{ width: view.navWidth }}>
+          <nav className="fx-navpane" style={{ width: split && view.navWidth === DEFAULT_VIEW.navWidth ? undefined : view.navWidth }}>
             <button type="button" className="fx-nav-title" onClick={() => foldSection("bookmarks")}>
               <ChevronRight size={11} className={view.navFolded.bookmarks ? "" : "open"} />
               {t("explorer.bookmarks")}
@@ -1195,70 +1150,46 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
             if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropOver(null);
           }}
         >
-          {view.mode === "details" && (
-            <div className="fx-thead" style={{ gridTemplateColumns: gridCols }}>
-              {colKeys.map(header)}
-            </div>
-          )}
-          {slow && loading && (
-            <div className="fx-loading" role="status">
-              <Loader2 size={18} className="spin" />
-              <span>{t("explorer.opening", { path: loading })}</span>
-            </div>
-          )}
-          {error && <div className="fx-error">{error}</div>}
-          {empty && <div className="fx-empty">{filter ? t("sftp.noMatch") : t("explorer.emptyFolder")}</div>}
-
-          {view.mode === "details" ? (
-            <div className="fx-rows">
-              {visible.map((e, i) => {
-                const dirLike = isDirLike(e);
-                return (
-                  <div
-                    key={e.path}
-                    data-index={i}
-                    style={{ gridTemplateColumns: gridCols }}
-                    className={`fx-row ${selected.has(e.path) ? "selected" : ""} ${dropOver === e.path ? "drop" : ""} ${e.name.startsWith(".") ? "dim" : ""}`}
-                    onMouseDown={(ev) => ev.button === 0 && clickEntry(ev, e)}
-                    onDoubleClick={() => open(e)}
-                    onContextMenu={(ev) => entryMenu(ev, e)}
-                    draggable={!renaming}
-                    onDragStart={(ev) => dragStart(ev, e)}
-                    {...(dirLike ? dropProps(e.path) : {})}
-                    title={e.kind === "link" && e.linkTarget ? `${e.name} → ${e.linkTarget}` : undefined}
-                  >
-                    <div className="fx-td fx-col-name">{nameCell(e, 16)}</div>
-                    <div className="fx-td fx-col-mtime">{fmtTime(e.mtime)}</div>
-                    <div className="fx-td fx-col-kind">{typeText(e)}</div>
-                    <div className="fx-td fx-col-size">{dirLike ? "" : fmtSize(e.size)}</div>
-                    {unix && <div className="fx-td fx-col-perm mono">{modeString(e.mode, e.kind)}</div>}
-                    {unix && <div className="fx-td fx-col-owner">{e.user ?? e.uid ?? ""}{e.group || e.gid != null ? `:${e.group ?? e.gid}` : ""}</div>}
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className={`fx-grid fx-grid-${view.iconSize}`}>
-              {visible.map((e, i) => (
-                <div
-                  key={e.path}
-                  data-index={i}
-                  className={`fx-tile ${selected.has(e.path) ? "selected" : ""} ${dropOver === e.path ? "drop" : ""} ${e.name.startsWith(".") ? "dim" : ""}`}
-                  onMouseDown={(ev) => ev.button === 0 && clickEntry(ev, e)}
-                  onDoubleClick={() => open(e)}
-                  onContextMenu={(ev) => entryMenu(ev, e)}
-                  draggable={!renaming}
-                  onDragStart={(ev) => dragStart(ev, e)}
-                  {...(isDirLike(e) ? dropProps(e.path) : {})}
-                  title={[e.name, isDirLike(e) ? "" : fmtSize(e.size), fmtTime(e.mtime)].filter(Boolean).join("\n")}
-                >
-                  {nameCell(e, iconPx)}
-                </div>
-              ))}
-            </div>
-          )}
+          <FileEntries
+            entries={visible}
+            view={view}
+            sort={sort}
+            setSort={setSort}
+            selected={selected}
+            columns={{ widths: cols, unix, split, fitName: split && cols.name === DEFAULT_COLS.name, resize: resizeCol }}
+            dropOver={dropOver}
+            rename={renameInput}
+            entryProps={(e) => ({
+              onMouseDown: (ev) => {
+                if (ev.button !== 0) return;
+                // Defer collapsing a multi-selection until click, so a drag keeps every selected item.
+                if (selected.size > 1 && selected.has(e.path) && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey) return;
+                clickEntry(ev, e);
+              },
+              onClick: (ev) => {
+                if (selected.size > 1 && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey) {
+                  anchor.current = e.path;
+                  setSelected(new Set([e.path]));
+                }
+              },
+              onDoubleClick: () => open(e),
+              onContextMenu: (ev) => entryMenu(ev, e),
+              draggable: !renaming,
+              onDragStart: (ev) => dragStart(ev, e),
+              ...(isDirLike(e) ? dropProps(e.path) : {}),
+            })}
+          >
+            {slow && loading && (
+              <div className="fx-loading" role="status">
+                <Loader2 size={18} className="spin" />
+                <span>{t("explorer.opening", { path: loading })}</span>
+              </div>
+            )}
+            {error && <div className="fx-error">{error}</div>}
+            {empty && <div className="fx-empty">{filter ? t("sftp.noMatch") : t("explorer.emptyFolder")}</div>}
+          </FileEntries>
         </div>
-        {view.detailsOpen && (
+        {detailsOpen && (
           <>
             <div className="fx-splitter right" onMouseDown={resizePane("detailsWidth")} onDoubleClick={() => setView({ detailsWidth: DEFAULT_VIEW.detailsWidth })} />
             <div className="fx-details-wrap" style={{ width: view.detailsWidth }}>
@@ -1277,6 +1208,84 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
         )}
       </div>
 
+      <div className="fx-status">
+        <span>{t("sftp.count", { count: visible.length })}</span>
+        {selectedEntries.length > 0 && <span>{t("sftp.selectedCount", { count: selectedEntries.length })}</span>}
+        {selBytes > 0 && <span>{fmtSize(selBytes)}</span>}
+        {staging && (
+          <span className="fx-status-staging">
+            {t("sftp.preparing")} {fmtSize(staging.done)} / {fmtSize(staging.total)}
+          </span>
+        )}
+        <span className="fx-spacer" />
+        {!view.queueOpen && (
+          <button type="button" className="fx-status-btn" onClick={() => setView({ queueOpen: true })}>
+            {t("sftp.transfers")}
+            {active > 0 && <span className="sftp-badge">{active}</span>}
+          </button>
+        )}
+        {!split && <span className="fx-status-hint">{t("sftp.dropHint")}</span>}
+        <span className="sftp-proto" title={mode === "scp" ? t("sftp.scpModeHint") : undefined}>
+          {mode === "webdav" ? "WebDAV" : mode.toUpperCase()}
+        </span>
+      </div>
+    </div>
+  );
+
+  const startResize = (ev: React.MouseEvent<HTMLDivElement>) => {
+    ev.preventDefault();
+    const splitter = ev.currentTarget;
+    const width = splitter.parentElement!.clientWidth - splitter.offsetWidth;
+    const start = splitter.previousElementSibling!.getBoundingClientRect().width;
+    const x0 = ev.clientX;
+    const min = Math.min(260, width / 2);
+    let w = start;
+    const move = (m: MouseEvent) => {
+      w = Math.max(min, Math.min(start + m.clientX - x0, width - min));
+      setLocalWidth(w);
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      try {
+        localStorage.setItem("nexterm.explorer.localWidth", String(Math.round(w)));
+      } catch {
+        /* storage unavailable */
+      }
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
+
+  const resetSplit = () => {
+    setLocalWidth(null);
+    try {
+      localStorage.removeItem("nexterm.explorer.localWidth");
+    } catch {
+      /* storage unavailable */
+    }
+  };
+
+  return (
+    <div className="fx-workspace">
+      <div className="fx-browsers">
+        {split && (
+          <>
+            <div className="fx-dual-local" style={{ width: localWidth ?? "calc(50% - 2px)" }}>
+              <LocalFilePane
+                fallbackDir={settings.downloadDir || ""}
+                connected={connected}
+                onUpload={uploadFromLocal}
+                onDownloadDrop={downloadInto}
+                downloadedDirs={downloadedDirs}
+                onError={fail}
+              />
+            </div>
+            <div className="fx-dual-split" title={t("explorer.resetSplit")} onMouseDown={startResize} onDoubleClick={resetSplit} />
+          </>
+        )}
+        {explorer}
+      </div>
       {view.queueOpen && (
         <div className="fx-queue">
           <div className="fx-queue-head">
@@ -1351,28 +1360,6 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
         </div>
       )}
 
-      <div className="fx-status">
-        <span>{t("sftp.count", { count: visible.length })}</span>
-        {selectedEntries.length > 0 && <span>{t("sftp.selectedCount", { count: selectedEntries.length })}</span>}
-        {selBytes > 0 && <span>{fmtSize(selBytes)}</span>}
-        {staging && (
-          <span className="fx-status-staging">
-            {t("sftp.preparing")} {fmtSize(staging.done)} / {fmtSize(staging.total)}
-          </span>
-        )}
-        <span className="fx-spacer" />
-        {!view.queueOpen && (
-          <button type="button" className="fx-status-btn" onClick={() => setView({ queueOpen: true })}>
-            {t("sftp.transfers")}
-            {active > 0 && <span className="sftp-badge">{active}</span>}
-          </button>
-        )}
-        <span className="fx-status-hint">{t("sftp.dropHint")}</span>
-        <span className="sftp-proto" title={mode === "scp" ? t("sftp.scpModeHint") : undefined}>
-          {mode === "webdav" ? "WebDAV" : mode.toUpperCase()}
-        </span>
-      </div>
-
       {prompt && (
         <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && setPrompt(null)}>
           <div className="modal-panel sftp-prompt">
@@ -1433,7 +1420,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
                     </>
                   )}
                   <span>{t("explorer.col.kind")}</span>
-                  <b>{typeText(props.entries[0])}</b>
+                  <b>{entryType(t, props.entries[0])}</b>
                   <span>{t("sftp.colSize")}</span>
                   <b>
                     {fmtSize(props.entries[0].size)} ({props.entries[0].size.toLocaleString()} B)

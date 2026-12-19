@@ -4,7 +4,9 @@ import { emit, emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { utf8Base64 } from "../utils/zmodemDrop";
 import type { RemoteEntry } from "../utils/sftpPaths";
+import type { SyncChoice, SyncMode, SyncPreview } from "../utils/sftpSync";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { validateHistoryPage, type HistoryRequest } from "../utils/agentHistory";
 import { cursorPosition, getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
@@ -27,6 +29,7 @@ import type {
   NodeStatus,
   NodeSummary,
   SessionConfig,
+  RdpTerminalLink,
   TunnelConfig,
   TerminalStatePayload,
   ConfigBundleInfo,
@@ -99,6 +102,14 @@ export interface HostKeyPromptPayload {
   kind?: "ssh" | "rdp";
 }
 
+/** The remote PowerShell of an RDP pane (`desktop/console.rs`). */
+export interface RdpConsoleStatus {
+  console: "off" | "waiting" | "starting" | "ready" | "error" | "manual";
+  consoleDrive: "off" | "mounting" | "mounted" | "unavailable";
+  /** The remote host's ConPTY, e.g. "bundled 1.25.2611.09001" or "system (load)". */
+  consolePty?: string | null;
+}
+
 /** An MCP agent's mouse on a remote desktop (`mcp_desktop.rs`), in remote pixels. */
 export interface McpDesktopPointer {
   instanceId: string;
@@ -123,11 +134,13 @@ export type DesktopInput =
 export type { RemoteEntry };
 
 export interface SftpListing {
+  virtualDir?: boolean;
+  nodeEpoch?: string | null;
   path: string;
   entries: RemoteEntry[];
   /** "scp": the server has no SFTP (or the session is SCP); listed with shell commands, transfers use SCP.
    *  "adb" / "ftp" / "webdav" / "s3": what else the pane is (see `utils/filesSession.ts` browserCaps). */
-  mode: "sftp" | "scp" | "adb" | "ftp" | "webdav" | "s3";
+  mode: "sftp" | "scp" | "adb" | "ftp" | "webdav" | "s3" | "node" | "node_read";
 }
 
 /** Mirrors files/mod.rs FilesInfo. */
@@ -135,6 +148,8 @@ export interface FilesInfo {
   backend: string;
   /** Folder to open first ("" = the home folder). */
   start: string;
+  /** The saved SSH session gone through (`SessionConfig.via`) and how it was reached (`utils/apiRoute.ts` `viaRouteText`). */
+  route?: import("../types/domain").ViaRoute;
 }
 
 /** Mirrors transfer.rs ConflictInfo. */
@@ -153,7 +168,7 @@ export interface TransferInfo {
   instanceId: string;
   label: string;
   direction: "upload" | "download";
-  protocol: "" | "sftp" | "scp" | "zmodem" | "xmodem" | "ymodem";
+  protocol: "" | SftpListing["mode"] | "zmodem" | "xmodem" | "ymodem";
   name: string;
   localPath?: string | null;
   remotePath: string;
@@ -167,6 +182,7 @@ export interface TransferInfo {
   current?: string | null;
   speed: number;
   error?: string | null;
+  warning?: string | null;
   conflict?: TransferConflict | null;
   createdAt: number;
   finishedAt?: number | null;
@@ -199,6 +215,7 @@ export interface SftpEditInfo {
   uploads: number;
   lastUpload?: number | null;
   error?: string | null;
+  warning?: string | null;
 }
 
 export interface TunnelStatus {
@@ -632,7 +649,8 @@ export const backend = {
     session: SessionConfig,
     cols: number,
     rows: number,
-    reuseFrom?: string | null
+    reuseFrom?: string | null,
+    rdpLink?: RdpTerminalLink
   ): Promise<string | null> {
     if (!isTauriRuntime()) return null;
     return invoke<string | null>("connect_terminal", {
@@ -641,6 +659,7 @@ export const backend = {
       cols: Math.max(10, Math.floor(cols)),
       rows: Math.max(2, Math.floor(rows)),
       reuseFrom: reuseFrom ?? null,
+      rdpLink: rdpLink ?? null,
     });
   },
 
@@ -737,6 +756,19 @@ export const backend = {
   async desktopDisconnect(instanceId: string): Promise<void> {
     if (!isTauriRuntime()) return;
     await invoke("desktop_disconnect", { instanceId });
+  },
+
+  rdpConsoleControl(instanceId: string, action: "status" | "mount" | "stop"): Promise<RdpConsoleStatus> {
+    return invoke("rdp_console_control", { instanceId, action });
+  },
+
+  /** The command typed into the remote Run dialog (`desktop/console/launch.rs`), for a manual start. */
+  rdpConsoleCommand(): Promise<string> {
+    return invoke("rdp_console_command");
+  },
+
+  rdpTerminalLink(instanceId: string): Promise<RdpTerminalLink> {
+    return invoke("rdp_terminal_link", { instanceId });
   },
 
   /** VNC server clipboard text. */
@@ -982,6 +1014,92 @@ export const backend = {
     return invoke<string>("server_stats_sample", { instanceId });
   },
 
+  /** Raw process list of the SSH / ADB host behind a pane (parsed by utils/serverStats.ts). */
+  async serverStatsProcesses(instanceId: string): Promise<string> {
+    if (!isTauriRuntime()) throw new Error("Browser preview mode");
+    return invoke<string>("server_stats_processes", { instanceId });
+  },
+
+  /** Raw Docker container / stats / image snapshot of the SSH host behind a pane. */
+  async serverStatsDocker(instanceId: string): Promise<string> {
+    if (!isTauriRuntime()) throw new Error("Browser preview mode");
+    return invoke<string>("server_stats_docker", { instanceId });
+  },
+
+  /** Signal or renice one process on the SSH / ADB host behind a pane. */
+  async serverStatsProcessAction(
+    instanceId: string,
+    pid: number,
+    action: "signal" | "nice",
+    value: string
+  ): Promise<string> {
+    if (!isTauriRuntime()) throw new Error("Browser preview mode");
+    return invoke<string>("server_stats_process_action", { instanceId, pid, action, value });
+  },
+
+  /** Listening ports with their owning process on the SSH host behind a pane. */
+  async serverStatsPorts(instanceId: string): Promise<string> {
+    if (!isTauriRuntime()) throw new Error("Browser preview mode");
+    return invoke<string>("server_stats_ports", { instanceId });
+  },
+
+  /** systemd service units of the SSH host behind a pane. */
+  async serverStatsServices(instanceId: string): Promise<string> {
+    if (!isTauriRuntime()) throw new Error("Browser preview mode");
+    return invoke<string>("server_stats_services", { instanceId });
+  },
+
+  /** One systemd action (start / stop / restart / reload / enable / disable / status). */
+  async serverStatsServiceAction(instanceId: string, unit: string, action: string): Promise<string> {
+    if (!isTauriRuntime()) throw new Error("Browser preview mode");
+    return invoke<string>("server_stats_service_action", { instanceId, unit, action });
+  },
+
+  async serverStatsHardware(instanceId: string): Promise<string> {
+    if (!isTauriRuntime()) throw new Error("Browser preview mode");
+    return invoke<string>("server_stats_hardware", { instanceId });
+  },
+
+  /** NVIDIA GPU cards and compute processes of the SSH host behind a pane. */
+  async serverStatsGpu(instanceId: string): Promise<string> {
+    if (!isTauriRuntime()) throw new Error("Browser preview mode");
+    return invoke<string>("server_stats_gpu", { instanceId });
+  },
+
+  /** Logged-in users and recent logins of the SSH host behind a pane. */
+  async serverStatsLogins(instanceId: string): Promise<string> {
+    if (!isTauriRuntime()) throw new Error("Browser preview mode");
+    return invoke<string>("server_stats_logins", { instanceId });
+  },
+
+  /** Docker Compose projects (with their containers) of the SSH host behind a pane. */
+  async serverStatsCompose(instanceId: string): Promise<string> {
+    if (!isTauriRuntime()) throw new Error("Browser preview mode");
+    return invoke<string>("server_stats_compose", { instanceId });
+  },
+
+  /** One Compose operation (up / down / restart / pull …) on a project; `config` = comma separated compose files. */
+  async serverStatsComposeAction(
+    instanceId: string,
+    project: string,
+    config: string,
+    action: string
+  ): Promise<string> {
+    if (!isTauriRuntime()) throw new Error("Browser preview mode");
+    return invoke<string>("server_stats_compose_action", { instanceId, project, config, action });
+  },
+
+  /** One Docker operation (start / stop / rm / prune …) on the SSH host behind a pane. */
+  async serverStatsDockerAction(
+    instanceId: string,
+    kind: string,
+    target: string,
+    force = false
+  ): Promise<string> {
+    if (!isTauriRuntime()) throw new Error("Browser preview mode");
+    return invoke<string>("server_stats_docker_action", { instanceId, kind, target, force });
+  },
+
   // ------------------------------------------------------------ SFTP file browser / transfer queue
 
   /** Connect a file manager pane (protocol "files"); failures also arrive as `terminal-state`. */
@@ -1004,29 +1122,41 @@ export const backend = {
     return invoke<SftpListing>("sftp_list", { instanceId, path });
   },
 
+  async sftpSyncScan(instanceId: string, token: string, localRoot: string, remoteRoot: string, mode: SyncMode, ignore: string) {
+    return invoke<SyncPreview>("sftp_sync_scan", { instanceId, token, localRoot, remoteRoot, mode, ignore });
+  },
+
+  async sftpSyncApply(instanceId: string, token: string, choices: SyncChoice[]) {
+    return invoke<TransferInfo[]>("sftp_sync_apply", { instanceId, token, choices });
+  },
+
+  sftpSyncDiscard(instanceId: string, token: string) {
+    void invoke("sftp_sync_discard", { instanceId, token }).catch(() => undefined);
+  },
+
   async sftpStat(instanceId: string, path: string): Promise<RemoteEntry> {
     if (!isTauriRuntime()) throw new Error("Browser preview mode");
     return invoke<RemoteEntry>("sftp_stat", { instanceId, path });
   },
 
-  async sftpMkdir(instanceId: string, path: string): Promise<void> {
+  async sftpMkdir(instanceId: string, path: string, nodeEpoch?: string): Promise<void> {
     if (!isTauriRuntime()) throw new Error("Browser preview mode");
-    await invoke("sftp_mkdir", { instanceId, path });
+    await invoke("sftp_mkdir", { instanceId, path, nodeEpoch: nodeEpoch ?? null });
   },
 
-  async sftpTouch(instanceId: string, path: string): Promise<void> {
+  async sftpTouch(instanceId: string, path: string, nodeEpoch?: string): Promise<void> {
     if (!isTauriRuntime()) throw new Error("Browser preview mode");
-    await invoke("sftp_touch", { instanceId, path });
+    await invoke("sftp_touch", { instanceId, path, nodeEpoch: nodeEpoch ?? null });
   },
 
-  async sftpRename(instanceId: string, from: string, to: string): Promise<void> {
+  async sftpRename(instanceId: string, from: string, to: string, nodeEpoch?: string): Promise<void> {
     if (!isTauriRuntime()) throw new Error("Browser preview mode");
-    await invoke("sftp_rename", { instanceId, from, to });
+    await invoke("sftp_rename", { instanceId, from, to, nodeEpoch: nodeEpoch ?? null });
   },
 
-  async sftpRemove(instanceId: string, paths: string[]): Promise<void> {
+  async sftpRemove(instanceId: string, paths: string[], nodeEpoch?: string): Promise<void> {
     if (!isTauriRuntime()) throw new Error("Browser preview mode");
-    await invoke("sftp_remove", { instanceId, paths });
+    await invoke("sftp_remove", { instanceId, paths, nodeEpoch: nodeEpoch ?? null });
   },
 
   async sftpChmod(instanceId: string, paths: string[], mode: number): Promise<void> {
@@ -1041,9 +1171,9 @@ export const backend = {
 
   /** Raw bytes of a remote file; rejects with "TOO_LARGE:<size>" above `limit`. */
   /** At most `limit` bytes; above it TOO_LARGE, or with `head` the first `limit` bytes. */
-  async sftpRead(instanceId: string, path: string, limit: number, head = false): Promise<ArrayBuffer> {
+  async sftpRead(instanceId: string, path: string, limit: number, head = false, nodeEpoch?: string): Promise<ArrayBuffer> {
     if (!isTauriRuntime()) throw new Error("Browser preview mode");
-    return invoke<ArrayBuffer>("sftp_read", { instanceId, path, limit, head });
+    return invoke<ArrayBuffer>("sftp_read", { instanceId, path, limit, head, nodeEpoch: nodeEpoch ?? null });
   },
 
   /**
@@ -1066,9 +1196,9 @@ export const backend = {
     return base;
   },
 
-  async sftpEditStart(instanceId: string, path: string, program?: string): Promise<SftpEditInfo> {
+  async sftpEditStart(instanceId: string, path: string, program?: string, nodeEpoch?: string): Promise<SftpEditInfo> {
     if (!isTauriRuntime()) throw new Error("Browser preview mode");
-    return invoke<SftpEditInfo>("sftp_edit_start", { instanceId, path, program: program || null });
+    return invoke<SftpEditInfo>("sftp_edit_start", { instanceId, path, program: program || null, nodeEpoch: nodeEpoch ?? null });
   },
 
   async sftpEditStop(id: string): Promise<void> {
@@ -1091,9 +1221,17 @@ export const backend = {
     return listen<SftpEditInfo>("sftp-edit", (e) => handler(e.payload));
   },
 
-  async transferEnqueue(requests: TransferRequest[]): Promise<TransferInfo[]> {
+  async nodeFileSession(instanceId: string, dir?: string): Promise<{ epoch: string; path: string | null }> {
+    return invoke("node_file_session", { instanceId, dir: dir ?? null });
+  },
+
+  async sftpDiscardStage(tokens: string[]): Promise<void> {
+    if (isTauriRuntime() && tokens.length) await invoke("sftp_discard_stage", { tokens });
+  },
+
+  async transferEnqueue(requests: TransferRequest[], nodeEpoch?: string): Promise<TransferInfo[]> {
     if (!isTauriRuntime()) return [];
-    return invoke<TransferInfo[]>("transfer_enqueue", { requests });
+    return invoke<TransferInfo[]>("transfer_enqueue", { requests, nodeEpoch: nodeEpoch ?? null });
   },
 
   async transferList(): Promise<TransferInfo[]> {
@@ -1131,6 +1269,18 @@ export const backend = {
   async revealPath(path: string): Promise<void> {
     if (!isTauriRuntime()) return;
     await invoke("reveal_path", { path });
+  },
+
+  /** A folder on this computer (empty path = drives), for the local pane of the file manager. */
+  async localListDir(path: string): Promise<{ path: string; entries: RemoteEntry[] }> {
+    if (!isTauriRuntime()) return { path: "", entries: [] };
+    return invoke("local_list_dir", { path });
+  },
+
+  /** User's well-known folders (Desktop, Documents, Downloads, …). */
+  async localKnownDirs(): Promise<{ key: string; path: string }[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke("local_known_dirs");
   },
 
   /** Opens a local file; true when it would run (script, program) and was only shown in Explorer. */
@@ -1354,9 +1504,9 @@ export const backend = {
     return listen<{ requestId: string }>("mcp-open-request-done", (e) => handler(e.payload.requestId));
   },
 
-  async mcpOpenRespond(requestId: string, result: AiOpenResult): Promise<void> {
-    if (!isTauriRuntime()) return;
-    await invoke("mcp_open_respond", { requestId, result });
+  async mcpOpenRespond(requestId: string, result: AiOpenResult): Promise<boolean> {
+    if (!isTauriRuntime()) return false;
+    return invoke<boolean>("mcp_open_respond", { requestId, result });
   },
 
   /** The agent closes a pane it opened (MCP close_pane). */
@@ -1377,7 +1527,13 @@ export const backend = {
   },
 
   /** Agent state reported by hooks of a local shell (through the app's local endpoint). */
-  async onAgentStateEvent(handler: (p: { paneId: string; state: string; kind: string; app: string }) => void): Promise<UnlistenFn> {
+  async agentHistory<T>(source: string, request: HistoryRequest): Promise<T> {
+    const data = await invoke<T>("agent_history_query", { source, request });
+    validateHistoryPage(data, request.op, request.op==="list" && request.index);
+    return data;
+  },
+
+  async onAgentStateEvent(handler: (p: { paneId: string; state: string; kind: string; app: string; sessionId?: string }) => void): Promise<UnlistenFn> {
     if (!isTauriRuntime()) return () => {};
     return listen<{ paneId: string; state: string; kind: string; app: string }>("agent-state", (e) => handler(e.payload));
   },
@@ -1725,6 +1881,11 @@ export const backend = {
   async commandCatalog(scheme: string): Promise<{ name: string; description: string }[]> {
     if (!isTauriRuntime()) return [];
     return invoke<{ name: string; description: string }[]>("command_catalog", { scheme }).catch(() => []);
+  },
+
+  async directoryCommands(instanceId: string, cwd: string): Promise<string[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<string[]>("directory_commands", { instanceId, cwd }).catch(() => []);
   },
 
   async commandOptions(scheme: string, name: string): Promise<{ flags: string[]; label: string; description: string }[]> {

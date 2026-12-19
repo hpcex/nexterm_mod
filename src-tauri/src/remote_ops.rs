@@ -95,6 +95,7 @@ struct Args {
     to: String,
     name: String,
     session: Value,
+    query: Value,
 }
 
 /// Ops that change something; refused when phones may only watch.
@@ -117,6 +118,11 @@ pub fn request(app: AppHandle, phone: u32, rid: u32, op: String, args: Value, re
 async fn run(app: &AppHandle, phone: u32, rid: u32, op: &str, a: Args) -> Result<Value, String> {
     let ctx = app.try_state::<AppContext>().ok_or("app is starting")?;
     match op {
+        "agent.history" if crate::remote::history_enabled() => {
+            let result = nexterm_core::agent_access::read(a.query).await?;
+            if !crate::remote::history_enabled() { return Err("disabled".into()); }
+            nexterm_core::agent_access::transport_page(result)
+        }
         "sessions.list" => Ok(json!(load_sessions(&ctx)?.iter().map(summary).collect::<Vec<_>>())),
         "sessions.save" => {
             let mut list = load_sessions(&ctx)?;

@@ -1,6 +1,7 @@
+import { DockHeader } from "./sidebar/DockHeader";
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Boxes, Package, Play, RefreshCw, Square, Trash2, Upload, X } from "lucide-react";
+import { Package, Play, RefreshCw, Square, Trash2, Upload } from "lucide-react";
 import { adb } from "../services/adb";
 import { backend } from "../services/backend";
 import type { AdbAppAction, AdbAppInfo, AdbProcessInfo } from "../types/domain";
@@ -23,8 +24,8 @@ export const AdbDevicePanel: React.FC<{
   onPane: (paneId: string) => void;
   ask: (req: ConfirmRequest) => Promise<ConfirmAnswer>;
   onToast: (message: string) => void;
-  onClose: () => void;
-}> = ({ targets, paneId, onPane, ask, onToast, onClose }) => {
+  visible?: boolean;
+}> = ({ targets, paneId, onPane, ask, onToast, visible = true }) => {
   const { t } = useTranslation();
   const current = targets.find((x) => x.paneId === paneId) ?? null;
   const [tab, setTab] = useState<Tab>("apps");
@@ -58,18 +59,19 @@ export const AdbDevicePanel: React.FC<{
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current?.paneId]);
   useEffect(() => {
+    if (!visible) return;
     if ((tab === "apps" && !apps) || (tab === "processes" && !procs)) void load(tab);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, apps, procs, current?.paneId]);
+  }, [visible, tab, apps, procs, current?.paneId]);
 
   // Processes refresh every 3 s while shown.
   useEffect(() => {
-    if (tab !== "processes" || !current) return;
+    if (!visible || tab !== "processes" || !current) return;
     const id = window.setInterval(() => {
       if (!document.hidden) void adb.processes({ instanceId: current.paneId }).then(setProcs, () => undefined);
     }, 3000);
     return () => window.clearInterval(id);
-  }, [tab, current?.paneId]);
+  }, [visible, tab, current?.paneId]);
 
   const needle = filter.trim().toLowerCase();
   const shownApps = useMemo(
@@ -186,15 +188,18 @@ export const AdbDevicePanel: React.FC<{
         })().catch((err) => onToast(String(err)));
       }}
     >
-      <div className="side-panel-header">
-        <Boxes size={14} />
-        <span>{t("adbPanel.title")}</span>
-        <button type="button" className="icon-btn-xs" onClick={onClose} title={t("adbPanel.close")}>
-          <X size={13} />
-        </button>
-      </div>
+      <DockHeader />
       {!current ? (
-        <div className="side-panel-empty">{t("mirror.noDevice")}</div>
+        <div className="side-panel-empty">
+          {targets.length === 0 ? t("mirror.noDevice") : (
+            <select className="text-input input-sm" value="" onChange={(e) => onPane(e.target.value)}>
+              <option value="" disabled>{t("mirror.noDevice")}</option>
+              {targets.map((x) => (
+                <option key={x.paneId} value={x.paneId}>{x.title} — {x.summary}</option>
+              ))}
+            </select>
+          )}
+        </div>
       ) : (
         <div className="side-panel-body adb-panel-body">
           {targets.length > 1 && (

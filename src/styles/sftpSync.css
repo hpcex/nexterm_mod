@@ -1,0 +1,94 @@
+.sync-backdrop { z-index: 120; }
+.modal-panel.sync-dialog {
+  width: 900px;
+  max-height: min(92vh, 920px);
+  font-size: 12px;
+  outline: none;
+}
+.sync-dialog .modal-body { gap: 10px; }
+.sync-dialog .modal-body > * { flex-shrink: 0; }
+.sync-dialog .modal-header h3,
+.sync-dialog .sync-tools,
+.sync-dialog .sync-pages {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sync-dialog .modal-header h3 { flex: none; }
+.sync-dialog .sync-host {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-muted);
+}
+.sync-settings {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  gap: 7px 12px;
+  align-items: center;
+}
+.sync-settings label { grid-column: 1; }
+.sync-settings input { min-width: 0; }
+.sync-settings select { width: fit-content; min-width: 145px; }
+.sync-settings .sync-ignore, .sync-picker { grid-column: 2 / -1; }
+.sync-dialog small {
+  display: block;
+  font-size: 11px;
+  color: var(--fg-muted);
+  margin-top: 2px;
+}
+.sync-ignore textarea {
+  width: 100%;
+  min-height: 46px;
+  height: 46px;
+  max-height: 140px;
+  padding: 5px 10px;
+  resize: vertical;
+}
+.sync-tools > span:first-of-type { flex: 1; overflow-wrap: anywhere; }
+.sync-tools button, .sync-dialog .modal-footer button { flex: none; }
+.sync-filters { flex-wrap: wrap; }
+.sync-filters input.text-input { width: 150px; }
+.sync-picker, .sync-table {
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-app);
+  overflow: auto;
+}
+.sync-picker { padding: 6px; }
+.sync-picker > div + div { max-height: 140px; overflow-y: auto; }
+.sync-picker > div + div button { display: flex; width: 100%; justify-content: start; }
+.sync-dialog .modal-body .sync-table { min-height: 115px; flex-shrink: 1; max-height: 48vh; }
+.sync-table table {
+  table-layout: fixed;
+  width: 100%;
+  min-width: 585px;
+  border-collapse: collapse;
+  text-align: left;
+  user-select: text;
+}
+.sync-table th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-elevated);
+  font-weight: 500;
+  color: var(--fg-strong);
+}
+.sync-table td, .sync-table th {
+  padding: 6px 10px;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.sync-table th:first-child { width: 34%; }
+.sync-table th:last-child { width: 21%; }
+.sync-table bdi { font-family: var(--font-mono); white-space: pre-wrap; }
+.sync-table tr:hover { background: var(--bg-hover); }
+.sync-table select { width: 100%; }
+.sync-table progress { display: block; width: 100%; accent-color: var(--accent); }
+.sync-dialog .sync-pages { justify-content: center; }
+.sync-dialog .sync-empty { text-align: center; padding: 20px; }
+.sync-dialog .sync-error { color: var(--danger); overflow-wrap: anywhere; user-select: text; }
+.sync-dialog .sync-warn { color: var(--warning); }
+.sync-dialog .modal-footer { flex: none; padding: 10px 18px; }
+.sync-dialog .modal-footer > div { flex: 1; }

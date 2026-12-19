@@ -393,7 +393,7 @@
   flex-shrink: 0;
 }
 .preview-tab.active {
-  background: var(--bg-base);
+  background: var(--bg-canvas);
   color: var(--fg-strong);
 }
 .preview-tab-name {
@@ -452,7 +452,7 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  background: var(--bg-base);
+  background: var(--bg-canvas);
   position: relative;
 }
 .preview-msg {
@@ -990,4 +990,20 @@
   padding: 3px 8px 2px;
   font-size: 10.5px;
   color: var(--fg-muted);
+}
+
+.node-drop-target {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.node-drop-target > span { width: 100%; }
+.sftp-cleanup-warning {
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

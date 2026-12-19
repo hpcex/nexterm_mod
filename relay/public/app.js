@@ -523,7 +523,7 @@ function top() {
 
 function leave(id) {
   if (id === "term") leaveTerm();
-  if (id === "computer") cur = null;
+  if (id === "computer") { resetAgentHistory(); cur = null; }
 }
 
 window.addEventListener("popstate", () => {
@@ -682,7 +682,9 @@ let pane = "tabs";
 function setPane(p) {
   pane = p;
   for (const b of document.querySelectorAll(".seg button")) b.classList.toggle("on", b.dataset.pane === p);
-  for (const id of ["tabs", "sessions", "files"]) $(`pane-${id}`).classList.toggle("hidden", id !== p);
+  for (const id of ["tabs", "sessions", "files", "agents"]) $(`pane-${id}`).classList.toggle("hidden", id !== p);
+  if (p === "agents") void loadAgentHistory();
+  else resetAgentHistory();
   if (p === "sessions") void loadSessions();
 }
 for (const b of document.querySelectorAll(".seg button")) b.onclick = () => setPane(b.dataset.pane);
@@ -693,6 +695,9 @@ function renderComputerBar() {
   $("computer-state").textContent = cur.state === "online" ? "" : stateText(cur);
   $("ro-badge").classList.toggle("hidden", !cur.readOnly);
   $("session-new").classList.toggle("hidden", cur.readOnly);
+  const canRead = cur.state === "online" && hasFeature("agents");
+  $("agents-tab").classList.toggle("hidden", !canRead);
+  if (!canRead && pane === "agents") setPane("tabs");
 }
 
 function renderComputer() {
@@ -781,6 +786,88 @@ let openWait = null;
 
 function hasFeature(f) {
   return cur?.features.includes(f);
+}
+
+// Local to the currently paired computer. Never persist transcript content on the phone.
+let agentRequest = 0;
+let agentFilterTimer;
+function resetAgentHistory() {
+  ++agentRequest;
+  clearTimeout(agentFilterTimer);
+  $("agents-filter").value = "";
+  $("agents-list").replaceChildren();
+  $("agents-refresh").onclick = null;
+  $("agents-back").onclick = null;
+  $("agents-next").onclick = null;
+  $("agents-prev").onclick = null;
+  $("agents-page").textContent = "";
+}
+$("agents-filter").oninput = () => {
+  clearTimeout(agentFilterTimer);
+  agentFilterTimer = setTimeout(() => void loadAgentHistory(), 400);
+};
+async function loadAgentHistory(session = null, trail = [0], from = [0]) {
+  const offset = trail[trail.length - 1];
+  const c = cur;
+  if (!c || c.state !== "online" || !hasFeature("agents") || pane !== "agents") return;
+  const request = ++agentRequest;
+  clearTimeout(agentFilterTimer);
+  const list = $("agents-list");
+  const limit = session ? 10 : 30;
+  const query = session
+    ? { op: "messages", app: session.app, id: session.id, offset, limit }
+    : { op: "list", q: $("agents-filter").value.trim(), offset, limit };
+  list.replaceChildren(el("li", "muted pad", "正在读取…"));
+  $("agents-filter").classList.toggle("hidden", !!session);
+  $("agents-back").classList.toggle("hidden", !session);
+  $("agents-back").onclick = () => loadAgentHistory(null, from);
+  $("agents-refresh").onclick = () => loadAgentHistory(session, trail, from);
+  const prev = $("agents-prev"), next = $("agents-next");
+  prev.disabled = next.disabled = true;
+  prev.textContent = session ? "较早消息" : "上一页";
+  next.textContent = session ? "较新消息" : "下一页";
+  $("agents-page").textContent = "";
+  try {
+    const page = await c.req("agent.history", {query});
+    if (request !== agentRequest || c !== cur) return;
+    list.replaceChildren();
+    if (session) {
+      list.append(el("li", "group", session.title));
+      for (const m of page.messages) {
+        const entry = el("li", "agent-message");
+        const expandable = ["tool","diff","result"].includes(m.role);
+        const box = el(expandable ? "details" : "div");
+        const role = {user:"用户",assistant:"助手",tool:"工具",result:"执行结果",event:"事件",diff:"文件变更"}[m.role];
+        box.append(el(expandable ? "summary" : "b", "tab-agent", m.name || role || m.role), el("div", "", m.text));
+        entry.append(box);
+        list.append(entry);
+      }
+      if (!page.messages.length) list.append(el("li","muted pad","暂无消息"));
+      list.scrollTop = list.scrollHeight;
+    } else {
+      for (const s of page.sessions) {
+        const li = el("li", "row-item");
+        const button = el("button", "tab-main agent-link");
+        button.append(el("div","tab-title",s.title), el("div","tab-sub",[s.app,s.model,s.cwd].filter(Boolean).join(" · ")),
+          el("div","muted small",new Date(s.updated).toLocaleString()));
+        button.onclick = () => loadAgentHistory(s, [0], trail);
+        li.append(button);
+        list.append(li);
+      }
+      if (!page.sessions.length) list.append(el("li","muted pad","没有匹配的会话"));
+      list.scrollTop = 0;
+    }
+    const shown = session ? page.messages.length : page.sessions.length;
+    $("agents-page").textContent = session ? session.app : `${offset + shown} / ${page.total}`;
+    prev.disabled = session ? !page.more || !shown : !offset;
+    next.disabled = session ? !offset : !shown || offset + shown >= page.total;
+    const advance = () => loadAgentHistory(session, [...trail, offset + shown], from);
+    const back = () => loadAgentHistory(session, trail.slice(0, -1), from);
+    prev.onclick = session ? advance : back;
+    next.onclick = session ? back : advance;
+  } catch(e) {
+    if (request === agentRequest && c === cur) list.replaceChildren(el("li","muted pad",errorText(e)));
+  }
 }
 
 async function loadSessions() {

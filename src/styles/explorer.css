@@ -1,5 +1,6 @@
 /* File manager pane (FileExplorer): an Explorer-like window for SFTP / SCP / FTP / WebDAV / S3 sessions. */
 
+.fx-workspace,
 .fx {
   display: flex;
   flex-direction: column;
@@ -11,6 +12,29 @@
   font-size: 12.5px;
   outline: none;
 }
+.fx {
+  container: browser / inline-size;
+}
+.fx-browsers {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.fx-dual-local {
+  display: flex;
+  flex: none;
+  min-width: min(260px, 50% - 2px);
+  max-width: max(50% - 2px, 100% - 264px);
+}
+.fx-dual-split {
+  flex: 0 0 4px;
+  cursor: col-resize;
+  background: var(--border-strong);
+}
+.fx-dual-split:hover {
+  background: var(--accent);
+}
 .fx-spacer {
   flex: 1;
 }
@@ -20,7 +44,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px;
+  padding: 5px 8px;
   border-bottom: 1px solid var(--border-subtle);
 }
 .fx-nav-btns {
@@ -64,8 +88,20 @@
 .fx-address:hover {
   border-color: var(--border-strong);
 }
-.fx-address.editing {
+.fx-address.editing,
+.fx-address:focus-within {
   border-color: var(--accent-line);
+}
+.fx-local-icon {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.fx-local-label {
+  color: var(--fg-primary);
+  padding: 0 6px 0 2px;
+  margin-right: 3px;
+  border-right: 1px solid var(--border-strong);
+  white-space: nowrap;
 }
 .fx-address-icon {
   display: inline-flex;
@@ -137,7 +173,8 @@
   color: #f0b429;
 }
 .fx-search {
-  width: 220px;
+  width: min(220px, 27%);
+  min-width: 0;
   height: 30px;
   display: flex;
   align-items: center;
@@ -295,7 +332,11 @@
 .fx-viewseg button + button {
   border-left: 1px solid var(--border-subtle);
 }
-.fx-viewseg button.active {
+.fx-viewseg button:hover {
+  color: var(--fg-strong);
+  background: var(--bg-hover);
+}
+.fx-viewseg button[aria-pressed="true"] {
   background: var(--accent-soft);
   color: var(--fg-strong);
 }
@@ -307,6 +348,8 @@
   display: flex;
 }
 .fx-navpane {
+  width: clamp(140px, 31%, 210px);
+  max-width: 36%;
   flex-shrink: 0;
   overflow-y: auto;
   padding: 6px 4px;
@@ -476,7 +519,8 @@
   color: var(--fg-muted);
 }
 .fx-nav-empty {
-  padding: 4px 10px;
+  text-wrap: pretty;
+  padding: 4px 8px;
   color: var(--fg-muted);
   font-size: 11.5px;
   line-height: 1.5;
@@ -573,7 +617,6 @@
   display: grid;
   align-items: center;
   height: 28px;
-  margin: 0 4px;
   border-radius: var(--r-xs);
   cursor: default;
   user-select: none;
@@ -634,10 +677,44 @@
   outline: none;
 }
 
+/* A narrow local list keeps the filename and size readable. The tooltip retains the date. */
+.fx-remote .fx-content {
+  container-type: inline-size;
+}
+.fx-local .fx-content {
+  container: local-list / inline-size;
+}
+.fx-local .fx-thead,
+.fx-local .fx-rows {
+  width: 100%;
+}
+.fx-local .fx-thead,
+.fx-local .fx-row {
+  grid-template-columns: minmax(0, 1fr) 90px 150px;
+}
+@container local-list (max-width: 409px) {
+  .fx-local .fx-thead,
+  .fx-local .fx-row {
+    grid-template-columns: minmax(0, 1fr) 86px;
+  }
+  .fx-local .fx-col-mtime {
+    display: none;
+  }
+}
+@container local-list (max-width: 230px) {
+  .fx-local .fx-thead,
+  .fx-local .fx-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fx-local .fx-col-size {
+    display: none;
+  }
+}
+
 /* ---- icons view */
 .fx-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(96px, 100%), 1fr));
   gap: 4px;
   padding: 10px;
   align-content: start;
@@ -645,7 +722,7 @@
   box-sizing: border-box;
 }
 .fx-grid-large {
-  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(128px, 100%), 1fr));
 }
 .fx-tile {
   display: flex;
@@ -753,9 +830,12 @@
 .fx-queue {
   display: flex;
   flex-direction: column;
-  height: 190px;
-  flex-shrink: 0;
-  border-top: 1px solid var(--border-subtle);
+  container: queue / inline-size;
+  background: var(--bg-panel);
+  max-height: min(230px, 36%);
+  min-height: 32px;
+  flex: 0 1 auto;
+  border-top: 1px solid var(--border-strong);
 }
 .fx-queue-head {
   display: flex;
@@ -786,14 +866,69 @@
   font-size: 11.5px;
 }
 .fx-queue-list {
-  flex: 1;
+  flex: 0 1 auto;
   overflow-y: auto;
   padding: 2px 4px;
+}
+.fx-queue-list .sftp-xfer {
+  border-radius: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  background: transparent;
+}
+.fx-queue-list .sftp-xfer:hover {
+  background: var(--bg-hover);
+}
+.fx-queue-list .sftp-xfer-sub {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.fx-queue-list .sftp-xfer-state {
+  font-size: 11.5px;
+}
+.fx-queue-list .sftp-xfer.done {
+  opacity: 1;
+}
+@container queue (min-width: 680px) {
+  /* Use the full width for name, transfer metrics, state and actions. Keep conflicts below. */
+  .fx-queue-list .sftp-xfer {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr) minmax(0, 1.2fr) 58px 70px repeat(3, 20px);
+    align-items: center;
+    gap: 3px 6px;
+    padding: 4px 10px;
+    min-height: 32px;
+  }
+  .fx-queue-list .sftp-xfer-line {
+    display: contents;
+  }
+  .fx-queue-list .sftp-xfer-line > * {
+    grid-row: 1;
+  }
+  .fx-queue-list .sftp-xfer-name {
+    font-size: 12px;
+  }
+  .fx-queue-list .sftp-xfer-sub {
+    grid-area: 1 / 3;
+    min-width: 0;
+  }
+  .fx-queue-list .sftp-proto {
+    grid-column: 4;
+    justify-self: start;
+  }
+  .fx-queue-list .sftp-xfer-state {
+    grid-column: 5;
+  }
+  .fx-queue-list .zmodem-bar,
+  .fx-queue-list .sftp-conflict {
+    grid-column: 2 / -1;
+  }
 }
 
 /* ---- status bar */
 .fx-status {
   display: flex;
+  flex-shrink: 0;
+  overflow: hidden;
   align-items: center;
   gap: 14px;
   height: 24px;
@@ -821,15 +956,96 @@
   color: var(--accent);
 }
 
-@media (max-width: 760px) {
-  .fx-navpane {
-    display: none;
+/* Adapt to each file pane, including split tabs and narrow docked windows. */
+@container browser (max-width: 780px) {
+  .fx-toolbar {
+    gap: 5px;
+    padding-inline: 6px;
   }
-  .fx-search {
-    width: 140px;
+  .fx-commands {
+    padding-inline: 6px;
+  }
+  .fx-btn,
+  .fx-cmd-icon,
+  .fx-viewseg button {
+    width: 27px;
+  }
+  .fx-labeled {
+    padding-inline: 6px;
+    gap: 4px;
   }
   .fx-status-hint {
     display: none;
+  }
+  .fx-main:has(.fx-details-wrap) > .fx-navpane,
+  .fx-main:has(.fx-details-wrap) > .fx-splitter:not(.right) {
+    display: none;
+  }
+}
+@container browser (max-width: 675px) {
+  .fx-labeled:not(.fx-transfer) {
+    width: 27px;
+    padding: 0;
+    justify-content: center;
+  }
+  .fx-labeled:not(.fx-transfer) span {
+    display: none;
+  }
+}
+@container browser (max-width: 565px) {
+  .fx-labeled {
+    width: 27px;
+    padding: 0;
+    justify-content: center;
+  }
+  .fx-labeled span {
+    display: none;
+  }
+}
+@container browser (max-width: 500px) {
+  .fx-commands {
+    gap: 1px;
+    padding-inline: 4px;
+  }
+  .fx-search:not(:focus-within):not(:has(input:not(:placeholder-shown))) {
+    width: 29px;
+    padding-inline: 7px;
+    gap: 0;
+    cursor: text;
+  }
+  .fx-search > svg {
+    flex-shrink: 0;
+  }
+  .fx-status {
+    gap: 8px;
+    padding-inline: 6px;
+  }
+  .fx-cmd-sep,
+  .fx-local-label {
+    display: none;
+  }
+}
+@container browser (max-width: 429px) {
+  .fx-tree-row {
+    gap: 2px;
+    padding-right: 2px;
+  }
+  .fx-file-action {
+    display: none;
+  }
+}
+@container browser (max-width: 345px) {
+  .fx-nav-btns .fx-btn:nth-child(-n+2),
+  .fx-secondary {
+    display: none;
+  }
+  .fx-cmd-icon,
+  .fx-labeled,
+  .fx-viewseg button {
+    width: 24px;
+  }
+  .fx-viewseg {
+    margin-inline: 1px;
   }
 }
 
@@ -839,6 +1055,7 @@
   margin-right: -3px;
 }
 .fx-details-wrap {
+  max-width: 44%;
   flex-shrink: 0;
   min-width: 0;
   border-left: 1px solid var(--border-subtle);
@@ -920,7 +1137,7 @@
 .fx-pv {
   border: 1px solid var(--border-subtle);
   border-radius: var(--r-md);
-  background: var(--bg-base);
+  background: var(--bg-canvas);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -983,19 +1200,13 @@
   font-size: 11px;
 }
 
-@media (max-width: 900px) {
-  .fx-details-wrap,
-  .fx-splitter.right {
-    display: none;
-  }
-}
-
 /* ---- terminal background image (services/terminalBackground.ts)
    Only with an image set (`has-term-bg` on <html>; --pane-bar / --pane-body / --pane-tab-active are
    defined next to the image rules in app.css, the pane root `.db-pane` is transparent in db.css).
    Bars and side panes get a translucent panel colour, the file list a light tint of the base colour.
    Kept opaque on purpose: the sticky column header (rows scroll under it), the loading box,
    the rename box, menus and dialogs. */
+.has-term-bg .fx-workspace,
 .has-term-bg .fx {
   background: transparent;
 }

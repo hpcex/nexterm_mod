@@ -1,12 +1,12 @@
 /**
  * Pure helpers of the SSH file browser: POSIX remote paths, listing order, permissions,
- * preview formats and their size limits, CSV parsing, duplicate names of drops.
+ * preview formats and their size limits, duplicate names of drops.
  */
 
 export interface RemoteEntry {
   name: string;
   path: string;
-  kind: "dir" | "file" | "link" | "other";
+  kind: "dir" | "file" | "link" | "other" | "unsupported" | "unreadable";
   /** A link that points to a folder. */
   linkDir: boolean;
   linkTarget?: string | null;
@@ -80,7 +80,7 @@ export function validName(name: string): boolean {
 
 /** Directory of an OSC 7 report (`file://host/path`), percent-decoded. */
 export function cwdFromOsc7(data: string): string | null {
-  const m = /^file:\/\/[^/]*(\/.*)$/i.exec(data.trim());
+  const m = /^file:\/\/[^/]*(\/.*)$/i.exec(data.trimStart());
   if (!m) return null;
   try {
     return decodeURIComponent(m[1]);
@@ -218,49 +218,6 @@ export function looksBinary(bytes: Uint8Array): boolean {
     if (b < 9 || (b > 13 && b < 32)) ctrl++;
   }
   return n > 0 && ctrl / n > 0.1;
-}
-
-/** RFC 4180 rows (quoted fields, doubled quotes, newlines inside quotes); stops at `maxRows`. */
-export function parseDelimited(text: string, sep: string, maxRows = TABLE_ROW_LIMIT): { rows: string[][]; truncated: boolean } {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = "";
-  let quoted = false;
-  let i = 0;
-  const src = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
-  while (i < src.length) {
-    const c = src[i];
-    if (quoted) {
-      if (c === '"') {
-        if (src[i + 1] === '"') {
-          field += '"';
-          i += 2;
-          continue;
-        }
-        quoted = false;
-      } else field += c;
-      i++;
-      continue;
-    }
-    if (c === '"' && field === "") quoted = true;
-    else if (c === sep) {
-      row.push(field);
-      field = "";
-    } else if (c === "\n" || c === "\r") {
-      row.push(field);
-      field = "";
-      rows.push(row);
-      row = [];
-      if (c === "\r" && src[i + 1] === "\n") i++;
-      if (rows.length >= maxRows) return { rows, truncated: i + 1 < src.length };
-    } else field += c;
-    i++;
-  }
-  if (field !== "" || row.length) {
-    row.push(field);
-    rows.push(row);
-  }
-  return { rows, truncated: false };
 }
 
 /** "name (1).ext" for a duplicate; mirrors transfer.rs numbered_name. */

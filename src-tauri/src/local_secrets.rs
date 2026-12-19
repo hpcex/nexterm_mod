@@ -22,6 +22,7 @@ pub const INVALID: &str = "localDataInvalid";
 const SESSIONS_PURPOSE: &[u8] = b"Nexterm/sessions/v1";
 const CREDENTIALS_PURPOSE: &[u8] = b"Nexterm/credentials/v1";
 const NODES_PURPOSE: &[u8] = b"Nexterm/nodes/v1";
+const API_SECRETS_PURPOSE: &[u8] = b"Nexterm/api-secrets/v1";
 /// Settings keys kept encrypted, with the DPAPI entropy of each.
 const SETTINGS_SLOTS: &[(&str, &[u8])] = &[
     ("sync", b"Nexterm/settings.sync/v1"),
@@ -83,7 +84,8 @@ fn unseal(slot: &Value, purpose: &[u8]) -> Result<Value> {
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 /// `Nodes` is `nodes.json` (`node_manager.rs`): never synced, so not in [`Kind::named`].
-pub(crate) enum Kind { Sessions, Credentials, Settings, Nodes }
+/// `ApiSecrets` is `api_secrets.json` (`api/store.rs`): synced by the `api` category itself.
+pub(crate) enum Kind { Sessions, Credentials, Settings, Nodes, ApiSecrets }
 
 impl Kind {
     pub fn named(name: &str) -> Option<Self> {
@@ -96,6 +98,7 @@ impl Kind {
             Self::Sessions => Ok(vec![("", SESSIONS_PURPOSE, value)]),
             Self::Credentials => Ok(vec![("", CREDENTIALS_PURPOSE, value)]),
             Self::Nodes => Ok(vec![("", NODES_PURPOSE, value)]),
+            Self::ApiSecrets => Ok(vec![("", API_SECRETS_PURPOSE, value)]),
             Self::Settings => Ok(value.as_object_mut().context(INVALID)?.iter_mut().filter_map(|(key, slot)| {
                 let (name, purpose) = SETTINGS_SLOTS.iter().find(|(name, _)| name == key)?;
                 (!slot.is_null()).then_some((*name, *purpose, slot))
@@ -109,6 +112,7 @@ impl Kind {
             Self::Credentials => { serde_json::from_value::<Vec<crate::credentials::Credential>>(slot.clone()).map_err(|_| anyhow!(INVALID))?; }
             Self::Settings => ensure!(slot.is_object(), INVALID),
             Self::Nodes => { serde_json::from_value::<Vec<crate::node_manager::NodeEntry>>(slot.clone()).map_err(|_| anyhow!(INVALID))?; }
+            Self::ApiSecrets => ensure!(slot.is_object(), INVALID),
         }
         Ok(())
     }

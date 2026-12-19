@@ -394,7 +394,7 @@ pub async fn shell_list<L: ShellExec>(link: &L, path: &str) -> Result<Listing> {
     let out = link.exec_output(&script).await.with_context(|| format!("无法列出 {}", path))?;
     let (dir, rest) = out.split_once('\n').unwrap_or((out.as_str(), ""));
     let dir = dir.trim().to_string();
-    Ok(Listing { entries: parse_listing(&dir, rest), path: dir, mode: "scp".into() })
+    Ok(Listing { virtual_dir: false, node_epoch: None, entries: parse_listing(&dir, rest), path: dir, mode: "scp".into() })
 }
 
 pub async fn shell_stat<L: ShellExec>(link: &L, path: &str) -> Result<RemoteEntry> {

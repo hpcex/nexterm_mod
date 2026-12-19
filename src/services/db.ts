@@ -58,6 +58,11 @@ export const db = {
     need();
     return invoke("db_object_info", { instanceId, path, kind });
   },
+  /** Every table / view / collection of a database (or of one schema), with its details, for the objects tab. */
+  objectList(instanceId: string, database: string, schema: string): Promise<Record<string, unknown>[]> {
+    need();
+    return invoke("db_object_list", { instanceId, database, schema });
+  },
   tableInfo(instanceId: string, table: TableRef): Promise<TableInfo> {
     need();
     return invoke("db_table_info", { instanceId, table });

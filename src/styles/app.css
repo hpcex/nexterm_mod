@@ -3,6 +3,8 @@
   --bg-app: #1c1c1c;
   --bg-panel: #242424;
   --bg-base: #121212;
+  --bg-canvas: #121212;
+  --bg-surface: #242424;
   --bg-elevated: #2b2b2b;
   --bg-hover: rgba(255, 255, 255, 0.06);
   --bg-active: rgba(255, 255, 255, 0.1);
@@ -291,6 +293,18 @@ textarea {
   cursor: pointer;
   flex-shrink: 0;
 }
+.mon-rate-btn {
+  width: auto;
+  gap: 3px;
+  padding: 0 5px;
+}
+.mon-rate-label {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.mon-rate-btn.paused {
+  color: var(--warn, #e0a030);
+}
 .icon-btn-xs:hover {
   background: var(--bg-hover);
   color: var(--fg-strong);
@@ -403,29 +417,6 @@ textarea {
   border: 1px solid var(--border-subtle);
   border-radius: var(--r-lg);
   overflow: hidden;
-}
-
-/* The gutter between sidebar and workspace is the resize handle. */
-.sidebar-resizer {
-  width: var(--gutter);
-  flex-shrink: 0;
-  position: relative;
-  cursor: col-resize;
-}
-.sidebar-resizer::after {
-  content: "";
-  position: absolute;
-  top: 12px;
-  bottom: 12px;
-  left: calc(50% - 1px);
-  width: 2px;
-  border-radius: 2px;
-  background: var(--accent);
-  opacity: 0;
-  transition: opacity 0.15s var(--ease);
-}
-.sidebar-resizer:hover::after {
-  opacity: 1;
 }
 
 .sidebar-header {
@@ -911,9 +902,9 @@ textarea {
    translucent tint of the panel colour so the layout stays readable, content areas only a light
    tint of the base colour. Anything sticky or floating keeps its opaque colour. */
 .has-term-bg {
-  --pane-bar: color-mix(in srgb, var(--bg-panel) 62%, transparent);
-  --pane-body: color-mix(in srgb, var(--bg-base) 42%, transparent);
-  --pane-tab-active: color-mix(in srgb, var(--bg-base) 58%, transparent);
+  --pane-bar: color-mix(in srgb, var(--bg-surface) 62%, transparent);
+  --pane-body: color-mix(in srgb, var(--bg-canvas) 42%, transparent);
+  --pane-tab-active: color-mix(in srgb, var(--bg-canvas) 58%, transparent);
 }
 .has-term-bg .fold-gutter {
   background: transparent;
@@ -1066,7 +1057,7 @@ textarea {
   flex: 1;
   min-height: 0;
   display: flex;
-  align-items: center;
+  align-items: safe center;
   justify-content: center;
   padding: 32px 24px;
   overflow-y: auto;
@@ -2477,6 +2468,9 @@ html.ctxmenu-host #root {
 .proto-telnet {
   color: #fd5ff0;
 }
+.proto-badge.proto-api {
+  color: #e0823d;
+}
 
 /* Modal children keep their natural height; the body scrolls instead. */
 .modal-body > * {
@@ -2617,6 +2611,7 @@ html.ctxmenu-host #root {
 
 /* ---------- Docked side panel (port forwarding) ---------- */
 .side-panel {
+  position: relative;
   width: 330px;
   flex-shrink: 0;
   display: flex;
@@ -2638,9 +2633,6 @@ html.ctxmenu-host #root {
   font-size: 12.5px;
   font-weight: 600;
   color: var(--fg-strong);
-}
-.side-panel-header .icon-btn-xs {
-  margin-left: auto;
 }
 .side-panel-body {
   flex: 1;
@@ -2705,6 +2697,15 @@ html.ctxmenu-host #root {
 .fwd-name {
   font-size: 10px;
   color: var(--accent);
+}
+/* API forwards ("open in browser" of an API pane through this session) */
+.fwd-api { background: #c084fc; }
+.fwd-source {
+  font-size: 10px;
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .fwd-count {
   font-family: var(--font-mono);
@@ -4389,8 +4390,191 @@ html.ctxmenu-host #root {
   outline: 2px solid var(--accent-line);
   outline-offset: -2px;
 }
+/* "Frequent": pinned sessions followed by the most used ones. */
+.sidebar-section {
+  margin-bottom: 4px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.frequent-icon,
+.session-row-pin {
+  color: var(--warning);
+}
+.session-row-pin {
+  flex-shrink: 0;
+}
+.session-row-uses {
+  flex-shrink: 0;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bg-hover);
+  color: var(--fg-muted);
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+/* The action buttons take the badges' place while hovering. */
+.session-sidebar:not(.no-hover-actions) .tree-session-row:hover .session-row-pin,
+.session-sidebar:not(.no-hover-actions) .tree-session-row:hover .session-row-uses {
+  display: none;
+}
 
 /* ---------- Session form ---------- */
+.session-form.api-session-modal {
+  width: min(820px, 95vw);
+  container-type: inline-size;
+}
+.api-session-modal .modal-body {
+  min-height: 0;
+  gap: 12px;
+}
+.api-session-modal .form-section {
+  gap: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--bg-hover) 34%, transparent);
+}
+.api-session-modal .form-section > h4 {
+  margin: 0;
+  font-size: 12.5px;
+}
+.api-session-modal > .modal-footer {
+  flex: none;
+  flex-wrap: wrap;
+  padding: 12px 18px 16px;
+}
+.api-session-modal .field,
+.api-session-modal .text-input,
+.api-session-modal .form-grid-2 > *,
+.api-session-modal .form-grid-3 > * {
+  min-width: 0;
+}
+.api-session-modal .via-picker-popover {
+  min-width: 0;
+}
+@container (max-width: 580px) {
+  .api-session-modal .form-grid-2,
+  .api-session-modal .form-grid-3,
+  .api-session-modal .api-location-options,
+  .api-session-modal .api-folder-picker {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .api-session-modal .form-grid-3 .col-span-2 {
+    grid-column: auto;
+  }
+  .api-session-modal .api-session-inline-action {
+    justify-self: start;
+  }
+  .api-session-modal .proto-categories {
+    flex-wrap: wrap;
+  }
+  .api-session-modal .proto-categories button {
+    min-width: 0;
+    padding-inline: 2px;
+    white-space: normal;
+  }
+}
+.api-session-modal .form-error {
+  color: var(--danger);
+  font-size: 12px;
+}
+.api-session-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.api-session-block {
+  padding: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--bg-hover) 42%, transparent);
+}
+.api-session-block-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.api-session-block-heading > span {
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.api-session-block-hint {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.api-location-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+.api-location-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+  background: var(--bg-app);
+  color: var(--fg-primary);
+  cursor: pointer;
+  transition: border-color 0.12s var(--ease), background 0.12s var(--ease), color 0.12s var(--ease);
+}
+.api-location-option:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+.api-location-option.selected {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--fg-strong);
+}
+.api-location-option input {
+  flex: none;
+  margin-top: 1px;
+}
+.api-location-copy {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.35;
+}
+.api-location-copy strong {
+  font-weight: 600;
+}
+.api-session-subsection {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+.api-session-inline-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.api-folder-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+  grid-column: 1 / -1;
+}
+.api-folder-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+}
 .proto-categories {
   margin-bottom: -4px;
 }
@@ -4495,6 +4679,11 @@ html.ctxmenu-host #root {
   }
   .form-grid-4 {
     grid-template-columns: 1fr 1fr;
+  }
+}
+@media (max-width: 620px) {
+  .session-form.api-session-modal {
+    width: calc(100vw - 24px);
   }
 }
 
@@ -5154,14 +5343,6 @@ html.ctxmenu-host #root {
 }
 
 /* tmux sessions panel */
-.tmux-panel .side-panel-header .tmux-header-actions {
-  margin-left: auto;
-  display: flex;
-  gap: 2px;
-}
-.tmux-panel .side-panel-header .tmux-header-actions .icon-btn-xs {
-  margin-left: 0;
-}
 .tmux-target {
   display: flex;
   align-items: center;
@@ -5318,6 +5499,69 @@ html.ctxmenu-host #root {
   flex-shrink: 0;
   font-size: 11px;
 }
+.mon-meter-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.mon-meter-toggle:hover {
+  color: var(--fg-strong);
+}
+/* Per-core heat grid under the CPU meter: columns adapt to the panel width. */
+.mon-cores {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(26px, 1fr));
+  gap: 3px;
+  max-height: 168px;
+  overflow-y: auto;
+}
+.mon-cores.dense {
+  grid-template-columns: repeat(auto-fill, minmax(12px, 1fr));
+  gap: 2px;
+}
+.mon-core {
+  position: relative;
+  height: 22px;
+  border-radius: 3px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+.mon-cores.dense .mon-core {
+  height: 14px;
+}
+.mon-core-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: var(--accent, #4c8dff);
+  opacity: 0.75;
+  transition: height 0.3s ease;
+}
+.mon-core-fill.warn {
+  background: #e0a030;
+}
+.mon-core-fill.crit {
+  background: #f87171;
+}
+.mon-core-num {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9.5px;
+  color: var(--fg-strong);
+  text-shadow: 0 0 2px rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+}
 .mon-bar {
   height: 6px;
   border-radius: 999px;
@@ -5346,6 +5590,17 @@ html.ctxmenu-host #root {
   color: var(--fg-strong);
   text-align: right;
 }
+.mon-hardware-actions {
+  display: flex;
+  margin-left: auto;
+}
+.mon-hardware-fields {
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+}
+.mon-hardware-fields .mono {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 .mon-table {
   width: 100%;
   border-collapse: collapse;
@@ -5364,6 +5619,459 @@ html.ctxmenu-host #root {
 .mon-table th:not(:first-child),
 .mon-table td:not(:first-child) {
   text-align: right;
+}
+.monitor-panel-body {
+  overflow: hidden;
+  min-height: 0;
+}
+.mon-subview {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mon-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+/* Content taller than the panel scrolls; its blocks keep their own height instead of being squeezed. */
+.mon-scroll > * {
+  flex-shrink: 0;
+}
+.mon-section-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--bg-app);
+  overflow-x: auto;
+}
+.mon-section-card > .section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0;
+  font-weight: 600;
+}
+.mon-section-card .mon-meter-head > span:first-child {
+  font-weight: 600;
+}
+.mon-section-card .mon-meter-head .mono {
+  max-width: 78%;
+  text-align: right;
+}
+.mon-section-card .mon-bar {
+  background: var(--bg-active);
+}
+.mon-section-card > .mon-kv {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 6px;
+}
+.mon-hardware-group {
+  gap: 0;
+  padding: 0;
+}
+.mon-hardware-group details + details {
+  border-top: 1px solid var(--border-subtle);
+}
+.mon-hardware-group summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+  color: var(--fg-strong);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  outline-offset: -2px;
+}
+.mon-hardware-group summary:hover {
+  background: var(--bg-hover);
+}
+.mon-hardware-group summary svg {
+  flex-shrink: 0;
+}
+.mon-hardware-group details[open] summary svg {
+  transform: rotate(90deg);
+}
+.mon-hardware-id {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--fg-primary);
+  font-weight: 400;
+}
+.mon-hardware-group summary .mono {
+  font-weight: 400;
+  font-size: 11px;
+}
+.mon-hardware-group .mon-hardware-fields {
+  margin: 0 8px 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+.mon-rates {
+  font-size: 11px;
+}
+.mon-rates :is(th, td):first-child {
+  padding-left: 0;
+}
+.mon-rates :is(th, td):last-child {
+  padding-right: 0;
+}
+.mon-rates td:first-child {
+  overflow-wrap: anywhere;
+}
+.mon-rates td:not(:first-child) {
+  white-space: nowrap;
+}
+.mon-login-session + .mon-login-session {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 6px;
+}
+.mon-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mon-tools .text-input:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.mon-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+.mon-summary-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+/* The Docker tab strip has four buttons in 306px: no gap, tighter labels. */
+.mon-subtabs-4 button {
+  padding: 3px 1px;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mon-th-sort {
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+.mon-th-sort:hover,
+.mon-th-sort.active {
+  color: var(--fg-strong);
+}
+.mon-sort-arrow {
+  margin-left: 2px;
+  font-size: 8px;
+  opacity: 0.8;
+}
+.mon-proc-table {
+  table-layout: fixed;
+}
+.mon-proc-table th:nth-child(2),
+.mon-proc-table td:nth-child(2) {
+  text-align: left;
+}
+/* Only the command column may shrink; the number columns keep their width so they
+   stay aligned when the panel is dragged narrow or wide. */
+.mon-proc-table td:nth-child(2) {
+  overflow: hidden;
+}
+.mon-proc-row {
+  cursor: pointer;
+}
+.mon-proc-row:hover,
+.mon-proc-row.expanded {
+  background: var(--bg-hover);
+}
+.mon-proc-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Full command line in the process list: wraps to two lines, the expanded row
+   below the table then shows it in full. */
+.mon-proc-cmd {
+  white-space: normal;
+  word-break: break-all;
+  line-height: 1.35;
+  color: var(--fg-primary);
+  user-select: text;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.mon-detail-row td {
+  text-align: left !important;
+  background: var(--bg-app);
+  padding: 6px 8px;
+  border-top: none;
+}
+.mon-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 11px;
+  color: var(--fg-muted);
+  margin-bottom: 4px;
+}
+.mon-detail-cmd {
+  font-size: 11px;
+  color: var(--fg-primary);
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: text;
+}
+.mon-docker-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mon-subtabs {
+  /* Inside .mon-subview (a column flex), `flex: 1` would eat all leftover height and
+     stretch the tab strip. Keep it at its natural height, full width. */
+  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
+}
+.mon-subtabs button {
+  font-size: 11.5px;
+  padding: 3px 4px;
+}
+.mon-only-running {
+  flex-shrink: 0;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.mon-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mon-docker-card {
+  padding: 7px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+  background: var(--bg-app);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  cursor: pointer;
+}
+.mon-docker-card:hover,
+.mon-docker-card.expanded {
+  border-color: var(--border-strong);
+}
+.mon-docker-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.mon-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--fg-muted);
+}
+.mon-dot.ok {
+  background: var(--success);
+}
+.mon-dot.warn {
+  background: var(--warning);
+}
+.mon-docker-name {
+  flex: 1;
+  min-width: 0;
+  color: var(--fg-strong);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mon-docker-state {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+.mon-docker-sub {
+  font-size: 11px;
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mon-docker-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 11px;
+  color: var(--fg-primary);
+  margin-top: 2px;
+}
+.mon-docker-detail {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 11px;
+  user-select: text;
+}
+.mon-wrap {
+  word-break: break-all;
+}
+/* CPU / memory cells shaded by load (utils/serverStats.ts processHeat), like Task Manager. */
+.mon-proc-table td[class*="heat-"] {
+  --heat: var(--warning);
+}
+.mon-proc-table td.heat-1 {
+  background: color-mix(in srgb, var(--heat) 8%, transparent);
+}
+.mon-proc-table td.heat-2 {
+  background: color-mix(in srgb, var(--heat) 16%, transparent);
+}
+.mon-proc-table td.heat-3 {
+  background: color-mix(in srgb, var(--heat) 26%, transparent);
+}
+.mon-proc-table td.heat-4 {
+  background: color-mix(in srgb, var(--heat) 38%, transparent);
+}
+.mon-proc-table td.heat-5 {
+  --heat: var(--danger);
+  background: color-mix(in srgb, var(--heat) 40%, transparent);
+}
+/* Selected row in the process table (clicked; drives the action bar below). */
+.mon-proc-row.selected {
+  background: var(--bg-selected);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.mon-proc-row.selected:hover {
+  background: var(--bg-selected);
+}
+/* Bottom bar: actions for the selected process (TERM / KILL / more). */
+.mon-action-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+  background: var(--bg-app);
+  flex-shrink: 0;
+}
+.mon-action-sel {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mon-action-bar .btn-xs {
+  flex-shrink: 0;
+}
+/* One-line result of a process / Docker action (error in red). */
+.mon-note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.mon-note.danger {
+  color: #f87171;
+}
+.mon-subtabs-4 button {
+  padding: 3px 2px;
+  font-size: 11px;
+}
+.mon-subtabs-4 button {
+  padding: 3px 2px;
+  font-size: 11px;
+}
+/* Hover-revealed row actions on every Docker list card (container / image / network / volume).
+   Same three-slot shape everywhere: primary actions, danger, "more". */
+.mon-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: auto;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.mon-docker-card:hover .mon-row-actions,
+.mon-docker-card:focus-within .mon-row-actions {
+  opacity: 1;
+}
+.mon-row-actions button {
+  width: 22px;
+  height: 20px;
+  border: none;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--fg-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+.mon-row-actions button:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg-strong);
+}
+.mon-row-actions button.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+  color: #f87171;
+}
+.mon-row-actions button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+/* Replacement for native title tooltips (components/TitleTooltip.tsx). */
+.title-tooltip {
+  position: fixed;
+  z-index: 100000;
+  /* Size to the text, not to the space left between the pointer and the window edge;
+     otherwise a tip opened near the right edge is measured squeezed (one CJK char per line)
+     and then placed with that width. */
+  width: max-content;
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 4px 8px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--fg-strong);
+  font-size: 11.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  box-shadow: var(--shadow-pop);
+  pointer-events: none;
 }
 
 /* Settings > Theme (components/SettingsTheme.tsx) */
@@ -5691,6 +6399,7 @@ html.ctxmenu-host #root {
 .desktop-toolbar-wrap:hover .desktop-toolbar,
 .desktop-toolbar-wrap.pinned .desktop-toolbar,
 .desktop-toolbar-wrap.dragging .desktop-toolbar,
+.desktop-toolbar-wrap:has(.rdp-drive-guide) .desktop-toolbar,
 .desktop-toolbar-wrap:has(:focus-visible) .desktop-toolbar {
   display: flex;
 }
@@ -5720,6 +6429,124 @@ html.ctxmenu-host #root {
 }
 .desktop-toolbar .btn-ghost {
   color: #ddd;
+}
+/* One fixed-width slot in the existing auto-hiding toolbar. */
+.desktop-pane:has(.rdp-drive) { container-type: inline-size; }
+.desktop-toolbar-wrap:has(.rdp-drive) {
+  --bar-half: 158px;
+  left: clamp(var(--bar-half), var(--bar-x, 50%), calc(100% - var(--bar-half)));
+}
+.desktop-toolbar:has(.rdp-drive) {
+  align-items: center;
+  background: rgba(25, 27, 32, 0.94);
+  box-shadow: 0 1px 4px #0003, inset 0 0 0 1px #ffffff1c;
+}
+.desktop-toolbar:has(.rdp-drive) > .btn-ghost {
+  width: 26px;
+  padding: 0;
+}
+.desktop-toolbar:has(.rdp-drive) > .btn-ghost:hover { background: #ffffff17; color: white; }
+.rdp-drive {
+  display: inline-flex;
+  align-items: center;
+  width: 164px;
+  height: 24px;
+  padding-right: 3px;
+  border-right: 1px solid #ffffff29;
+  color: #a8dafe;
+}
+.rdp-drive-main, .rdp-drive-stop, .rdp-drive-help, .rdp-drive-guide header button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 24px;
+  padding: 0;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+}
+.rdp-drive-main { flex: 1; }
+.rdp-drive-stop, .rdp-drive-help, .rdp-drive-guide header button { flex: 0 0 24px; color: #c8ccd1; }
+.rdp-drive-help[aria-expanded="true"] { background: #93cfff25; color: #b8e0ff; }
+.rdp-drive button:not(:disabled) { cursor: pointer; }
+.rdp-drive button:hover:not(:disabled) { background: #ffffff17; }
+.rdp-drive button:focus-visible { outline: 1px solid currentColor; outline-offset: -2px; }
+.rdp-drive .rdp-drive-stop:hover:not(:disabled) { color: #ffac9e; background: #ff72621f; }
+.rdp-drive-guide {
+  --guide-width: min(344px, 100cqw - 12px);
+  --guide-center: clamp(var(--bar-half), 100cqw * var(--bar-frac), 100cqw - var(--bar-half));
+  position: absolute;
+  top: calc(100% + 4px);
+  left: calc(50% + clamp(
+    6px - var(--guide-center),
+    var(--guide-width) / -2,
+    100cqw - var(--guide-center) - var(--guide-width) - 6px
+  ));
+  width: var(--guide-width);
+  max-height: var(--bar-space);
+  display: flex;
+  flex-direction: column;
+  border-radius: 8px;
+  border: 1px solid #ffffff26;
+  background: #202329;
+  color: #d5dae2;
+  box-shadow: 0 6px 20px #0003, 0 2px 4px #0002;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  outline: none;
+}
+.rdp-drive-guide header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 9px 3px 14px;
+  color: #a8dafe;
+}
+.rdp-drive-guide header > svg { flex: none; }
+.rdp-drive-guide h3 { flex: 1; color: #f4f7fc; font-size: 13px; font-weight: 600; }
+.rdp-drive-guide-body { padding: 2px 14px 12px; overflow: auto; overscroll-behavior: contain; }
+.rdp-drive-intro { display: grid; gap: 7px; padding-bottom: 9px; border-bottom: 1px solid #ffffff20; }
+.rdp-drive-signature { border-top: 1px solid #ffffff20; padding-top: 8px; }
+.rdp-drive-signature summary { cursor: pointer; color: #ffd38d; font-weight: 500; }
+.rdp-drive-signature summary:focus-visible { outline-offset: 0; }
+.rdp-drive-signature p { margin-top: 6px; }
+.rdp-drive-guide ol { display: grid; gap: 7px; padding: 10px 0 10px 18px; }
+.rdp-drive-guide li { padding-left: 3px; }
+.rdp-drive-guide li::marker { color: #a8dafe; font-weight: 600; }
+.rdp-drive-guide code { color: #c4e4ff; font: 12px var(--font-mono); display: inline-block; max-width: 100%; }
+.rdp-drive-guide .rdp-drive-command { display: block; padding: 6px 8px; margin-bottom: 10px; border-radius: 4px; background: #0e1014; overflow-wrap: anywhere; user-select: all; }
+.rdp-drive[data-state="unavailableDrive"], .rdp-drive[data-state="error"], .rdp-drive[data-state="manual"] { color: #ffd38d; }
+.rdp-drive[data-state="ready"], .rdp-drive[data-state="mounted"] { color: #88e0b7; }
+.desktop-toolbar-wrap:has(.rdp-drive:not([data-state="off"])) .desktop-toolbar-handle {
+  opacity: 0.94;
+  color: #a8dafe;
+}
+.desktop-toolbar-wrap:has(.rdp-drive[data-state="unavailableDrive"]) .desktop-toolbar-handle,
+.desktop-toolbar-wrap:has(.rdp-drive[data-state="error"]) .desktop-toolbar-handle,
+.desktop-toolbar-wrap:has(.rdp-drive[data-state="manual"]) .desktop-toolbar-handle { color: #ffd38d; }
+.desktop-toolbar-wrap:has(.rdp-drive[data-state="ready"]) .desktop-toolbar-handle { color: #88e0b7; }
+@media (prefers-reduced-motion: no-preference) {
+  .rdp-drive .lucide-loader-circle { animation: rdp-drive-spin 1s linear infinite; }
+}
+@keyframes rdp-drive-spin { to { transform: rotate(360deg); } }
+@container (max-width: 359px) {
+  .desktop-toolbar-wrap:has(.rdp-drive) { --bar-half: 112px; }
+  .rdp-drive { width: 76px; }
+  .rdp-drive-label { display: none; }
+}
+@container (max-width: 223px) {
+  .desktop-toolbar-wrap:has(.rdp-drive) { --bar-half: 50cqw; }
+  .desktop-toolbar:has(.rdp-drive) { width: 100cqw; gap: 0; justify-content: center; }
+  .desktop-toolbar:has(.rdp-drive) > .btn-ghost { width: 22px; }
 }
 .desktop-status {
   position: absolute;
@@ -6226,15 +7053,6 @@ html.ctxmenu-host #root {
   position: relative;
   min-width: 240px;
 }
-.mirror-resize {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 5px;
-  cursor: ew-resize;
-  z-index: 5;
-}
 .mirror-target {
   display: flex;
   gap: 6px;
@@ -6717,6 +7535,160 @@ html.ctxmenu-host #root {
   flex: 1;
   min-width: 0;
 }
+.via-picker-control {
+  position: relative;
+  width: 100%;
+}
+.via-picker-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  cursor: pointer;
+}
+.via-picker-trigger > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.via-picker-trigger > svg {
+  flex: none;
+  color: var(--fg-muted);
+}
+.via-picker-placeholder {
+  color: var(--fg-muted);
+}
+.via-picker-popover {
+  position: absolute;
+  z-index: 60;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  min-width: 260px;
+  padding: 5px;
+  overflow: hidden;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-pop);
+}
+.via-picker-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 8px;
+  color: var(--fg-muted);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.via-picker-search-input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  color: var(--fg-primary);
+  font: inherit;
+  background: transparent;
+  border: 0;
+  outline: 0;
+}
+.via-picker-search-input::placeholder {
+  color: var(--fg-muted);
+}
+.via-picker-options {
+  max-height: 260px;
+  overflow: auto;
+  padding-top: 4px;
+}
+.via-picker-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 8px;
+  color: var(--fg-primary);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+.via-picker-option:hover:not(:disabled),
+.via-picker-option:focus-visible {
+  background: var(--bg-hover);
+  outline: 0;
+}
+.via-picker-option[aria-selected="true"] {
+  color: var(--fg-strong);
+}
+.via-picker-option > svg {
+  flex: none;
+  margin-left: auto;
+  color: var(--accent);
+}
+.via-picker-option-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.via-picker-option-copy strong,
+.via-picker-option-copy small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.via-picker-option-copy strong {
+  font-size: 12px;
+  font-weight: 500;
+}
+.via-picker-option-copy small {
+  color: var(--fg-muted);
+  font-size: 10px;
+}
+.via-picker-option.invalid,
+.via-picker-option:disabled {
+  color: var(--fg-muted);
+  cursor: default;
+}
+.via-picker-empty {
+  padding: 12px 8px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  text-align: center;
+}
+/* The saved SSH session a database / file pane goes through (`utils/viaSession.ts`). */
+.via-route-mark {
+  display: inline-flex;
+  align-items: center;
+  color: var(--accent);
+  flex: none;
+}
+.via-route-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 260px;
+  min-width: 0;
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+.via-route-chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.via-route-chip > svg {
+  flex: none;
+  color: var(--accent);
+}
 .node-toolbar {
   display: flex;
   gap: 8px;
@@ -6801,4 +7773,540 @@ html.ctxmenu-host #root {
   border-radius: 4px;
   font-size: 11px;
   background: var(--bg-hover);
+}
+
+/* Quick command variables */
+.qm-text-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.qm-text-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--fg-muted);
+}
+.qm-text-head .btn-sm {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 400;
+}
+.qm-text-box {
+  position: relative;
+  flex: 1;
+  min-height: 120px;
+  display: flex;
+}
+.qm-var-menu {
+  position: relative;
+}
+.qm-var-pop {
+  /* Fixed (placed from the button) so the scrolling form does not clip it. */
+  position: fixed;
+  z-index: 60;
+  min-width: 260px;
+  overflow-y: auto;
+  padding: 4px 0;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-pop);
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--fg-primary);
+}
+.qm-var-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.qm-var-item:hover {
+  background: var(--bg-hover);
+}
+.qm-var-sep {
+  padding: 6px 10px 2px;
+  margin-top: 3px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+.qm-var-ac {
+  max-height: 200px;
+}
+.qm-row > .qm-vars-hint {
+  font-weight: 400;
+  font-size: 11px;
+  font-family: inherit;
+  word-break: break-word;
+}
+.quick-var-panel-body {
+  gap: 12px;
+}
+.quick-var-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--fg-muted);
+  margin-bottom: -8px;
+}
+.quick-var-preview {
+  max-height: 160px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* ---- Server monitor: trends, chips, alerts, tree, extra tabs ---- */
+/* Seven tabs: as wide as their labels, on a second line when the panel is too narrow. */
+.mon-main-tabs {
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+.mon-main-tabs button {
+  flex: 1 0 auto;
+  padding: 3px 4px;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mon-subtabs-5 {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.mon-subtabs-5 button {
+  padding: 3px 1px;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mon-heading-sub {
+  margin-left: 8px;
+  font-weight: 400;
+  font-size: 10.5px;
+  color: var(--fg-muted);
+  text-transform: none;
+  letter-spacing: 0;
+}
+/* Compact trends: low rows on one shared time axis (TrendStrip). */
+.mtr-block {
+  --label-width: 58px;
+  --value-width: 78px;
+  --plot-gap: 6px;
+}
+.mtr-row {
+  display: grid;
+  grid-template-columns: var(--label-width) minmax(0, 1fr) var(--value-width);
+  align-items: center;
+  gap: var(--plot-gap);
+  width: 100%;
+  height: 36px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.mtr-row:hover .mtr-label > span:first-child {
+  color: var(--accent);
+}
+.mtr-label,
+.mtr-values {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 10.5px;
+  line-height: 13px;
+  white-space: nowrap;
+}
+.mtr-label > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mtr-label > span:first-child {
+  color: var(--fg-strong);
+}
+.mtr-label .mtr-scale {
+  font-size: 9px;
+  line-height: 11px;
+  color: var(--fg-muted);
+}
+.mtr-values {
+  align-items: flex-end;
+  font-size: 10px;
+}
+/* ↓ / ↑ or R / W before each value of a two-series row, in the series' colour. */
+.mtr-mark {
+  margin-right: 3px;
+  color: var(--tc, var(--accent));
+  font-weight: 600;
+}
+.mtr-values .tc-swatch {
+  width: 6px;
+  height: 6px;
+}
+.mtr-plot {
+  position: relative;
+  height: 32px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.mtr-plot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.mtr-plot svg * {
+  vector-effect: non-scaling-stroke;
+}
+.mtr-cursor {
+  position: absolute;
+  top: -2px;
+  bottom: -3px;
+  width: 1px;
+  background: var(--fg-muted);
+  pointer-events: none;
+}
+/* Center timestamps under the plot endpoints even when the panel is narrow. */
+.mtr-axis {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  height: 13px;
+  margin: 1px calc(var(--value-width) + var(--plot-gap)) 0 calc(var(--label-width) + var(--plot-gap));
+  font-size: 9px;
+  line-height: 13px;
+  color: var(--fg-muted);
+}
+.mtr-axis > span:not(.mtr-axis-cursor) {
+  display: flex;
+  justify-content: center;
+  width: 0;
+}
+.mtr-axis-cursor {
+  position: absolute;
+  transform: translateX(-50%);
+  color: var(--fg-strong);
+}
+/* Expanded temperatures: one line of cells per sensor chip. */
+.mon-therm {
+  display: grid;
+  grid-template-columns: minmax(0, 72px) minmax(0, 1fr);
+  align-items: start;
+  gap: 4px 8px;
+  max-height: 168px;
+  overflow-y: auto;
+}
+.mon-therm-chip {
+  font-size: 10.5px;
+  line-height: 22px;
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mon-therm .mon-cores {
+  max-height: none;
+  overflow: visible;
+}
+/* GPU tab */
+.mon-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 6px;
+}
+.mon-tile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 6px;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+  background: var(--bg-app);
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+.mon-tile b {
+  font-size: 13px;
+  color: var(--fg-strong);
+}
+.mon-tile.warn b {
+  color: var(--warning);
+}
+.mon-tile.crit b {
+  color: var(--danger);
+}
+.mon-gpu-index {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+/* Usage and VRAM side by side, stacked when the panel is narrow. */
+.mon-gpu-bars {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 4px 12px;
+  font-size: 11px;
+}
+.mon-gpu-detail {
+  margin-top: 4px;
+  font-size: 11px;
+  cursor: default;
+}
+.mon-gpu-detail .mono {
+  word-break: break-all;
+  user-select: text;
+}
+.mon-gpu-procs {
+  table-layout: fixed;
+  min-width: 264px;
+}
+.mon-gpu-procs td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mon-gpu-procs th:nth-child(3),
+.mon-gpu-procs td:nth-child(3),
+.mon-gpu-procs th:nth-child(4),
+.mon-gpu-procs td:nth-child(4) {
+  text-align: left;
+}
+.tc-legend {
+  display: inline-flex;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+.tc-swatch {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-radius: 2px;
+  background: var(--tc, var(--accent));
+  vertical-align: baseline;
+}
+.tc-wrap {
+  position: relative;
+  width: 100%;
+  user-select: none;
+}
+.tc-wrap.interactive {
+  cursor: crosshair;
+}
+.tc-wrap.interactive.zoomed {
+  cursor: grab;
+}
+.tc-wrap.interactive.dragging {
+  cursor: grabbing;
+}
+.tc-svg {
+  display: block;
+  overflow: visible;
+}
+.tc-grid {
+  stroke: color-mix(in srgb, var(--fg-muted) 22%, transparent);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+.tc-axis {
+  fill: var(--fg-muted);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+}
+/* Fill comes from the per-chart gradient (`fill` attribute), so no `fill` here. */
+.tc-area {
+  stroke: none;
+}
+.tc-stop {
+  stop-color: var(--tc, var(--accent));
+  stop-opacity: 0.42;
+}
+.tc-stop.end {
+  stop-opacity: 0.03;
+}
+.tc-line {
+  fill: none;
+  stroke: var(--tc, var(--accent));
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.tc-cross {
+  stroke: var(--fg-muted);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+.tc-dot {
+  fill: var(--tc, var(--accent));
+  stroke: var(--bg-app);
+  stroke-width: 1.5;
+}
+.tc-tip {
+  position: absolute;
+  top: 6px;
+  z-index: 3;
+  min-width: 120px;
+  padding: 5px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+  background: var(--bg-elevated, var(--bg-app));
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+  font-size: 11px;
+  pointer-events: none;
+}
+.tc-tip-time {
+  margin-bottom: 2px;
+  color: var(--fg-muted);
+}
+.tc-tip-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.tc-tip-row b {
+  margin-left: auto;
+  padding-left: 12px;
+  font-weight: 600;
+}
+.tc-reset {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+  background: var(--bg-app);
+  color: var(--fg-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.tc-reset:hover {
+  color: var(--fg-strong);
+}
+.trend-dialog {
+  width: 860px;
+  max-width: calc(100vw - 40px);
+}
+.trend-dialog .modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mon-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.mon-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 2px 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+  font-size: 11px;
+  color: var(--fg-muted);
+  background: var(--bg-panel);
+}
+.mon-stat b {
+  color: var(--fg-strong);
+  font-weight: 600;
+}
+.mon-stat.warn {
+  border-color: color-mix(in srgb, var(--warning) 55%, transparent);
+}
+.mon-stat.warn b {
+  color: var(--warning);
+}
+.mon-stat.crit {
+  border-color: color-mix(in srgb, var(--danger) 60%, transparent);
+}
+.mon-stat.crit b {
+  color: #f87171;
+}
+.mon-chip {
+  padding: 2px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+  background: var(--bg-app);
+  color: var(--fg-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.mon-chip:hover,
+.mon-chip.active {
+  color: var(--fg-strong);
+  border-color: var(--accent);
+}
+.mon-alert-btn.on {
+  color: var(--accent);
+}
+.mon-tree-indent {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+}
+.mon-tree-fold {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--fg-muted);
+  padding: 0;
+  cursor: pointer;
+}
+.mon-glyph {
+  font-size: 9px;
+  line-height: 1;
+}
+.mon-tools-grow {
+  flex: 1;
+}
+.mon-dot.crit {
+  background: var(--danger);
+}
+.mon-status-box {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+  background: var(--bg-app);
+  margin-bottom: 6px;
+}
+.mon-status-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 6px 3px 8px;
+  font-size: 11px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.mon-status-pre {
+  margin: 0;
+  padding: 6px 8px;
+  max-height: 180px;
+  overflow: auto;
+  font-size: 10.5px;
+  white-space: pre-wrap;
+  word-break: break-all;
 }

@@ -84,16 +84,6 @@ export function unescapeQuickText(text: string): string {
 }
 
 /**
- * What a text command sends: backslash escapes decoded when the command asks for it
- * (WindTerm imports, or the editor's checkbox; the text itself keeps them), every line
- * break as Enter (CR), plus Enter at the end if asked.
- */
-export function quickPayload(qc: QuickCommand): string {
-  const text = (qc.escapes ? unescapeQuickText(qc.command) : qc.command).replace(/\r\n|\n/g, "\r");
-  return qc.appendNewline && !text.endsWith("\r") ? `${text}\r` : text;
-}
-
-/**
  * The text as edited in the dialog (lines with \n) and whether Enter follows it. A
  * trailing line break of imported WindTerm commands is shown as "Enter at the end".
  */
@@ -215,4 +205,195 @@ export function remapQuickBarSessionGroups(
     next.defaultGroup = to ?? undefined;
   }
   return next;
+}
+
+/**
+ * Variables in a text command: `{{name}}` is asked before sending, `{{name:default}}` with
+ * a default; `{{$host}}` and the other built-ins are filled in from the terminal (asked
+ * only when the terminal has no value). Names have no spaces or colons and do not start
+ * with "." or contain braces, so Go / Jinja templates (`{{.State}}`, `{{json .}}`) and an
+ * unknown `{{$x}}` go out as typed.
+ */
+export const QUICK_BUILTIN_VARS = ["cwd", "host", "port", "user", "session", "clipboard", "date", "time", "timestamp"] as const;
+export type QuickBuiltinVar = (typeof QUICK_BUILTIN_VARS)[number];
+
+export interface QuickVariable {
+  name: string;
+  /** Built-in name without the "$" (filled in from the terminal). */
+  builtin?: QuickBuiltinVar;
+  /** Default after the colon (first occurrence that has one). */
+  defaultValue?: string;
+}
+
+const VAR_RE = /\{\{\s*([^\s{}:.][^\s{}:]*)(?::([^{}\r\n]*))?\s*\}\}/g;
+
+function builtinOf(name: string): QuickBuiltinVar | undefined | null {
+  if (!name.startsWith("$")) return undefined;
+  const b = name.slice(1) as QuickBuiltinVar;
+  return QUICK_BUILTIN_VARS.includes(b) ? b : null;
+}
+
+/** The variables a text uses, in order of first use, each once. */
+export function quickVariables(text: string): QuickVariable[] {
+  const out: QuickVariable[] = [];
+  for (const m of text.matchAll(VAR_RE)) {
+    const name = m[1];
+    const builtin = builtinOf(name);
+    if (builtin === null) continue;
+    const seen = out.find((v) => v.name === name);
+    if (seen) {
+      if (seen.defaultValue === undefined && m[2] !== undefined) seen.defaultValue = m[2];
+      continue;
+    }
+    out.push({ name, ...(builtin ? { builtin } : {}), ...(m[2] !== undefined ? { defaultValue: m[2] } : {}) });
+  }
+  return out;
+}
+
+export function hasQuickVariables(qc: QuickCommand): boolean {
+  return (qc.kind ?? "text") === "text" && quickVariables(qc.command).length > 0;
+}
+
+/** Replace the variables that have a value; the others stay as written. */
+export function fillQuickVariables(text: string, values: Record<string, string>): string {
+  return text.replace(VAR_RE, (all, name: string) => (builtinOf(name) !== null && name in values ? values[name] : all));
+}
+
+/** What the terminal knows for the built-ins (empty / missing: asked in the dialog). */
+export interface QuickBuiltinContext {
+  cwd?: string;
+  host?: string;
+  port?: number;
+  user?: string;
+  session?: string;
+  clipboard?: string;
+  now?: Date;
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+export function quickBuiltinValue(name: QuickBuiltinVar, ctx: QuickBuiltinContext): string | undefined {
+  const now = ctx.now ?? new Date();
+  switch (name) {
+    case "date":
+      return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    case "time":
+      return `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+    case "timestamp":
+      return String(Math.floor(now.getTime() / 1000));
+    case "port":
+      return ctx.port ? String(ctx.port) : undefined;
+    default:
+      return ctx[name] || undefined;
+  }
+}
+
+/**
+ * What a text command sends: backslash escapes decoded when the command asks for it
+ * (WindTerm imports, or the editor's checkbox; the text itself keeps them), variables
+ * filled in from `values` (taken as typed, never unescaped), every line break as Enter
+ * (CR), plus Enter at the end if asked.
+ */
+export function quickPayload(qc: QuickCommand, values: Record<string, string> = {}): string {
+  const text = fillQuickVariables(qc.escapes ? unescapeQuickText(qc.command) : qc.command, values).replace(/\r\n|\n/g, "\r");
+  return qc.appendNewline && !text.endsWith("\r") ? `${text}\r` : text;
+}
+
+const LAST_VALUES_KEY = "nexterm.quick.vars";
+
+/** Values typed last time for a command (this machine only). */
+export function lastQuickValues(id: string): Record<string, string> {
+  try {
+    const all = JSON.parse(localStorage.getItem(LAST_VALUES_KEY) || "{}");
+    const mine = all?.[id];
+    return mine && typeof mine === "object" ? mine : {};
+  } catch {
+    return {};
+  }
+}
+
+export function rememberQuickValues(id: string, values: Record<string, string>): void {
+  try {
+    const all = JSON.parse(localStorage.getItem(LAST_VALUES_KEY) || "{}") || {};
+    all[id] = values;
+    localStorage.setItem(LAST_VALUES_KEY, JSON.stringify(all));
+  } catch {
+    /* storage unavailable: nothing remembered */
+  }
+}
+
+/** A variable completion while typing `{{na` in the editor: replace [start, end) with the pick. */
+export interface QuickVarCompletion {
+  /** Where the name starts (just after `{{` and any spaces). */
+  start: number;
+  end: number;
+  query: string;
+  /** Names to offer, built-ins with "$". */
+  items: string[];
+}
+
+/**
+ * The caret is right after `{{` plus a partial name: offer the names `known` (used by
+ * this and the other quick commands), then the built-ins. A ":" (default), a space or a
+ * closed `}}` before the caret ends it; `{{.` is someone else's template.
+ */
+export function quickVarCompletion(text: string, caret: number, known: string[]): QuickVarCompletion | null {
+  const m = /\{\{\s*([^\s{}:]*)$/.exec(text.slice(0, caret));
+  if (!m) return null;
+  const query = m[1];
+  if (query.startsWith(".")) return null;
+  const start = caret - query.length;
+  // Replace the rest of a name the caret is inside.
+  const rest = /^[^\s{}:]*/.exec(text.slice(caret))?.[0] ?? "";
+  const q = query.toLowerCase();
+  const names = [...known.filter((n) => !n.startsWith("$")), ...QUICK_BUILTIN_VARS.map((b) => `$${b}`)];
+  const items: string[] = [];
+  const add = (n: string) => {
+    if (!items.includes(n) && n !== query + rest) items.push(n);
+  };
+  // Prefix matches first, then names containing the text.
+  names.filter((n) => n.toLowerCase().startsWith(q)).forEach(add);
+  if (q) names.filter((n) => n.toLowerCase().includes(q)).forEach(add);
+  if (!items.length) return null;
+  return { start, end: caret + rest.length, query, items };
+}
+
+/** Put `name` at the completion and close the braces unless they (or a default) already follow. */
+export function applyQuickVarCompletion(text: string, c: QuickVarCompletion, name: string): { text: string; caret: number } {
+  const after = text.slice(c.end);
+  const closed = /^\s*(:[^{}\r\n]*)?\}\}/.test(after);
+  const close = closed ? "" : "}}";
+  const next = text.slice(0, c.start) + name + close + after;
+  return { text: next, caret: c.start + name.length + close.length };
+}
+
+/**
+ * Insert `{{name}}` over the selection. Returns the new selection: the name itself when
+ * `selectName` (a placeholder name to type over), else the caret after the braces.
+ */
+export function insertQuickVar(
+  text: string,
+  selStart: number,
+  selEnd: number,
+  name: string,
+  selectName = false
+): { text: string; selStart: number; selEnd: number } {
+  // An unclosed `{{` (and spaces) just before the caret is reused, not doubled.
+  const open = selStart === selEnd ? /\{\{\s*$/.exec(text.slice(0, selStart))?.[0] : undefined;
+  const from = open ? selStart - open.length : selStart;
+  const token = `{{${name}}}`;
+  const next = text.slice(0, from) + token + text.slice(selEnd);
+  if (selectName) return { text: next, selStart: from + 2, selEnd: from + 2 + name.length };
+  const caret = from + token.length;
+  return { text: next, selStart: caret, selEnd: caret };
+}
+
+/** Variable names the quick commands use (completion and the insert menu), most used first. */
+export function knownQuickVarNames(commands: QuickCommand[]): string[] {
+  const count = new Map<string, number>();
+  for (const c of commands) {
+    if ((c.kind ?? "text") !== "text") continue;
+    for (const v of quickVariables(c.command)) if (!v.builtin) count.set(v.name, (count.get(v.name) ?? 0) + 1);
+  }
+  return [...count.entries()].sort((a, b) => b[1] - a[1]).map(([n]) => n);
 }

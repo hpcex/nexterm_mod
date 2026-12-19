@@ -211,7 +211,7 @@ pub struct Hello {
     pub arch: String,
     #[serde(default)]
     pub hostname: String,
-    /// "tcp" / "serial" / "adb" / "pty".
+    /// "tcp" / "serial" / "adb" / "pty" / "files".
     #[serde(default)]
     pub caps: Vec<String>,
     /// Summary of the policy for this device (shape owned by the policy module).
@@ -248,6 +248,7 @@ pub enum OpenRequest {
     },
     /// The node's own adb server (127.0.0.1:5037).
     Adb,
+    Files { request: super::files::FileStream },
     #[serde(rename_all = "camelCase")]
     Pty {
         /// "default" (the node's usual shell) | "powershell" | "cmd" | "wsl" | "gitbash" | "bash" | "custom"
@@ -281,12 +282,13 @@ fn default_rows() -> u16 {
 pub const PTY_SHELLS: &[&str] = &["default", "powershell", "cmd", "wsl", "gitbash", "bash", "custom"];
 
 impl OpenRequest {
-    /// Short name of the request type ("tcp", "serial", "adb", "pty"), as in `Hello::caps`.
+    /// Short name of the request type ("tcp", "serial", "adb", "pty", "files"), as in `Hello::caps`.
     pub fn type_name(&self) -> &'static str {
         match self {
             OpenRequest::Tcp { .. } => "tcp",
             OpenRequest::Serial { .. } => "serial",
             OpenRequest::Adb => "adb",
+            OpenRequest::Files { .. } => "files",
             OpenRequest::Pty { .. } => "pty",
         }
     }
@@ -315,7 +317,7 @@ impl OpenRequest {
                 }
                 Ok(())
             }
-            OpenRequest::Adb => Ok(()),
+            OpenRequest::Adb | OpenRequest::Files { .. } => Ok(()),
             OpenRequest::Pty { shell, command, cols, rows, .. } => {
                 if !PTY_SHELLS.contains(&shell.as_str()) {
                     return Err(ProtoError::BadOpen(format!("不支持的 Shell：{}", shell)));

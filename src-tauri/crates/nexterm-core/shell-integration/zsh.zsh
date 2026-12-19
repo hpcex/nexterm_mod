@@ -4,7 +4,7 @@ if [[ -o interactive && -z ${__wt_si-} ]]; then
   typeset -g __wt_si=1
   __wt_precmd() {
     local ec=$?
-    printf '\e]133;D;%s\a\e]7;file://%s%s\a\e]133;A\a' "$ec" "$HOST" "$PWD"
+    printf '\e]133;D;%s\a\e]7;file://%s%s\a\e]133;A\a' "$ec" "$HOST" "${PWD//%/%25}"
     return $ec
   }
   __wt_preexec() {
@@ -18,3 +18,4 @@ if [[ -o interactive && -z ${__wt_si-} ]]; then
   preexec_functions=(__wt_preexec ${preexec_functions:#__wt_preexec})
 fi
 printf '\e]633;P;NextermShellIntegration=1\a'
+printf '\e]633;P;NextermShellPid=%s\a' "$$"

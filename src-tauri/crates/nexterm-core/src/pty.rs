@@ -589,18 +589,43 @@ mod wsl_integration {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod powershell_integration {
     /// Real ConPTY + powershell.exe (Windows, slow): `cargo test --lib powershell_integration -- --ignored`.
     #[test]
     #[ignore]
     fn reports_command_line_start_and_exit_code() {
+        use base64::Engine;
         use portable_pty::{native_pty_system, CommandBuilder, PtySize};
         use std::io::Read;
+        // Never read the developer's own history. PSReadLine 2.0 replays saved
+        // lines through AddToHistoryHandler on the first interactive read.
+        let tmp = tempfile::tempdir().unwrap();
+        let history = tmp.path().join("history.txt");
+        let saved: String = (0..120).map(|i| format!("Get-Item NX_HISTORY_{i}\r\n")).collect();
+        std::fs::write(&history, saved).unwrap();
         let pair = native_pty_system().openpty(PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 }).unwrap();
         let mut c = CommandBuilder::new("powershell.exe");
-        c.arg("-NoLogo");
-        c.args(crate::shell_integration::powershell_args());
+        c.env("NX_TEST_HISTORY", history.as_os_str());
+        // Select the module before ConsoleHost auto-imports it. Re-importing
+        // another version later cannot unload the first PSReadLine assembly.
+        if let Some(path) = std::env::var_os("NX_TEST_PSMODULEPATH") {
+            c.env("PSModulePath", path);
+        }
+        // Keep the production flags and payload. Inject the equivalent of a
+        // user profile into the isolated console, never change the real profile.
+        let setup = r#"
+Set-PSReadLineOption -HistorySavePath $env:NX_TEST_HISTORY
+Set-PSReadLineOption -AddToHistoryHandler { param($line) $false }
+Write-Host "NX_PSRL=$((Get-Module PSReadLine).Version)"
+"#;
+        let mut args = crate::shell_integration::powershell_args();
+        let payload = args.last_mut().unwrap();
+        let mut bytes: Vec<u8> = setup.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        bytes.extend(base64::engine::general_purpose::STANDARD.decode(&*payload).unwrap());
+        *payload = base64::engine::general_purpose::STANDARD.encode(bytes);
+        c.args(["-NoLogo", "-NoProfile"]);
+        c.args(args);
         let mut child = pair.slave.spawn_command(c).unwrap();
         drop(pair.slave);
         let mut r = pair.master.try_clone_reader().unwrap();
@@ -617,25 +642,119 @@ mod powershell_integration {
             }
             let text = String::from_utf8_lossy(&v).to_string();
             if step == 0 && text.matches("133;A").count() >= 1 {
-                std::thread::sleep(std::time::Duration::from_millis(500));
                 let _ = std::io::Write::write_all(&mut w, b"Write-Output hi; cmd /c exit 3\r");
                 step = 1;
             } else if step == 1 && text.matches("133;A").count() >= 2 {
-                let _ = std::io::Write::write_all(&mut w, b"exit\r");
+                let _ = std::io::Write::write_all(&mut w, b"Write-Output NX_STATUS=$?\r");
                 step = 2;
-                std::thread::sleep(std::time::Duration::from_millis(800));
-                while let Ok(c) = rx.try_recv() { v.extend_from_slice(&c); }
+            } else if step == 2 && text.matches("133;A").count() >= 3 {
+                // Empty line must not trigger a synthetic command start.
+                let _ = std::io::Write::write_all(&mut w, b"\r");
+                step = 3;
+            } else if step == 3 && text.matches("133;A").count() >= 4 {
+                step = 4;
                 break;
             }
         }
         let _ = child.kill();
         let text = String::from_utf8_lossy(&v).to_string();
-        assert_eq!(step, 2, "no second prompt: {text:?}");
+        assert_eq!(step, 4, "missing interactive prompt: {text:?}");
+        assert!(text.contains("NX_STATUS=False"), "PowerShell status lost: {text:?}");
+        assert!(!std::fs::read_to_string(history).unwrap().contains("Write-Output hi"), "profile history filter was replaced");
+        if let Ok(version) = std::env::var("NX_TEST_PSREADLINE_VERSION") {
+            assert!(text.contains(&format!("NX_PSRL={version}")), "unexpected PSReadLine version: {text:?}");
+        }
+        // Check the actual OSC messages. Inline predictions can legitimately render saved text.
+        assert!(!text.contains("\x1b]633;E;Get-Item NX_HISTORY_"), "saved history reported as input");
+        assert_eq!(text.matches("\x1b]633;E;").count(), 2, "expected just the submitted lines");
+        assert_eq!(text.matches("\x1b]133;C\x07").count(), 2, "expected one command start per submitted line");
         let e = char::from(27);
         let b = char::from(7);
         for mark in [format!("{e}]633;E;Write-Output hi"), format!("{e}]133;C{b}"), format!("{e}]133;D;3{b}")] {
             assert!(text.contains(&mark), "missing {mark:?} in {text:?}");
         }
+    }
+
+    /// Type each command as soon as its prompt arrives, answering cursor
+    /// queries. Returns everything the console printed.
+    fn run_commands(command: portable_pty::CommandBuilder, cols: u16, commands: &[&str]) -> String {
+        use portable_pty::{native_pty_system, PtySize};
+        use std::io::{Read, Write};
+        use std::time::{Duration, Instant};
+        const PROMPT: &str = "\x1b]133;A\x07";
+
+        let pair = native_pty_system().openpty(PtySize { rows: 24, cols, pixel_width: 0, pixel_height: 0 }).unwrap();
+        let mut child = pair.slave.spawn_command(command).unwrap();
+        drop(pair.slave);
+        let mut reader = pair.master.try_clone_reader().unwrap();
+        let mut writer = pair.master.take_writer().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        std::thread::spawn(move || {
+            let mut buffer = [0u8; 4096];
+            while let Ok(n) = reader.read(&mut buffer) {
+                if n == 0 || tx.send(buffer[..n].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut bytes = Vec::new();
+        let mut submitted = 0;
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(20) {
+            let Ok(chunk) = rx.recv_timeout(Duration::from_millis(200)) else { continue };
+            let previous = bytes.len();
+            bytes.extend_from_slice(&chunk);
+            if bytes[previous.saturating_sub(3)..].windows(4).any(|x| x == b"\x1b[6n") {
+                writer.write_all(b"\x1b[1;1R").unwrap();
+            }
+            let output = String::from_utf8_lossy(&bytes);
+            if output.matches(PROMPT).count() <= submitted {
+                continue;
+            }
+            if submitted == commands.len() {
+                break;
+            }
+            for key in commands[submitted].bytes().chain([b'\r']) {
+                writer.write_all(&[key]).unwrap();
+            }
+            submitted += 1;
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        let output = String::from_utf8_lossy(&bytes).into_owned();
+        assert_eq!(output.matches(PROMPT).count(), commands.len() + 1, "{output:?}");
+        output
+    }
+
+    /// $LASTEXITCODE outlives the native program that set it. A later failing
+    /// cmdlet or parse error is PowerShell's own failure (1), while a native
+    /// program failing again with the same code still reports that code.
+    #[test]
+    #[ignore]
+    fn exit_codes_never_come_from_an_older_native_program() {
+        let mut c = portable_pty::CommandBuilder::new("powershell.exe");
+        c.args(["-NoLogo", "-NoProfile"]);
+        c.args(crate::shell_integration::powershell_args());
+        let steps = [
+            ("cmd /c exit 3", 3),
+            ("Get-Item C:\\nexterm-no-such-file", 1),
+            ("Write-Output )", 1),
+            ("cmd /c exit 3", 3),
+            ("cmd /c exit 0", 0),
+            ("throw 'x'", 1),
+            ("cmd /c exit 5", 5),
+            ("'ok'", 0),
+        ];
+        let commands: Vec<_> = steps.iter().map(|s| s.0).collect();
+        let output = run_commands(c, 160, &commands);
+        let codes: Vec<i32> = output
+            .split("\x1b]133;D;")
+            .skip(1)
+            .filter_map(|s| s.split('\x07').next()?.parse().ok())
+            .collect();
+        // The first D is the initial prompt's.
+        let expected: Vec<i32> = steps.iter().map(|s| s.1).collect();
+        assert_eq!(codes.get(1..), Some(&expected[..]), "{output:?}");
     }
 }
 

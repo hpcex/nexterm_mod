@@ -1,7 +1,8 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, FolderOpen, X } from "lucide-react";
-import { backend } from "../services/backend";
+import { backend, isTauriRuntime } from "../services/backend";
+import { apiBackend } from "../services/apiBackend";
 import { SessionAdvanced, advancedToSession, initialAdvanced } from "./SessionAdvanced";
 import { ProtocolBadge } from "./ProtocolBadge";
 import { GroupInput } from "./GroupInput";
@@ -9,20 +10,26 @@ import { IconPickerButton } from "./IconPicker";
 import { AdbSessionFields } from "./AdbSessionFields";
 import { DbProxyFields, DbSessionFields } from "./DbSessionFields";
 import { FilesCharsetField, FilesSessionFields } from "./FilesSessionFields";
+import { ApiSessionFields } from "./ApiSessionFields";
 import { DEFAULT_FILES, FILES_DEFAULT_PORTS, filesBackendLabel, filesDefaultPort, filesTargetSummary, isSshFiles } from "../utils/filesSession";
 import { SESSION_CATEGORIES, categoryOf, currentKindKey, kindKey, kindsOf, type SessionCategory, type SessionKind } from "../utils/sessionKinds";
 import { DbEngineIcon } from "./DbEngineIcon";
 import { FilesBackendIcon } from "./ProtocolBadge";
 import { DB_ENGINE_LABELS, DEFAULT_DB, dbDefaultPort, dbFallbackLabel } from "../utils/dbSession";
 import { useCloseGuard } from "./useCloseGuard";
+import { PasswordInput } from "./PasswordInput";
 import { CredentialManager } from "./CredentialManager";
 import { CredentialPicker } from "./CredentialPicker";
 import { NodePicker } from "./NodePicker";
+import { ViaSessionPicker } from "./ViaSessionPicker";
+import { takesVia } from "../utils/viaSession";
 import { nodeAdbVia, protocolUsesNode } from "../utils/nodes";
 import { useCredentials } from "../services/credentials";
 import { resolveLogin } from "../utils/credentials";
 import { formatEnvText, parseEnvText } from "../utils/sessionEnv";
+import { apiFolderOwner } from "../utils/apiSession";
 import {
+  ApiConfig,
   DEFAULT_DESKTOP,
   type AdbConfig,
   type DbConfig,
@@ -103,7 +110,9 @@ export const SessionModal: React.FC<SessionModalProps> = ({
   const [newId] = useState(makeUuid);
   const [label, setLabel] = useState(initial?.label ?? "");
   const [icon, setIcon] = useState<string | undefined>(initial?.icon);
+  const [notes, setNotes] = useState(initial?.notes ?? "");
   const labelInputId = useId();
+  const formId = useId();
   const [group, setGroup] = useState(
     initial?.group ?? defaultGroup ?? t("sessionModal.defaultGroup")
   );
@@ -128,6 +137,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
   const [startupCommand, setStartupCommand] = useState(
     initial?.startupCommand ?? ""
   );
+  const [sftpCommand, setSftpCommand] = useState(initial?.sftpCommand ?? "");
   const [envText, setEnvText] = useState(() => formatEnvText(initial?.env));
   const parsedEnv = parseEnvText(envText);
   const [workingDir, setWorkingDir] = useState(initial?.workingDir ?? "");
@@ -157,6 +167,9 @@ export const SessionModal: React.FC<SessionModalProps> = ({
   const [filesCfg, setFilesCfg] = useState<FilesConfig>({ ...DEFAULT_FILES, ...(initial?.files ?? {}) });
   const setFiles = (patch: Partial<FilesConfig>) => setFilesCfg((c) => ({ ...c, ...patch }));
   const isFiles = protocol === "files";
+  const [apiCfg, setApiCfg] = useState<ApiConfig>(() => (!isNew && initial?.api?.folder ? { folder: initial.api.folder } : {}));
+  const isApi = protocol === "api";
+  const sessionId = isApi && isNew ? newId : initial?.id ?? newId;
   /** SFTP / SCP: an SSH login (private keys, SSH credentials). */
   const sshLike = protocol === "ssh" || (isFiles && isSshFiles(filesCfg));
   // Databases and file sessions: SOCKS / HTTP proxy (no ProxyCommand), set in their own fields.
@@ -165,6 +178,9 @@ export const SessionModal: React.FC<SessionModalProps> = ({
   );
   const [serialPorts, setSerialPorts] = useState<string[]>([]);
   const [node, setNode] = useState<string | null>(initial?.node ?? null);
+  // A saved SSH session to go through: replaces the node, jump host and proxy.
+  const [via, setVia] = useState(initial?.via ?? "");
+  const viaOn = takesVia(protocol, protocol === "database" ? dbCfg.engine : undefined) && via ? via : "";
 
   useEffect(() => {
     if (protocol !== "serial") return;
@@ -237,7 +253,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
             {login.credentialId ? null : authType === "password" ? (
               <label className="field">
                 <span>{t("sessionModal.pwdLabel")}</span>
-                <input type="password" className="text-input" value={password} onChange={(e) => setPassword(e.target.value)} />
+                <PasswordInput value={password} onChange={setPassword} />
               </label>
             ) : (
               <div className="form-grid-2">
@@ -263,7 +279,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                 </label>
                 <label className="field">
                   <span>{t("sessionModal.passphrase")}</span>
-                  <input type="password" className="text-input" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} />
+                  <PasswordInput value={passphrase} onChange={setPassphrase} />
                 </label>
               </div>
             )}
@@ -276,6 +292,15 @@ export const SessionModal: React.FC<SessionModalProps> = ({
       if (forJump) setJumpKeyPath(picked);
       else setPrivateKeyPath(picked);
     }
+  };
+
+  /** Going through a saved SSH session clears the other routes (they are exclusive). */
+  const pickVia = (id: string) => {
+    setVia(id);
+    if (!id) return;
+    setNode(null);
+    setJumpEnabled(false);
+    setDbProxy((p) => ({ ...p, kind: "none" }));
   };
 
   const fallbackLabel = (): string =>
@@ -295,13 +320,15 @@ export const SessionModal: React.FC<SessionModalProps> = ({
       ? filesTargetSummary({ host, port, username: login.username, files: filesCfg })
       : isDb
       ? dbFallbackLabel({ host, port, username: login.username, db: dbCfg })
+      : isApi
+      ? "API"
       : isDesktop
       ? `${protocol.toUpperCase()} ${host}${port && port !== DEFAULT_PORTS[protocol] ? `:${port}` : ""}`
       : protocol.toUpperCase();
 
   const buildResult = (): SessionConfig => {
     const jumpCfg: JumpHostConfig | null =
-      (protocol === "ssh" || isDesktop || isFiles || (isDb && dbCfg.engine !== "sqlite")) && jumpEnabled && jumpHost.trim()
+      (protocol === "ssh" || isDesktop || isFiles || (isDb && dbCfg.engine !== "sqlite")) && !viaOn && jumpEnabled && jumpHost.trim()
         ? {
             enabled: true,
             host: jumpHost.trim(),
@@ -316,13 +343,14 @@ export const SessionModal: React.FC<SessionModalProps> = ({
         : null;
 
     return {
-      id: initial?.id ?? newId,
+      id: sessionId,
       label: label.trim() || fallbackLabel(),
       group: group.trim(),
       icon,
+      notes: notes.trim() ? notes.trimEnd() : undefined,
       protocol,
       host: host.trim(),
-      port: protocol === "serial" || (protocol === "adb" && adbCfg.connect !== "wlan") || (isDb && dbCfg.engine === "sqlite") ? 0 : protocol === "adb" ? Number(port) || 5555 : isDb ? Number(port) || dbDefaultPort(dbCfg.engine, dbCfg.variant) : isFiles ? Number(port) || filesDefaultPort(filesCfg) : Number(port) || DEFAULT_PORTS[protocol] || 0,
+      port: protocol === "serial" || isApi || (protocol === "adb" && adbCfg.connect !== "wlan") || (isDb && dbCfg.engine === "sqlite") ? 0 : protocol === "adb" ? Number(port) || 5555 : isDb ? Number(port) || dbDefaultPort(dbCfg.engine, dbCfg.variant) : isFiles ? Number(port) || filesDefaultPort(filesCfg) : Number(port) || DEFAULT_PORTS[protocol] || 0,
       username: login.username.trim(),
       authType: sshLike ? login.authType : isFiles ? "password" : "none",
       // A credential replaces the session's own secrets.
@@ -334,6 +362,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
       term: term.trim() || "xterm-256color",
       keepAliveSecs: Number(keepAliveSecs) || 0,
       startupCommand: startupCommand.trim() || undefined,
+      sftpCommand: (protocol === "ssh" || (isFiles && filesCfg.backend === "sftp")) && sftpCommand.trim() ? sftpCommand.trim() : undefined,
       env: ENV_PROTOCOLS.includes(protocol) && parsedEnv.vars.length ? parsedEnv.vars : undefined,
       workingDir: workingDir.trim() || undefined,
       shellCommand: shellCommand.trim() || undefined,
@@ -346,14 +375,15 @@ export const SessionModal: React.FC<SessionModalProps> = ({
       desktop: isDesktop ? { ...desktop, domain: protocol === "rdp" ? desktop.domain.trim() : "" } : null,
       adb: protocol === "adb" ? { ...adbCfg, serial: adbCfg.connect === "wlan" ? "" : adbCfg.serial } : null,
       // Only SSH / Telnet / TCP go through a node; other sessions keep no `node` field.
-      node: protocolUsesNode(protocol, protocol === "database" ? dbCfg.engine : undefined) && node ? node : undefined,
+      node: protocolUsesNode(protocol, protocol === "database" ? dbCfg.engine : undefined) && node && !viaOn ? node : undefined,
+      via: viaOn || undefined,
       db: isDb ? dbCfg : null,
       files: isFiles ? { ...filesCfg, path: filesCfg.path.trim(), basePath: filesCfg.basePath.trim(), region: filesCfg.region.trim(), bucket: filesCfg.bucket.trim() } : null,
       ...(isFiles
         ? {
             privateKeyPath: sshLike && !login.credentialId && login.authType === "privatekey" ? privateKeyPath.trim() || undefined : undefined,
             passphrase: sshLike && !login.credentialId && login.authType === "privatekey" ? passphrase || undefined : undefined,
-            proxy: dbProxy.kind !== "none" && dbProxy.kind !== "command" && dbProxy.host.trim() ? { ...dbProxy, command: null } : null,
+            proxy: !viaOn && dbProxy.kind !== "none" && dbProxy.kind !== "command" && dbProxy.host.trim() ? { ...dbProxy, command: null } : null,
             tunnels: [],
             x11: null,
             skipHostKeyCheck: false,
@@ -363,10 +393,30 @@ export const SessionModal: React.FC<SessionModalProps> = ({
             charset: filesCfg.backend === "ftp" || filesCfg.backend === "ftps" ? advanced.charset : "",
           }
         : {}),
+      api: isApi ? (apiCfg.folder?.trim() ? { folder: apiCfg.folder.trim() } : {}) : null,
+      ...(isApi
+        ? {
+            host: "",
+            username: "",
+            password: undefined,
+            privateKeyPath: undefined,
+            passphrase: undefined,
+            credentialId: undefined,
+            proxy: null,
+            tunnels: [],
+            x11: null,
+            env: undefined,
+            startupCommand: undefined,
+            antiIdleSecs: undefined,
+            antiIdleString: undefined,
+            autoLog: false,
+            onekeys: undefined,
+          }
+        : {}),
       ...(isDb
         ? {
             host: dbCfg.engine === "sqlite" ? "" : host.trim(),
-            proxy: dbCfg.engine !== "sqlite" && dbProxy.kind !== "none" && dbProxy.kind !== "command" && dbProxy.host.trim() ? { ...dbProxy, command: null } : null,
+            proxy: !viaOn && dbCfg.engine !== "sqlite" && dbProxy.kind !== "none" && dbProxy.kind !== "command" && dbProxy.host.trim() ? { ...dbProxy, command: null } : null,
             tunnels: [],
             x11: null,
           }
@@ -384,13 +434,33 @@ export const SessionModal: React.FC<SessionModalProps> = ({
     if (!saving) onClose();
   }, !credentialsOpen);
 
-  const applyToPane = async (saveProfile: boolean) => {
-    if (!pane || saving) return;
-    setSaving(true);
+  const submit = async (mode?: string) => {
+    if (saving) return;
+    const result = buildResult();
     setError("");
     try {
-      await pane.onApply(buildResult(), saveProfile, rememberPassword);
-      onClose();
+      if (isApi) {
+        const folder = result.api?.folder;
+        if (folder) {
+          const owner = apiFolderOwner(sessions, result.id, folder);
+          if (owner) {
+            setError(t("api.session.folderInUse", { name: owner.label }));
+            return;
+          }
+          if (isTauriRuntime() && (isNew || folder !== initial?.api?.folder)) {
+            setSaving(true);
+            await apiBackend.prepareFolder(result.id, result.label, folder);
+          }
+        } else if (mode === "only" || (pane && !pane.isSaved && mode === "apply")) {
+          result.api = { drafts: true, pane: initial?.api?.pane };
+        }
+      }
+      if (pane) {
+        setSaving(true);
+        await pane.onApply(result, mode === "save", rememberPassword);
+        onClose();
+      } else if (mode === "only" && onConnect) onConnect(result);
+      else onSave(result, mode === "1");
     } catch (reason) {
       setError(String(reason));
       setSaving(false);
@@ -400,7 +470,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
   // Options most sessions never touch stay folded, unless this session uses them.
   const [moreOpen, setMoreOpen] = useState(
     () =>
-      Boolean(initial?.jumpHost?.enabled || initial?.startupCommand || initial?.env?.length || initial?.autoLog || initial?.antiIdleSecs) ||
+      Boolean(initial?.jumpHost?.enabled || initial?.startupCommand || initial?.sftpCommand || initial?.env?.length || initial?.autoLog || initial?.antiIdleSecs) ||
       (initial?.term ?? "xterm-256color") !== "xterm-256color"
   );
 
@@ -454,10 +524,44 @@ export const SessionModal: React.FC<SessionModalProps> = ({
       <ProtocolBadge protocol={k.protocol} size={16} />
     );
 
+  // The API editor scrolls its fields independently of the actions. Form ownership
+  // keeps native validation and the clicked submitter working outside the scroll area.
+  const footer = (
+    <div className="modal-footer">
+      <button type="button" className="btn-ghost" onClick={requestClose} disabled={saving}>
+        {t("sessionModal.cancel")}
+      </button>
+      {pane ? (
+        <>
+          <button type="submit" form={formId} className="btn-secondary" data-connect="apply" disabled={saving}>
+            {t("sessionForm.applyToTab")}
+          </button>
+          <button type="submit" form={formId} className="btn-primary" data-connect="save" disabled={saving}>
+            {t(pane.isSaved ? "sessionForm.updateProfile" : "sessionForm.saveProfile")}
+          </button>
+        </>
+      ) : (
+        <>
+          {onConnect && (!initial || isNew) && (
+            <button type="submit" form={formId} className="btn-secondary" data-connect="only" disabled={saving}>
+              {t(isApi && apiCfg.folder === undefined ? "api.session.quick" : "sessionModal.connectOnly")}
+            </button>
+          )}
+          <button type="submit" form={formId} className="btn-secondary" disabled={saving}>
+            {t("sessionModal.saveOnly")}
+          </button>
+          <button type="submit" form={formId} className="btn-primary" data-connect="1" disabled={saving}>
+            {t("sessionModal.saveAndConnect")}
+          </button>
+        </>
+      )}
+    </div>
+  );
+
   return (
     <>
     <div className="modal-backdrop" onMouseDown={saving ? undefined : requestClose}>
-      <div className="modal-panel modal-lg session-form" role="dialog" aria-modal="true" onMouseDown={(e) => e.stopPropagation()}>
+      <div className={`modal-panel modal-lg session-form ${isApi ? "api-session-modal" : ""}`} role="dialog" aria-modal="true" onMouseDown={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h3>
             {pane
@@ -473,14 +577,12 @@ export const SessionModal: React.FC<SessionModalProps> = ({
         {prompt}
 
         <form
+          id={formId}
           className="modal-body"
           onSubmit={(e) => {
             e.preventDefault();
             const submitter = (e.nativeEvent as SubmitEvent).submitter as HTMLElement | null;
-            const mode = submitter?.dataset.connect;
-            if (pane) void applyToPane(mode === "save");
-            else if (mode === "only" && onConnect) onConnect(buildResult());
-            else onSave(buildResult(), mode === "1");
+            void submit(submitter?.dataset.connect);
           }}
         >
           <div className="proto-categories seg-tabs" role="tablist" aria-label={t("sessionModal.protocol")}>
@@ -500,32 +602,41 @@ export const SessionModal: React.FC<SessionModalProps> = ({
               </button>
             ))}
           </div>
-          <div className="proto-picker" role="radiogroup" aria-label={t(`sessionForm.category.${category}`)}>
-            {kindsOf(category).map((k) => {
-              const key = kindKey(k);
-              // An open tab keeps its protocol; a database or file tab may still switch engine / protocol.
-              const fixed = Boolean(pane) && k.protocol !== protocol;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  role="radio"
-                  aria-checked={selectedKey === key}
-                  disabled={fixed}
-                  title={fixed ? t("sessionForm.protocolFixed") : undefined}
-                  className={`proto-tile ${selectedKey === key ? "active" : ""}`}
-                  onClick={() => pickKind(k)}
-                >
-                  {kindIcon(k)}
-                  <span>{kindLabel(k)}</span>
-                </button>
-              );
-            })}
-          </div>
+          {!isApi && (
+            <div className="proto-picker" role="radiogroup" aria-label={t(`sessionForm.category.${category}`)}>
+              {kindsOf(category).map((k) => {
+                const key = kindKey(k);
+                // An open tab keeps its protocol; a database or file tab may still switch engine / protocol.
+                const fixed = Boolean(pane) && k.protocol !== protocol;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    role="radio"
+                    aria-checked={selectedKey === key}
+                    disabled={fixed}
+                    title={fixed ? t("sessionForm.protocolFixed") : undefined}
+                    className={`proto-tile ${selectedKey === key ? "active" : ""}`}
+                    onClick={() => pickKind(k)}
+                  >
+                    {kindIcon(k)}
+                    <span>{kindLabel(k)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
-          <section className="form-section">
+          <section className={`form-section ${isApi ? "api-session-connection" : ""}`}>
             <h4>{t("sessionForm.connection")}</h4>
-            <NodePicker protocol={protocol} dbEngine={isDb ? dbCfg.engine : undefined} value={node} onChange={setNode} />
+            {takesVia(protocol, isDb ? dbCfg.engine : undefined) ? (
+              <div className="form-grid-2">
+                <NodePicker protocol={protocol} dbEngine={isDb ? dbCfg.engine : undefined} value={node} onChange={setNode} disabledReason={viaOn ? t("via.nodeOff") : undefined} />
+                <ViaSessionPicker sessions={sessions} value={via} onChange={pickVia} />
+              </div>
+            ) : (
+              <NodePicker protocol={protocol} dbEngine={isDb ? dbCfg.engine : undefined} value={node} onChange={setNode} />
+            )}
             {isFiles && (
               <FilesSessionFields
                 cfg={filesCfg}
@@ -554,7 +665,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                       {!login.credentialId && (
                         <label className="field">
                           <span>{filesCfg.backend === "s3" ? t("files.form.secretKey") : t("sessionModal.pwdLabel")}</span>
-                          <input type="password" className="text-input" value={password} onChange={(e) => setPassword(e.target.value)} />
+                          <PasswordInput value={password} onChange={setPassword} />
                         </label>
                       )}
                     </div>
@@ -591,6 +702,8 @@ export const SessionModal: React.FC<SessionModalProps> = ({
               </div>
             )}
 
+            {isApi && <ApiSessionFields sessionId={sessionId} cfg={apiCfg} onCfg={(cfg) => { setError(""); setApiCfg(cfg); }} label={label} />}
+
             {isDb && (
               <DbSessionFields
                 cfg={dbCfg}
@@ -625,7 +738,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                         {!login.credentialId && (
                           <label className="field">
                             <span>{t("sessionModal.pwdLabel")}</span>
-                            <input type="password" className="text-input" value={password} onChange={(e) => setPassword(e.target.value)} />
+                            <PasswordInput value={password} onChange={setPassword} />
                           </label>
                         )}
                       </div>
@@ -710,7 +823,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                   {!login.credentialId && (
                     <label className="field">
                       <span>{t("sessionModal.telnetPwdLabel")}</span>
-                      <input type="password" className="text-input" value={password} onChange={(e) => setPassword(e.target.value)} />
+                      <PasswordInput value={password} onChange={setPassword} />
                     </label>
                   )}
                 </div>
@@ -747,7 +860,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                   {!login.credentialId && (
                     <label className="field">
                       <span>{t("sessionModal.pwdLabel")}</span>
-                      <input type="password" className="text-input" value={password} onChange={(e) => setPassword(e.target.value)} />
+                      <PasswordInput value={password} onChange={setPassword} />
                     </label>
                   )}
                 </div>
@@ -908,7 +1021,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
             )}
           </section>
 
-          <section className="form-section">
+          <section className={`form-section ${isApi ? "api-session-meta" : ""}`}>
             <h4>{t("sessionForm.nameAndGroup")}</h4>
             <div className="form-grid-2">
               <label className="field" htmlFor={labelInputId}>
@@ -939,8 +1052,19 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                 />
               </label>
             </div>
+            <label className="field">
+              <span>{t("sessionForm.notes")}</span>
+              <textarea
+                className="text-input"
+                rows={3}
+                placeholder={t(isApi ? "api.session.notes" : "sessionForm.notesPlaceholder")}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+              />
+            </label>
           </section>
 
+          {!isApi && (
           <section className={`form-section form-more ${moreOpen ? "open" : ""}`}>
             <button type="button" className="form-more-toggle" aria-expanded={moreOpen} onClick={() => setMoreOpen((v) => !v)}>
               <ChevronRight size={14} />
@@ -1016,14 +1140,29 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                   </div>
                 )}
 
-                {((isDb && dbCfg.engine !== "sqlite") || isFiles) && <DbProxyFields proxy={dbProxy} onChange={setDbProxy} />}
+                {viaOn && <p className="adv-hint">{t("via.othersOff")}</p>}
+                {((isDb && dbCfg.engine !== "sqlite") || isFiles) && !viaOn && <DbProxyFields proxy={dbProxy} onChange={setDbProxy} />}
                 {isFiles && (filesCfg.backend === "ftp" || filesCfg.backend === "ftps") && (
                   <div className="form-grid-2">
                     <FilesCharsetField value={advanced.charset} onChange={(charset) => setAdvanced({ ...advanced, charset })} />
                   </div>
                 )}
+                {isFiles && filesCfg.backend === "sftp" && (
+                  <label className="field">
+                    <span>{t("sessionModal.sftpCmd")}</span>
+                    <input
+                      type="text"
+                      className="text-input"
+                      spellCheck={false}
+                      placeholder="sudo /usr/lib/openssh/sftp-server"
+                      value={sftpCommand}
+                      onChange={(e) => setSftpCommand(e.target.value)}
+                    />
+                    <p className="adv-hint field-hint-inline">{t("sessionModal.sftpCmdTip")}</p>
+                  </label>
+                )}
 
-                {(protocol === "ssh" || isDesktop || isFiles || (isDb && dbCfg.engine !== "sqlite")) && (
+                {(protocol === "ssh" || isDesktop || isFiles || (isDb && dbCfg.engine !== "sqlite")) && !viaOn && (
                   <div className="JumpBox">
                     <label className="checkbox-row">
                       <input type="checkbox" checked={jumpEnabled} onChange={(e) => setJumpEnabled(e.target.checked)} />
@@ -1064,7 +1203,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                         {jumpLogin.credentialId ? null : jumpAuth === "password" ? (
                           <label className="field">
                             <span>{t("sessionModal.jumpPwd")}</span>
-                            <input type="password" className="text-input" value={jumpPassword} onChange={(e) => setJumpPassword(e.target.value)} />
+                            <PasswordInput value={jumpPassword} onChange={setJumpPassword} />
                           </label>
                         ) : (
                           <label className="field">
@@ -1116,6 +1255,20 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                       onChange={(e) => setStartupCommand(e.target.value)}
                     />
                   </label>
+                  {protocol === "ssh" && (
+                    <label className="field">
+                      <span>{t("sessionModal.sftpCmd")}</span>
+                      <input
+                        type="text"
+                        className="text-input"
+                        spellCheck={false}
+                        placeholder="sudo /usr/lib/openssh/sftp-server"
+                        value={sftpCommand}
+                        onChange={(e) => setSftpCommand(e.target.value)}
+                      />
+                      <p className="adv-hint field-hint-inline">{t("sessionModal.sftpCmdTip")}</p>
+                    </label>
+                  )}
                 </div>
 
                 {ENV_PROTOCOLS.includes(protocol) && (
@@ -1173,7 +1326,9 @@ export const SessionModal: React.FC<SessionModalProps> = ({
               </div>
             )}
           </section>
+          )}
 
+          {!pane && error && <p className="form-error" role="alert">{error}</p>}
           {pane ? (
             <>
               <p className="adv-hint">{t("sessionForm.reconnectHint")}</p>
@@ -1184,37 +1339,11 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                 </label>
               )}
               {error && <p role="alert">{t("storageLoc.failed", { error })}</p>}
-              <div className="modal-footer">
-                <button type="button" className="btn-ghost" onClick={requestClose} disabled={saving}>
-                  {t("sessionModal.cancel")}
-                </button>
-                <button type="submit" className="btn-secondary" data-connect="apply" disabled={saving}>
-                  {t("sessionForm.applyToTab")}
-                </button>
-                <button type="submit" className="btn-primary" data-connect="save" disabled={saving}>
-                  {t(pane.isSaved ? "sessionForm.updateProfile" : "sessionForm.saveProfile")}
-                </button>
-              </div>
             </>
-          ) : (
-          <div className="modal-footer">
-            <button type="button" className="btn-ghost" onClick={requestClose}>
-              {t("sessionModal.cancel")}
-            </button>
-            {onConnect && (!initial || isNew) && (
-              <button type="submit" className="btn-secondary" data-connect="only">
-                {t("sessionModal.connectOnly")}
-              </button>
-            )}
-            <button type="submit" className="btn-secondary">
-              {t("sessionModal.saveOnly")}
-            </button>
-            <button type="submit" className="btn-primary" data-connect="1">
-              {t("sessionModal.saveAndConnect")}
-            </button>
-          </div>
-          )}
+          ) : null}
+          {!isApi && footer}
         </form>
+        {isApi && footer}
       </div>
     </div>
     {/* A sibling, not a child: its form and backdrop must not act on this one. */}

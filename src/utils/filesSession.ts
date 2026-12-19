@@ -92,6 +92,8 @@ export function browserCaps(mode: string): BrowserCaps {
       return { chmod: true, symlink: true, editLocal: false, renameCopies: false, unixMeta: true };
     case "adb":
       return { chmod: true, symlink: true, editLocal: true, renameCopies: false, unixMeta: true };
+    case "node_read":
+      return { chmod: false, symlink: false, editLocal: false, renameCopies: false, unixMeta: false };
     case "ftp":
       return { chmod: true, symlink: false, editLocal: true, renameCopies: false, unixMeta: true };
     case "s3":

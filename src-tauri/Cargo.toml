@@ -7,7 +7,7 @@ resolver = "2"
 
 [package]
 name = "nexterm"
-version = "0.4.4"
+version = "0.6.0"
 license = "MIT OR Apache-2.0"
 description = "Nexterm - Modern SSH & Local Terminal Client"
 authors = ["Nexterm Contributors"]
@@ -22,6 +22,8 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 nexterm-core = { path = "crates/nexterm-core" }
+nexterm-api = { path = "crates/nexterm-api" }
+url = "2"
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
@@ -43,7 +45,7 @@ dirs = "5"
 chrono = { version = "0.4", features = ["serde"] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-clipboard-manager = "2"
-windows-sys = { version = "0.52", features = ["Win32_Globalization", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Registry", "Win32_System_LibraryLoader", "Win32_UI_Shell", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_System_Threading", "Win32_System_Com", "Win32_NetworkManagement_Dns"] }
+windows-sys = { version = "0.52", features = ["Win32_Globalization", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Registry", "Win32_System_LibraryLoader", "Win32_UI_Shell", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_System_Threading", "Win32_System_Com", "Win32_NetworkManagement_Dns", "Win32_System_Console"] }
 windows = { version = "0.62", features = ["UI_Notifications", "Data_Xml_Dom", "Foundation"] }
 tauri-plugin-window-state = "2"
 ring = "0.17"
@@ -95,6 +97,10 @@ mongodb = { version = "3.10", default-features = false, features = ["rustls-tls"
 # 0.11.0 acknowledges only the training payload, not the packet size. Strict
 # servers then withhold audio. Drop these overrides once #2294 is released.
 # Patched from vnc-rs 0.6.1: adds Extended Clipboard (UTF-8) and fixes Latin-1 decoding.
+# QuickJS (nexterm-api scripts) is C built by `cc`; some MSVC setups reject /Z7 for it (D8050).
+[profile.dev.package.rquickjs-sys]
+debug = false
+
 [patch.crates-io]
 ironrdp-rdpsnd = { git = "https://github.com/Devolutions/IronRDP", rev = "f86e3c49f349127b7e7f3c737ca10de49cc20f8d" }
 vnc-rs = { path = "vendor/vnc-rs" }

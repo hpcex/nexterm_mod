@@ -142,6 +142,7 @@ pub fn save_entries(base: &Path, list: &[NodeEntry]) -> Result<()> {
 }
 
 struct Link {
+    identity: [u8; 32],
     mux: Mux,
     hello: Hello,
     streams: AtomicUsize,
@@ -267,7 +268,7 @@ impl NodeManager {
     /// Install a new link for `id`, replacing (not closing) an older one: streams on the old
     /// link keep it until they end.
     fn install(self: &Arc<Self>, id: &str, c: client::Connected) -> Arc<Link> {
-        let link = Arc::new(Link { mux: c.mux, hello: c.hello, streams: AtomicUsize::new(0), generation: AtomicU64::new(0) });
+        let link = Arc::new(Link { identity: c.identity_pub, mux: c.mux, hello: c.hello, streams: AtomicUsize::new(0), generation: AtomicU64::new(0) });
         let old = self.links.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string(), link.clone());
         if let Some(old) = old {
             if old.streams.load(Ordering::SeqCst) == 0 {
@@ -595,7 +596,7 @@ impl NodeManager {
         let (mut stream, ok) = opened.map_err(|e| anyhow!("经节点 {} 连接 {} 失败：{}", id.display(), what, e))?;
         let ctrl = stream.ctrl();
         let ctrl_rx = stream.take_ctrl_rx();
-        Ok(NodeOpened { stream: Box::new(GuardedStream { inner: stream, _guard: guard }), ctrl, ctrl_rx, info: ok.info })
+        Ok(NodeOpened { link, stream: Box::new(GuardedStream { inner: stream, _guard: guard }), ctrl, ctrl_rx, info: ok.info })
     }
 
     /// Calls an RPC of the node (`serial.list`, `shell.list`, `adb.pair`, ...).
@@ -726,11 +727,19 @@ pub async fn dial_tcp(
 
 /// A stream opened on a node, with its control side (resize / exit code for pseudo terminals).
 pub struct NodeOpened {
+    link: Arc<Link>,
     pub stream: BoxedStream,
     pub ctrl: nexterm_core::node::stream::CtrlSender,
     pub ctrl_rx: Option<tokio::sync::mpsc::UnboundedReceiver<nexterm_core::node::proto::Ctrl>>,
     /// The node's OPEN_OK info.
     pub info: serde_json::Value,
+}
+
+impl NodeOpened {
+    /// Bind to this exact authenticated connection, even if a new link has replaced it.
+    pub fn bind_files(&self, slot: &crate::files::node::Slot) -> Option<Arc<()>> {
+        crate::files::node::bind(slot, self.link.mux.clone(), &self.link.hello, self.link.identity)
+    }
 }
 
 /// The manager, or why a session through `node` cannot be made.

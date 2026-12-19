@@ -439,6 +439,15 @@ impl SessionLog {
         self.write_lines(out);
     }
 
+    /// Output of the session: raw logs get `received` (the bytes as they came in, in the
+    /// session's charset), transcripts `text` (UTF-8 as shown, or hex dump rows).
+    pub fn write_output(&mut self, received: &[u8], text: &[u8]) {
+        let data = if self.is_raw() { received } else { text };
+        if !data.is_empty() {
+            self.write(data);
+        }
+    }
+
     /// Bytes of a running ZModem / XMODEM / YMODEM transfer: only raw logs with
     /// `binary_payload` keep them, everything else leaves them out.
     pub fn write_transfer(&mut self, data: &[u8]) {
@@ -653,9 +662,17 @@ mod tests {
         without.write(b"rz\r\n");
         without.write_transfer(b"**\x18B00");
         assert_eq!(fs::read(without.path()).unwrap(), b"rz\r\n");
-        let mut with = SessionLog::create(&dir, "b.log", LogOptions { binary_payload: true, ..raw }).unwrap();
+        let mut with = SessionLog::create(&dir, "b.log", LogOptions { binary_payload: true, ..raw.clone() }).unwrap();
         with.write_transfer(b"**\x18B00");
         assert_eq!(fs::read(with.path()).unwrap(), b"**\x18B00");
+        let mut bin = SessionLog::create(&dir, "bin.log", raw).unwrap();
+        bin.write_output(b"\x00\xff\x80", b"00000000  00 FF 80  ...\r\n");
+        assert_eq!(fs::read(bin.path()).unwrap(), b"\x00\xff\x80");
+        let mut text = SessionLog::create(&dir, "bt.log", plain()).unwrap();
+        text.resize(40, 2);
+        text.write_output(b"\x00", b"00000000  00  .\r\n");
+        drop(text);
+        assert_eq!(fs::read_to_string(dir.join("bt.log")).unwrap(), "00000000  00  .\n");
         assert_eq!(Rotation::parse("", 5), Rotation::Size);
         assert_eq!(Rotation::parse("hourly", 0), Rotation::Hourly);
         let _ = fs::remove_dir_all(dir);

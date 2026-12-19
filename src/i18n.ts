@@ -8,6 +8,21 @@ import { credentialResources } from "./i18n.credentials";
 import { onekeyResources } from "./i18n.onekey";
 import { nodeResources } from "./i18n.nodes";
 import { filesResources } from "./i18n.files";
+import { hubResources } from "./i18n.agentHub";
+import { batchResources } from "./i18n.batch";
+import { sftpSyncResources } from "./i18n.sftpSync";
+import { viaResources } from "./i18n.via";
+import { apiResources } from "./i18n.api";
+import { apiStreamResources } from "./i18n.apiStreams";
+import { apiRunnerResources } from "./i18n.apiRunner";
+import { apiSecurityResources } from "./i18n.apiSecurity";
+import { apiMoreResources } from "./i18n.apiMore";
+import { apiViewResources } from "./i18n.apiView";
+import { linkResources } from "./i18n.link";
+import { apiLinkResources } from "./i18n.apiLinks";
+import { apiUxResources } from "./i18n.apiUx";
+import { apiProxyResources } from "./i18n.apiProxy";
+import { apiPerfResources } from "./i18n.apiPerf";
 
 export const resources = {
   "zh-CN": {
@@ -188,7 +203,7 @@ export const resources = {
       toolbarEdit: {
         "hint": "勾选要在顶部工具栏显示的按钮。也可以在工具栏上右键打开这里。",
         "reset": "恢复默认工具栏",
-        "item": {"sidebar":"会话侧边栏","newSession":"新建会话","reconnect":"重新连接","disconnect":"断开连接","quickConnect":"快速连接地址栏","splitRight":"向右分屏","splitDown":"向下分屏","sync":"同步输入","quickBar":"快捷命令栏","alwaysOnTop":"窗口置顶","opacity":"窗口透明度","theme":"配色主题","settings":"偏好设置","focusMode":"专注模式"},
+        "item": {"sidebar":"左侧栏","rightSidebar":"右侧栏","newSession":"新建会话","reconnect":"重新连接","disconnect":"断开连接","quickConnect":"快速连接地址栏","splitRight":"向右分屏","splitDown":"向下分屏","sync":"同步输入","quickBar":"快捷命令栏","alwaysOnTop":"窗口置顶","opacity":"窗口透明度","theme":"配色主题","settings":"偏好设置","focusMode":"专注模式"},
       },
       keys: {
         "search": "搜索命令或快捷键...",
@@ -199,13 +214,28 @@ export const resources = {
         "reset": "恢复默认：{{key}}",
         "group": {"view":"视图","terminal":"终端","tab":"标签页","split":"分栏","window":"窗口"},
       },
+      dock: {
+        drag: "拖到面板上沿或下沿新建分组，拖到中间合并",
+        groupUp: "整组上移", groupDown: "整组下移",
+        left: "左侧栏", right: "右侧栏", move: "移至{{side}}", hideGroup: "隐藏{{title}}",
+        maximize: "在侧栏内最大化", restore: "还原分组布局", doubleClick: "{{title}} · 双击{{action}}",
+        above: "移到上方新组", below: "移到下方新组", join: "并入「{{title}}」组",
+        up: "在组内上移", down: "在组内下移", hide: "隐藏面板图标", manage: "自定义活动栏",
+        pin: "无设备时也显示", options: "分组与位置", width: "拖动调整侧栏宽度，双击恢复默认宽度",
+        height: "拖动调整分组高度，双击均分", before: "上方新组", after: "下方新组",
+        inside: "加入此组", busy: "运行中", warn: "资源预警", crit: "资源告警", recording: "录制中",
+      },
       actions: {
-        "view.toggleSidebar": "显示/隐藏会话侧边栏",
+        "view.toggleLeftSidebar": "显示/隐藏左侧栏",
+        "view.toggleRightSidebar": "显示/隐藏右侧栏",
+        "view.resetSidebars": "恢复默认侧栏布局",
+        "view.toggleSidebar": "显示/隐藏会话面板",
         "view.toggleQuickBar": "显示/隐藏快捷命令栏",
         "view.focusMode": "专注模式",
         "view.sessionManager": "打开会话管理器",
         "view.settings": "偏好设置",
         "view.portForward": "端口转发面板",
+        "view.agentHistory": "搜索 Agent 会话",
         "terminal.copy": "复制",
         "terminal.paste": "粘贴",
         "terminal.find": "查找",
@@ -245,7 +275,6 @@ export const resources = {
         "portForward": "端口转发",
         "alwaysOnTop": "窗口置顶",
         "opacity": "窗口透明度",
-        toggleSidebar: "显示/隐藏会话侧边栏",
         newSession: "新建 SSH / 本地终端会话",
         reconnect: "重新连接当前窗格",
         disconnect: "断开当前窗格连接",
@@ -271,11 +300,12 @@ export const resources = {
       sidebar: {
         title: "会话管理",
         newBtn: "新建",
-        searchPlaceholder: "搜索名称、IP、分组...",
+        searchPlaceholder: "搜索名称、IP、分组、备注...",
         empty: "未找到匹配的会话",
         doubleClickHint: "双击打开连接，或拖到终端区域（拖到边缘即分屏）",
         connectTab: "在新标签页打开",
         openSplit: "在右侧分屏打开",
+        openSftp: "打开 SFTP 文件标签页",
         edit: "编辑会话",
         duplicate: "复制会话",
         delete: "删除会话",
@@ -486,6 +516,8 @@ export const resources = {
         keepAlive: "心跳保活间隔 (秒)",
         startupCmd: "连接后自动执行命令 (选填)",
         startupPlaceholder: "登录成功后自动运行的命令",
+        sftpCmd: "SFTP 服务命令 (选填)",
+        sftpCmdTip: "留空用 sftp 子系统。填写后改用该命令提供 SFTP（如以 root 浏览），sudo 需免密。",
         envVars: "环境变量 (选填，每行一个 NAME=value)",
         envTip: "通过 Shell 集成在登录后注入 (bash / zsh / fish)，值按原样设置，不展开 $VAR。需要开启 Shell 集成。",
         envInvalid: "第 {{lines}} 行不是 NAME=value 格式 (变量名只能含字母、数字、下划线，且不以数字开头)，将被忽略",
@@ -868,7 +900,7 @@ export const resources = {
       toolbarEdit: {
         "hint": "Choose which buttons the toolbar shows. Right-click the toolbar to get here.",
         "reset": "Reset Toolbar",
-        "item": {"sidebar":"Session Sidebar","newSession":"New Session","reconnect":"Reconnect","disconnect":"Disconnect","quickConnect":"Quick Connect Bar","splitRight":"Split Right","splitDown":"Split Down","sync":"Sync Input","quickBar":"QuickBar","alwaysOnTop":"Always on Top","opacity":"Window Opacity","theme":"Color Theme","settings":"Preferences","focusMode":"Focus Mode"},
+        "item": {"sidebar":"Left sidebar","rightSidebar":"Right sidebar","newSession":"New Session","reconnect":"Reconnect","disconnect":"Disconnect","quickConnect":"Quick Connect Bar","splitRight":"Split Right","splitDown":"Split Down","sync":"Sync Input","quickBar":"QuickBar","alwaysOnTop":"Always on Top","opacity":"Window Opacity","theme":"Color Theme","settings":"Preferences","focusMode":"Focus Mode"},
       },
       keys: {
         "search": "Filter commands or keys...",
@@ -879,13 +911,28 @@ export const resources = {
         "reset": "Reset to {{key}}",
         "group": {"view":"View","terminal":"Terminal","tab":"Tabs","split":"Groups","window":"Window"},
       },
+      dock: {
+        drag: "Drop at the top or bottom to split, or in the center to stack",
+        groupUp: "Move group up", groupDown: "Move group down",
+        left: "Left sidebar", right: "Right sidebar", move: "Move to {{side}}", hideGroup: "Hide {{title}}",
+        maximize: "Maximize in sidebar", restore: "Restore groups", doubleClick: "{{title}} · Double-click to {{action}}",
+        above: "New group above", below: "New group below", join: "Move into {{title}} group",
+        up: "Move up in group", down: "Move down in group", hide: "Hide panel icon", manage: "Customize activity bar",
+        pin: "Show without a connected device", options: "Group and position", width: "Drag to resize sidebar, double-click to reset",
+        height: "Drag to resize groups, double-click to equalize", before: "New group above", after: "New group below",
+        inside: "Add to group", busy: "Running", warn: "Resource warning", crit: "Resource alert", recording: "Recording",
+      },
       actions: {
-        "view.toggleSidebar": "Toggle Session Sidebar",
+        "view.toggleLeftSidebar": "Toggle left sidebar",
+        "view.toggleRightSidebar": "Toggle right sidebar",
+        "view.resetSidebars": "Reset sidebar layout",
+        "view.toggleSidebar": "Toggle sessions panel",
         "view.toggleQuickBar": "Toggle QuickBar",
         "view.focusMode": "Focus Mode",
         "view.sessionManager": "Session Manager",
         "view.settings": "Preferences",
         "view.portForward": "Port Forwarding Panel",
+        "view.agentHistory": "Search Agent conversations",
         "terminal.copy": "Copy",
         "terminal.paste": "Paste",
         "terminal.find": "Find",
@@ -925,7 +972,6 @@ export const resources = {
         "portForward": "Port Forwarding",
         "alwaysOnTop": "Always on Top",
         "opacity": "Window Opacity",
-        toggleSidebar: "Toggle Session Sidebar",
         newSession: "New SSH / Local Session",
         reconnect: "Reconnect Active Pane",
         disconnect: "Disconnect Active Pane",
@@ -956,6 +1002,7 @@ export const resources = {
         doubleClickHint: "Double-click to connect, or drag onto the terminals (an edge splits)",
         connectTab: "Connect in New Tab",
         openSplit: "Open in Split Pane",
+        openSftp: "Open SFTP in New Tab",
         edit: "Edit Session",
         duplicate: "Duplicate Session",
         delete: "Delete Session",
@@ -1166,6 +1213,8 @@ export const resources = {
         keepAlive: "KeepAlive (sec)",
         startupCmd: "Startup Command",
         startupPlaceholder: "Optional auto-run command",
+        sftpCmd: "SFTP Server Command",
+        sftpCmdTip: "Empty uses the sftp subsystem. Otherwise serves SFTP with this command (e.g. to browse as root); sudo must be passwordless.",
         envVars: "Environment Variables (optional, one NAME=value per line)",
         envTip: "Set by shell integration after login (bash / zsh / fish). Values are literal: $VAR is not expanded. Requires shell integration to be on.",
         envInvalid: "Line {{lines}} is not NAME=value (names use letters, digits and underscores, not starting with a digit) and will be ignored",
@@ -1381,6 +1430,21 @@ for (const lng of ["zh-CN", "en-US"] as const) {
   deepMerge(resources[lng].translation as Record<string, unknown>, dbResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, nodeResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, filesResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, hubResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, batchResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, sftpSyncResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, viaResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, apiResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, apiStreamResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, apiRunnerResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, apiSecurityResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, apiMoreResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, apiViewResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, linkResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, apiLinkResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, apiUxResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, apiProxyResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, apiPerfResources[lng]);
 }
 
 void i18n.use(initReactI18next).init({

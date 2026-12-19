@@ -1,5 +1,7 @@
 import { backend } from "../services/backend";
 import type { AutoCompleteSettings, HistoryEntry, QuickCommand } from "../types/domain";
+import { hasQuickVariables } from "./quickCommands";
+import { safeForCompletion } from "./completionSafety";
 
 /**
  * WindTerm-style auto completion (terminal.autoComplete.*): while typing a command line,
@@ -9,7 +11,8 @@ import type { AutoCompleteSettings, HistoryEntry, QuickCommand } from "../types/
  * the missing characters to the shell (nothing is erased or retyped).
  */
 export interface Candidate {
-  kind: "history" | "quick" | "command" | "option";
+  kind: "history" | "quick" | "command" | "option" | "directory";
+  localHistory?: boolean;
   /** Full text shown in the list. */
   label: string;
   /** Characters to send to complete the input. */
@@ -87,6 +90,9 @@ export function commandOfInput(input: string, catalog: CatalogEntry[]): string |
 
 export interface CandidateSources {
   history: HistoryEntry[];
+  /** Same-host, same-directory entries precede fresh directory matches. */
+  localHistory?: HistoryEntry[];
+  directory?: string[];
   quickCommands: QuickCommand[];
   catalog: CatalogEntry[];
   /** Options of the command being typed (when its options were loaded). */
@@ -94,16 +100,26 @@ export interface CandidateSources {
 }
 
 export function computeCandidates(input: string, src: CandidateSources, cfg: AutoCompleteSettings, limit = 60): Candidate[] {
-  if (!cfg.enabled || input.trim().length < Math.max(1, cfg.threshold) || input.includes("\n")) return [];
+  if (!cfg.enabled || input.trim().length < Math.max(1, cfg.threshold) || !safeForCompletion(input)) return [];
   const out: Candidate[] = [];
   const seen = new Set<string>([input]);
   const push = (c: Candidate) => {
     const full = input + c.insert;
-    if (!c.insert || seen.has(full)) return;
+    if (!c.insert || seen.has(full) || !safeForCompletion(full)) return;
     seen.add(full);
     out.push(c);
   };
 
+  if (cfg.history && src.localHistory) {
+    for (const e of src.localHistory) {
+      if (e.command.startsWith(input)) push({ kind: "history", localHistory: true, label: e.command, insert: e.command.slice(input.length) });
+    }
+  }
+  if (cfg.directory && src.directory) {
+    for (const label of src.directory) {
+      if (label.startsWith(input)) push({ kind: "directory", label, insert: label.slice(input.length) });
+    }
+  }
   if (cfg.history) {
     for (const e of src.history) {
       if (e.command.startsWith(input)) push({ kind: "history", label: e.command, insert: e.command.slice(input.length) });
@@ -112,7 +128,8 @@ export function computeCandidates(input: string, src: CandidateSources, cfg: Aut
   if (cfg.quickCommands) {
     for (const q of src.quickCommands) {
       const cmd = q.command.replace(/\r$/, "");
-      if (!cmd.includes("\r") && !cmd.includes("\n") && cmd.startsWith(input)) {
+      // Commands with variables are run from the quick bar (they ask for values first).
+      if (cmd.startsWith(input) && !hasQuickVariables(q) && (!q.label || safeForCompletion(q.label))) {
         push({ kind: "quick", label: cmd, insert: cmd.slice(input.length), detail: q.label });
       }
     }

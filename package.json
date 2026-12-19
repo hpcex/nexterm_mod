@@ -1,7 +1,7 @@
 {
   "name": "nexterm",
   "private": true,
-  "version": "0.4.4",
+  "version": "0.6.0",
   "license": "MIT OR Apache-2.0",
   "description": "Modern SSH & Local Terminal Client Inspired by WindTerm (Tauri v2 + React + Rust)",
   "type": "module",
@@ -24,6 +24,7 @@
     "@codemirror/lang-json": "^6.0.2",
     "@codemirror/lang-sql": "^6.10.0",
     "@codemirror/language": "^6.13.1",
+    "@codemirror/lint": "^6.9.8",
     "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.2",
@@ -38,13 +39,19 @@
     "@xterm/addon-web-links": "^0.11.0",
     "@xterm/addon-webgl": "^0.18.0",
     "@xterm/xterm": "^5.5.0",
+    "cm6-graphql": "^1.0.0",
+    "graphql": "^17.1.0",
+    "graphql-language-service": "^6.0.2",
     "i18next": "^27.1.1",
     "lucide-react": "^0.468.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-i18next": "^18.0.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
     "simple-icons": "^16.39.0",
-    "sql-formatter": "^15.10.0"
+    "sql-formatter": "^15.10.0",
+    "yaml": "2.9.1"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.2.0",

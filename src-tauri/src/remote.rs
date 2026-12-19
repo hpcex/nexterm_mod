@@ -58,6 +58,8 @@ pub struct RemoteConfig {
     pub host_token: String,
     /// Phones may only watch.
     pub read_only: bool,
+    /// Separate opt-in. Never granted by a one-off tab share.
+    pub agent_history: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -283,6 +285,13 @@ pub fn configure(config: RemoteConfig) {
 
 pub fn status() -> RemoteStatus {
     remote().map(|r| lock(&r.inner).status.clone()).unwrap_or_default()
+}
+
+pub fn history_enabled() -> bool {
+    remote().is_some_and(|r| {
+        let inner = lock(&r.inner);
+        inner.config.enabled && inner.config.agent_history
+    })
 }
 
 pub fn pairing() -> RemotePairing {
@@ -808,7 +817,8 @@ fn on_phone_data(r: &Remote, inner: &mut Inner, phone: u32, payload: &[u8]) {
             p.authed = true;
             p.name = name.unwrap_or_default().chars().take(60).collect();
             let hello = serde_json::json!({
-                "t": "hello", "computer": computer_name(), "readOnly": inner.config.read_only, "features": ["sessions", "files", "tabs"],
+                "t": "hello", "computer": computer_name(), "readOnly": inner.config.read_only,
+                "features": if inner.config.agent_history { vec!["sessions", "files", "tabs", "agents"] } else { vec!["sessions", "files", "tabs"] },
             });
             send_json(r, inner, phone, &hello);
             let tabs = tabs_json(inner, phone);
@@ -957,6 +967,14 @@ async fn session(r: &'static Remote, ws: link::Ws, generation: &mut watch::Recei
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phone_history_requires_explicit_opt_in() {
+        let config: RemoteConfig = serde_json::from_str(r#"{"enabled":true,"readOnly":false}"#).unwrap();
+        assert!(!config.agent_history);
+        let config: RemoteConfig = serde_json::from_str(r#"{"enabled":true,"agentHistory":true}"#).unwrap();
+        assert!(config.agent_history);
+    }
 
     #[test]
     fn size_carries_the_wide_ambiguous_flag() {

@@ -16,7 +16,8 @@ if status is-interactive; and not set -q __wt_si
         printf '\e]133;D;;err=syntax\a\e]133;A\a'
     end
     function __wt_prompt --on-event fish_prompt
-        printf '\e]7;file://%s%s\a\e]133;A\a' $hostname $PWD
+        printf '\e]7;file://%s%s\a\e]133;A\a' $hostname (string replace -a '%' '%25' -- "$PWD")
     end
 end
 printf '\e]633;P;NextermShellIntegration=1\a'
+printf '\e]633;P;NextermShellPid=%s\a' "$fish_pid"

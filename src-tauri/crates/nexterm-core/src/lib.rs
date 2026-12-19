@@ -2,6 +2,8 @@
 //! the relay link and its encryption, local pseudo terminals, serial ports and the
 //! shell integration scripts. Shared by the desktop app and the remote node.
 
+pub mod agent_access;
+pub mod agent_history;
 pub mod git_bash;
 pub mod models;
 pub mod net;

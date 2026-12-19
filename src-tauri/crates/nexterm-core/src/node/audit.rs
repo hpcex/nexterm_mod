@@ -20,6 +20,7 @@ pub const DEFAULT_KEEP: usize = 5;
 pub enum EventKind {
     Handshake,
     HandshakeFailed,
+    FileResult,
     Open,
     Close,
 }

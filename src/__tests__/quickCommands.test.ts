@@ -4,13 +4,16 @@ import {
   QUICKBAR_ALL_GROUP,
   QUICKBAR_MAX_ROWS,
   commandsOf,
+  fillQuickVariables,
   fromEditor,
   moveInGroup,
   parseQuickIcon,
   quickBarHeight,
   quickBarRowsAfterDrag,
   quickGroups,
+  quickBuiltinValue,
   quickPayload,
+  quickVariables,
   remapQuickBarSessionGroups,
   rememberQuickBarGroup,
   resolveQuickBarGroup,
@@ -149,5 +152,47 @@ describe("quick bar per-session group memory", () => {
       group: "默认",
       isAll: false,
     });
+  });
+});
+
+describe("quick command variables", () => {
+  it("finds variables once each, with defaults and built-ins", () => {
+    expect(quickVariables("cp -r {{源始路径}} {{目标路径:/tmp}} {{源始路径}}")).toEqual([
+      { name: "源始路径" },
+      { name: "目标路径", defaultValue: "/tmp" },
+    ]);
+    expect(quickVariables("cd {{ $cwd }} && echo {{$date}}")).toEqual([
+      { name: "$cwd", builtin: "cwd" },
+      { name: "$date", builtin: "date" },
+    ]);
+    // A default given only on a later occurrence still counts; an empty default is kept.
+    expect(quickVariables("{{a}} {{a:1}} {{b:}}")).toEqual([{ name: "a", defaultValue: "1" }, { name: "b", defaultValue: "" }]);
+  });
+
+  it("leaves templates of other tools alone", () => {
+    expect(quickVariables("docker ps --format '{{.Names}} {{json .}}' {{$nope}} {{}}")).toEqual([]);
+    const cmd = qc("a", "g", { command: "docker inspect -f '{{.State}}' {{id}}" });
+    expect(quickPayload(cmd, { id: "web" })).toBe("docker inspect -f '{{.State}}' web");
+  });
+
+  it("fills values into the payload as typed", () => {
+    const cmd = qc("a", "g", { command: "cp -r {{src}} {{dst:/tmp}}", appendNewline: true });
+    expect(quickPayload(cmd, { src: "/a b", dst: "/tmp" })).toBe("cp -r /a b /tmp\r");
+    // No value: the placeholder is sent as written.
+    expect(fillQuickVariables("echo {{x}}", {})).toBe("echo {{x}}");
+    // Values are not unescaped even when the command decodes escapes, and `$&` is literal.
+    const esc = qc("a", "g", { command: "echo {{v}}\r", escapes: true });
+    expect(quickPayload(esc, { v: "a\tb $&" })).toBe("echo a\tb $&\r");
+  });
+
+  it("gives built-in values from the terminal", () => {
+    const now = new Date(2026, 0, 2, 3, 4, 5);
+    expect(quickBuiltinValue("date", { now })).toBe("2026-01-02");
+    expect(quickBuiltinValue("time", { now })).toBe("03:04:05");
+    expect(quickBuiltinValue("timestamp", { now })).toBe(String(Math.floor(now.getTime() / 1000)));
+    expect(quickBuiltinValue("host", { host: "10.0.0.1" })).toBe("10.0.0.1");
+    expect(quickBuiltinValue("port", { port: 22 })).toBe("22");
+    expect(quickBuiltinValue("cwd", {})).toBeUndefined();
+    expect(quickBuiltinValue("user", { user: "" })).toBeUndefined();
   });
 });

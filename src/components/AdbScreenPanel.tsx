@@ -1,3 +1,4 @@
+import { DockHeader } from "./sidebar/DockHeader";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -10,12 +11,10 @@ import {
   MonitorOff,
   Power,
   RotateCw,
-  Smartphone,
   Square,
   Video,
   Volume1,
   Volume2,
-  X,
 } from "lucide-react";
 import { adb, mirrorOptions, type MirrorQuality } from "../services/adb";
 import { backend } from "../services/backend";
@@ -44,8 +43,9 @@ export const AdbScreenPanel: React.FC<{
   paneId: string;
   onPane: (paneId: string) => void;
   onToast: (message: string) => void;
-  onClose: () => void;
-}> = ({ targets, paneId, onPane, onToast, onClose }) => {
+  visible?: boolean;
+  onRecordingChange?: (recording: boolean) => void;
+}> = ({ targets, paneId, onPane, onToast, visible = true, onRecordingChange }) => {
   const { t } = useTranslation();
   const current = targets.find((x) => x.paneId === paneId) ?? null;
   const [phase, setPhase] = useState<Phase>({ kind: "starting" });
@@ -55,12 +55,19 @@ export const AdbScreenPanel: React.FC<{
   const [area, setArea] = useState({ w: 0, h: 0 });
   const [deviceName, setDeviceName] = useState("");
   const [screenOff, setScreenOff] = useState(false);
-  const [width, setWidth] = useState(360);
   /** Recording since (ms), null when not recording. */
   const [recording, setRecording] = useState<number | null>(null);
   const recordingRef = useRef(recording);
   recordingRef.current = recording;
   const [, setTick] = useState(0);
+  const [choosingFile, setChoosingFile] = useState(false);
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+  const isRecording = recording !== null;
+  useEffect(() => {
+    onRecordingChange?.(isRecording);
+  }, [isRecording, onRecordingChange]);
+  useEffect(() => () => onRecordingChange?.(false), [onRecordingChange]);
   // Quality per target (paneId), remembered for this panel; remote devices start low.
   const [qualities, setQualities] = useState<Record<string, MirrorQuality>>({});
   const quality: MirrorQuality = current ? (qualities[current.paneId] ?? (current.remote ? "low" : "high")) : "high";
@@ -72,9 +79,11 @@ export const AdbScreenPanel: React.FC<{
 
   const send = useCallback((events: MirrorInput[]) => adb.mirrorInput(mirrorId.current, events), []);
 
-  // ---- stream: (re)start when the pane changes
+  // Hidden mirrors can release their stream, except while starting or continuing a recording.
+  // Keep one stream across layout changes while recording, even when the canvas is hidden.
+  const streaming = visible || isRecording || choosingFile;
   useEffect(() => {
-    if (!current) return;
+    if (!current || !streaming) return;
     if (typeof VideoDecoder === "undefined") {
       setPhase({ kind: "unsupported" });
       return;
@@ -91,7 +100,7 @@ export const AdbScreenPanel: React.FC<{
     const decoder = new VideoDecoder({
       output: (frame) => {
         const canvas = canvasRef.current;
-        if (canvas) {
+        if (canvas && visibleRef.current) {
           if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
             canvas.width = frame.displayWidth;
             canvas.height = frame.displayHeight;
@@ -142,7 +151,8 @@ export const AdbScreenPanel: React.FC<{
     void adb
       .mirrorStart(id, targetOf(current), mirrorOptions(quality), onPacket)
       .then((info) => {
-        if (disposed) return;
+        // The dock may have hidden the panel before the native stream was registered.
+        if (disposed) return adb.mirrorStop(id);
         setDeviceName(info.deviceName);
         setVideo({ w: info.width, h: info.height });
         setPhase({ kind: "running" });
@@ -153,16 +163,18 @@ export const AdbScreenPanel: React.FC<{
       if (p.mirrorId === id && !disposed) setPhase(p.message ? { kind: "error", message: p.message } : { kind: "error", message: t("mirror.ended") });
     });
     const recorded = adb.onMirrorRecorded((p) => {
-      if (p.mirrorId !== id) return;
+      if (p.mirrorId !== id || disposed) return;
       setRecording(null);
       reportRecording(p.result, p.message);
     });
     const clip = adb.onMirrorClipboard((p) => {
-      if (p.mirrorId === id) void backend.writeClipboard(p.text);
+      if (p.mirrorId === id && !disposed && visibleRef.current) void backend.writeClipboard(p.text);
     });
 
     return () => {
       disposed = true;
+      mirrorId.current = "";
+      pointerDown.current = false;
       // Finish the file first (and say where it went), then stop.
       if (recordingRef.current !== null) {
         setRecording(null);
@@ -180,7 +192,7 @@ export const AdbScreenPanel: React.FC<{
       if (decoder.state !== "closed") decoder.close();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current?.paneId, quality]);
+  }, [current?.paneId, quality, streaming]);
 
   // ---- layout
   useEffect(() => {
@@ -227,7 +239,7 @@ export const AdbScreenPanel: React.FC<{
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!visible || !canvas) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const { x, y } = devicePoint(e);
@@ -238,7 +250,7 @@ export const AdbScreenPanel: React.FC<{
     canvas.addEventListener("wheel", onWheel, { passive: false });
     return () => canvas.removeEventListener("wheel", onWheel);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [send]);
+  }, [send, visible]);
 
   // ---- keyboard: navigation / shortcuts as keycodes, characters as text
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -297,10 +309,10 @@ export const AdbScreenPanel: React.FC<{
 
   // Elapsed time on the button.
   useEffect(() => {
-    if (recording === null) return;
+    if (!visible || recording === null) return;
     const timer = window.setInterval(() => setTick((n) => n + 1), 1000);
     return () => window.clearInterval(timer);
-  }, [recording]);
+  }, [recording, visible]);
 
   const toggleRecord = async () => {
     const id = mirrorId.current;
@@ -314,43 +326,27 @@ export const AdbScreenPanel: React.FC<{
       return;
     }
     const name = `screenrecord-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.mp4`;
-    const path = await backend.pickSavePath(t("mirror.record"), name, [{ name: "MP4", extensions: ["mp4"] }]);
-    // The mirror may have restarted while the dialog was open.
-    if (!path || id !== mirrorId.current) return;
+    setChoosingFile(true);
     try {
+      const path = await backend.pickSavePath(t("mirror.record"), name, [{ name: "MP4", extensions: ["mp4"] }]);
+      // The target may have changed while the dialog was open.
+      if (!path || id !== mirrorId.current) return;
       await adb.mirrorRecordStart(id, path);
-      setRecording(Date.now());
+      if (id === mirrorId.current) setRecording(Date.now());
     } catch (e) {
       onToast(t("mirror.recordFailed", { message: String(e) }));
+    } finally {
+      setChoosingFile(false);
     }
   };
 
-  // Drag the left edge to resize the panel.
-  const startResize = (e: React.PointerEvent) => {
-    const startX = e.clientX;
-    const startW = width;
-    const move = (ev: PointerEvent) => setWidth(Math.max(240, Math.min(900, startW + (startX - ev.clientX))));
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
-
   return (
-    <aside className="side-panel mirror-panel" style={{ width }}>
-      <div className="mirror-resize" onPointerDown={startResize} />
-      <div className="side-panel-header">
-        <Smartphone size={14} />
-        <span title={deviceName}>{deviceName || t("mirror.title")}</span>
-        <button type="button" className="icon-btn-xs" onClick={onClose} title={t("mirror.close")}>
-          <X size={13} />
-        </button>
-      </div>
+    <aside className="side-panel mirror-panel">
+      <DockHeader title={deviceName || t("mirror.title")} />
       <div className="mirror-target">
-        {targets.length > 1 && (
-          <select className="text-input input-sm" value={paneId} onChange={(e) => onPane(e.target.value)}>
+        {(targets.length > 1 || (!current && targets.length > 0)) && (
+          <select className="text-input input-sm" value={current?.paneId ?? ""} onChange={(e) => onPane(e.target.value)}>
+            {!current && <option value="" disabled>{t("mirror.noDevice")}</option>}
             {targets.map((x) => (
               <option key={x.paneId} value={x.paneId}>
                 {x.title} — {x.summary}
@@ -391,7 +387,7 @@ export const AdbScreenPanel: React.FC<{
         <canvas
           ref={canvasRef}
           className="mirror-canvas"
-          style={{ width: box.w || undefined, height: box.h || undefined, visibility: phase.kind === "running" ? "visible" : "hidden" }}
+          style={{ width: box.w || undefined, height: box.h || undefined, visibility: current && streaming && phase.kind === "running" ? "visible" : "hidden" }}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
@@ -452,7 +448,7 @@ export const AdbScreenPanel: React.FC<{
           type="button"
           className={`btn-ghost btn-xs mirror-record ${recording !== null ? "recording" : ""}`}
           title={t(recording !== null ? "mirror.stopRecord" : "mirror.record")}
-          disabled={phase.kind !== "running" && recording === null}
+          disabled={choosingFile || (!isRecording && (!current || phase.kind !== "running"))}
           onClick={() => void toggleRecord()}
         >
           {recording !== null ? <CircleStop size={14} /> : <Video size={14} />}

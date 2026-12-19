@@ -17,6 +17,7 @@ import {
 } from "../types/domain";
 import { TAB_COLORS } from "./TerminalPane";
 import { SessionOnekeyChoice } from "./OnekeyPickers";
+import { PasswordInput } from "./PasswordInput";
 
 export interface AdvancedState {
   proxy: ProxyConfig;
@@ -237,11 +238,9 @@ export const SessionAdvanced: React.FC<{
                   </label>
                   <label className="field">
                     <span>{t("adv.proxyPwd")}</span>
-                    <input
-                      type="password"
-                      className="text-input"
+                    <PasswordInput
                       value={v.proxy.password ?? ""}
-                      onChange={(e) => set({ proxy: { ...v.proxy, password: e.target.value || null } })}
+                      onChange={(password) => set({ proxy: { ...v.proxy, password: password || null } })}
                     />
                   </label>
                 </div>

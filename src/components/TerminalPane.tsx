@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { FilesPaneHost } from "./FilesPane";
+import type { ApiPaneHost } from "./api/context";
 import { useTranslation } from "react-i18next";
 import { Terminal, type IMarker } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -67,13 +68,18 @@ import { installSelectionClamp, LineHighlight } from "../utils/lineHighlight";
 import { installWideCursorFix } from "../utils/wideCursorFix";
 import { installCompositionBounds } from "../utils/compositionBounds";
 import { compileUserRules } from "../utils/outputHighlighter";
-import { HIGHLIGHT_PRESETS, readRow } from "../utils/textMatch";
+import { HIGHLIGHT_PRESETS, logicalLineAt, readRow } from "../utils/textMatch";
+import { apiCommandIn, apiUrlAt, apiUrlIn } from "../utils/apiLinks";
+import { apiRouteOf, type ServiceLinks } from "../services/serviceLinks";
 import { installRulerMarks } from "../utils/rulerMarks";
 import { codexDetachedFromTerminal, detectFromScreen, needsQuietConfirm, parseOsc7501, SCREEN_DONE_QUIET_MS, type AgentStatus } from "../utils/agentStatus";
 import { looksLikePrompt, osc133Exit, type CommandDone } from "../utils/commandWatch";
 import { hostFromOsc7, hostFromPrompt, hostFromTitle } from "../utils/hostname";
 import { cwdFromOsc7 } from "../utils/sftpPaths";
+import { nodeShell, nodeFileAccess, nodeCwd, nativePath, nodeDropDir, nodePromptTracker } from "../utils/nodeFiles";
+import { windowsPromptCwd } from "../utils/directoryCompletion";
 import { paneCwd } from "../utils/paneCwd";
+import { withFooter } from "../utils/agentUsage";
 import { canInjectShellIntegration, CommandTracker, type RunningCommand } from "../utils/runningCommand";
 import { anyInstalled, posixHookCommand, type HookStatus } from "../utils/agentHooks";
 import { TerminalSearch, type SearchOptionsState } from "./TerminalSearch";
@@ -123,6 +129,8 @@ import { isWaitingForOwner, nodeStore, useNodeStore } from "../services/nodes";
 
 /** Workspace-level state and actions every pane needs (menus, logging, sync input). */
 export interface PaneExtras {
+  onRdpPowerShell: (pane: string) => Promise<void>;
+  linkedPowerShell: (pane: string) => string | undefined;
   isSavedSession: (sessionId: string) => boolean;
   onPaneSettings: (paneId: string) => void;
   syncChannels: Record<string, SyncChannel>;
@@ -191,6 +199,7 @@ export interface PaneExtras {
   onInjectShellIntegration: (paneId: string) => void;
   /** Install (or remove) the agent status hooks on this SSH session's host. */
   onAgentHooks: (leaf: TerminalLeafNode, install: boolean) => void;
+  onClaudeContext: (leaf:TerminalLeafNode)=>void;
   /** Hook install status on the session's host (cached; fresh re-reads it). */
   agentHookStatus: (leaf: TerminalLeafNode, fresh?: boolean) => Promise<HookStatus | null>;
   /** Panes waiting to notify when their current (or next) command finishes. */
@@ -212,14 +221,19 @@ export interface PaneExtras {
   onPauseLog: (paneId: string, paused: boolean) => void;
   /** X / Y / ZModem transfers started from the pane menu. */
   onModemTransfer: (leaf: TerminalLeafNode, protocol: "xmodem" | "ymodem" | "zmodem", send: boolean) => void;
-  /** Open the SFTP file browser on this SSH pane (at its current directory when known). */
+  onNodeDrop: (leaf: TerminalLeafNode, dt: DataTransfer, dir?: string) => void;
+  /** Open the file browser at the current directory when known. */
   onOpenFileBrowser: (paneId: string) => void;
   /** Quick commands, for auto completion. */
   quickCommands: QuickCommand[];
   /** Open a session from quick connect input (an ssh:// / telnet:// link a trigger found). */
   onQuickConnect: (target: string) => void;
+  /** API drafts from a URL or a curl command in the terminal (through the session of an SSH pane). */
+  serviceLinks?: ServiceLinks;
   /** File manager panes (protocol "files"): browser settings, dialogs and previews. */
   filesHost?: FilesPaneHost;
+  /** API panes (protocol "api"): saved sessions for the route picker, dialogs, saving a route. */
+  apiHost?: ApiPaneHost;
 }
 
 export interface TabMark {
@@ -336,8 +350,10 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const xtermRef = useRef<Terminal | null>(null);
   const trackerRef = useRef<CommandTracker | null>(null);
+  const shellPid = useRef<number>();
   // A dropped / reconnected connection runs nothing.
   useEffect(() => {
+    if (leaf.status === "disconnected" || leaf.status === "error") shellPid.current = undefined;
     if (leaf.status !== "connected") trackerRef.current?.reset();
   }, [leaf.status]);
   const fitAddonRef = useRef<FitAddon | null>(null);
@@ -369,6 +385,10 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
 
   const [awaitingPassword, setAwaitingPassword] =
     useState<boolean>(needsInitialPassword);
+  const leafStatusRef = useRef(leaf.status);
+  leafStatusRef.current = leaf.status;
+  const awaitingPasswordRef = useRef(awaitingPassword);
+  awaitingPasswordRef.current = awaitingPassword;
   /** Waiting for the plugin that opened this tab to hand over its password (the plugin's name). */
   const [waitingPlugin, setWaitingPlugin] = useState<string | null>(null);
   const [passwordInput, setPasswordInput] = useState<string>("");
@@ -642,6 +662,8 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
         scheme: () => schemeRef.current,
         sessionLabel: () => sessionRef.current.label,
         sessionKey: () => historyKeyOf(sessionRef.current),
+        session: () => sessionRef.current,
+        connected: () => leafStatusRef.current === "connected",
         quickCommands: () => extrasRef.current.quickCommands,
         colors: () => ({ fg: themeRef.current.termFg, bg: themeRef.current.termBg }),
         sendInput: (data) => onUserInputRef.current(leaf.paneId, translateInput(data, termOptionsRef.current)),
@@ -683,12 +705,12 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
     // The command running now, for the tab (see utils/runningCommand.ts).
     const tracker = new CommandTracker((cmd) => extrasRef.current.onRunningCommand(leaf.paneId, cmd));
     trackerRef.current = tracker;
-    // Shell integration reports when agy returns. Ignore its old screen until the next command.
+    // Clear stale hook/resume identities when the top-level CLI returns to the shell.
     let hookSeen = false;
     let agentScanPaused = false;
     const trackAgentShell = (data: string) => {
       if (/^C(?:;|$)/.test(data)) agentScanPaused = false;
-      if (!/^D(?:;|$)/.test(data) || extrasRef.current.agentStates[leaf.paneId]?.app !== "agy") return;
+      if (!/^D(?:;|$)/.test(data) || !extrasRef.current.agentStates[leaf.paneId]) return;
       hookSeen = false;
       agentScanPaused = true;
       extrasRef.current.onAgentState(leaf.paneId, null);
@@ -712,12 +734,17 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
       tracker.onEnter(text);
     };
     const osc633Disp = term.parser.registerOscHandler(633, (data) => {
+      const pid = data.match(/^P;NextermShellPid=([1-9]\d{0,6})$/);
+      if (pid && +pid[1] > 1 && +pid[1] <= 4194304) shellPid.current = +pid[1];
       if (data.startsWith("C")) readEnterLine();
       tracker.onShellMark(data, 633);
       trackAgentShell(data);
       return false;
     });
+    const psPrompt = leaf.session.node && (leaf.session.protocol === "powershell" ||
+      (leaf.session.protocol === "custom" && !leaf.session.shellCommand?.trim())) ? nodePromptTracker() : null;
     const osc133Disp = term.parser.registerOscHandler(133, (data) => {
+      if (psPrompt?.clearOnMark(data)) paneCwd.forget(leaf.paneId);
       // C comes in the same chunk as the newline: take the command line before it starts.
       if (data.startsWith("C")) readEnterLine();
       tracker.onShellMark(data);
@@ -739,9 +766,10 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
       const p = parseOsc7501(data);
       if (!p) return true;
       hookSeen = p.state !== "clear";
+      agentScanPaused = p.state === "clear";
       extrasRef.current.onAgentState(
         leaf.paneId,
-        p.state === "clear" ? null : { state: p.state, kind: p.kind, app: p.app, source: "hook", since: Date.now() }
+        p.state === "clear" ? null : { state: p.state, kind: p.kind, app: p.app, sessionId: p.sessionId, shellPid:shellPid.current, source: "hook", since: Date.now() }
       );
       return true;
     });
@@ -769,6 +797,11 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
         lines.push(buf.getLine(buf.baseY + y)?.translateToString(true) ?? "");
       }
       const prev = extrasRef.current.agentStates[leaf.paneId];
+      const publish = (status:AgentStatus) => {
+        if (shellPid.current && status.shellPid !== shellPid.current) status = {...status,shellPid:shellPid.current};
+        const next = settingsRef.current.agentScreenDetect === false ? status : withFooter(status, lines);
+        if (next !== prev) extrasRef.current.onAgentState(leaf.paneId,next);
+      };
       if (prev?.app === "codex" && codexDetachedFromTerminal(lines, textBeforeCursor(term), buf.type === "normal")) {
         hookSeen = false;
         extrasRef.current.onAgentState(leaf.paneId, null);
@@ -781,26 +814,36 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
         const guessed = detectFromScreen(lines, prev);
         const blocked = guessed?.state === "blocked";
         if (blocked !== (prev.state === "blocked")) {
-          extrasRef.current.onAgentState(leaf.paneId, {
+          publish({
             ...prev, state: blocked ? "blocked" : "working", kind: blocked ? "permission" : undefined, since: Date.now(),
           });
-        }
+        } else publish(prev);
         return;
       }
-      if (hookSeen || settingsRef.current.agentScreenDetect === false || prev?.source === "hook") return;
+      if (hookSeen || settingsRef.current.agentScreenDetect === false || prev?.source === "hook") {
+        if (prev) publish(prev);
+        return;
+      }
       const next = detectFromScreen(lines, prev);
+      // On startup and between frames an explicitly resumed CLI can have a
+      // blank screen. Keep the binding until a shell prompt or end marker.
+      if (!next && prev?.sessionId && (buf.type === "alternate" || !looksLikePrompt(textBeforeCursor(term)))) return;
       if (!quietConfirmed && needsQuietConfirm(next, prev)) {
         doneTimer = window.setTimeout(() => scanScreen(true), SCREEN_DONE_QUIET_MS);
         return;
       }
-      if (next !== prev) extrasRef.current.onAgentState(leaf.paneId, next ?? null);
+      if (next) publish(next);
+      else if (prev) extrasRef.current.onAgentState(leaf.paneId, null);
     };
     // Current host: OSC 7, the window title, or the prompt once output settles.
     const reportHost = (host: string | null) => host && extrasRef.current.onHostname(leaf.paneId, host);
     const osc7Disp = term.parser.registerOscHandler(7, (data) => {
       reportHost(hostFromOsc7(data));
       const cwd = cwdFromOsc7(data);
-      if (cwd) paneCwd.set(leaf.paneId, cwd);
+      if (cwd) {
+        if (nodeCwd(cwd)) psPrompt?.report();
+        paneCwd.set(leaf.paneId, cwd);
+      }
       return false;
     });
     const titleDisp = term.onTitleChange((title) => reportHost(hostFromTitle(title)));
@@ -809,6 +852,10 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
       const alt = term.buffer.active.type !== "normal";
       const before = alt ? "" : textBeforeCursor(term);
       if (!alt) reportHost(hostFromPrompt(before));
+      if (!alt && leaf.session.node && (leaf.session.protocol === "cmd" || leaf.session.protocol === "powershell")) {
+        const dir = nodeCwd(windowsPromptCwd(before));
+        if (dir) paneCwd.set(leaf.paneId, dir);
+      }
       tracker.onQuiet(before, alt);
     };
     const parsedDisp = term.onWriteParsed(() => {
@@ -972,6 +1019,11 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
 
     let aiHintAt = 0;
     const inputDisp = term.onData((data) => {
+      // A dead session: Enter reconnects (nothing is listening for input anyway).
+      if (data === "\r" && (leafStatusRef.current === "disconnected" || leafStatusRef.current === "error") && !awaitingPasswordRef.current) {
+        onReconnectPaneRef.current(leaf.paneId);
+        return;
+      }
       quietUntil.current = Math.max(quietUntil.current, Date.now() + 800);
       const w = watchRef.current;
       if (w?.phase === "waiting" && data.includes("\r")) {
@@ -1167,10 +1219,12 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
     let waitingTimer: number | undefined;
     const connect = () => {
       if (cancelled) return;
+      paneCwd.forget(leaf.paneId);
+      featuresRef.current?.resetCompletion();
       // Duplicated SSH tab: open a channel on the source pane's connection (first connect only).
       const reuse = leaf.reconnectCount === 0 ? leaf.reuseFrom ?? null : null;
       void backend
-        .connectTerminal(leaf.paneId, leaf.session, cols, rows, reuse)
+        .connectTerminal(leaf.paneId, leaf.session, cols, rows, reuse, leaf.rdpLink)
         .then((logPath) => {
           if (logPath) extras.onLogStarted(leaf.paneId, logPath);
           // Resizes sent while the backend was still spawning the session were
@@ -1179,7 +1233,8 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
           if (current && (current.cols !== cols || current.rows !== rows)) {
             void backend.resizeTerminal(leaf.paneId, current.cols, current.rows);
           }
-        });
+        })
+        .catch((e) => { if (!cancelled) extras.onToast(String(e)); });
     };
     // A tab a plugin opened gets a one-time password handoff for each connection: ask the plugin for it
     // again (reconnect, restored tab); without one the user types the password.
@@ -1278,6 +1333,10 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
 
   // Through a node whose owner has to allow the connection first.
   const nodeStatus = useNodeStore().status;
+  const nodeInfo = nodeStatus[leaf.session.node ?? ""];
+  const nativeShell = nodeShell(leaf.session, nodeInfo);
+  const fileAccess = nodeFileAccess(nodeInfo);
+  const fileBlock = fileAccess === "off" ? t("sftp.nodeDenied") : fileAccess === "upgrade" ? t("sftp.nodeUpgrade") : null;
   const waitingForOwner = leaf.status === "connecting" && Boolean(leaf.session.node) && isWaitingForOwner(nodeStatus[leaf.session.node ?? ""]);
 
   // Through a node that needs its password (no trusted device, or it was revoked): ask for it
@@ -1456,6 +1515,16 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
     const hlCurrent =
       (leaf.highlightRules ?? []).find((r) => r.enabled && !r.regex && r.pattern === hlText)?.color ?? null;
     const connected = leaf.status === "connected" || leaf.status === "connecting";
+    // API workbench: a link under the mouse (or selected) and a selected curl command. An SSH
+    // pane's go through its session (the link's localhost is the server's); local shells' direct.
+    const links = extras.serviceLinks;
+    const isSsh = leaf.session.protocol === "ssh";
+    const localShell = LOCAL_SHELLS.has(leaf.session.protocol) && !leaf.session.node;
+    const linkUrl =
+      links && (isSsh || localShell) ? (hasSelection ? apiUrlIn(term.getSelection()) : null) ?? apiUrlAtPoint(term, e.clientX, e.clientY) : null;
+    const apiCommand = links && hasSelection ? apiCommandIn(term.getSelection()) : null;
+    // Through the saved session, or the pane itself for a quick connection.
+    const viaRef = links && isSsh ? apiRouteOf(links.paneVia(leaf.paneId)) : null;
     openMenu(
       e,
       compactMenu([
@@ -1485,6 +1554,19 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
         },
         { label: t("menu.selectAll"), onClick: () => term.selectAll() },
         ...pluginContextMenu(term.getSelection()),
+        { type: "separator" },
+        links && linkUrl
+          ? isSsh
+            ? { label: t("apiLink.terminalUrlVia"), disabled: !viaRef, onClick: () => viaRef && links.openApiDraft({ url: linkUrl }, viaRef) }
+            : { label: t("apiLink.terminalUrl"), onClick: () => links.openApiDraft({ url: linkUrl }) }
+          : null,
+        links && apiCommand
+          ? {
+              label: isSsh ? t("apiLink.openCommandVia") : t("apiLink.openCommand"),
+              disabled: isSsh && !viaRef,
+              onClick: () => void links.openApiCommand(apiCommand, viaRef),
+            }
+          : null,
         { type: "separator" },
         {
           type: "colors",
@@ -1600,6 +1682,7 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
             ...(hooks?.outdated ? [{ label: t("agent.outdatedHint"), disabled: true }] : []),
             { type: "separator" as const },
             { label: hooksOn ? t("agent.reinstallRemote") : t("agent.installRemote"), onClick: () => extras.onAgentHooks(leaf, true) },
+            { label: t("hub.contextLine"), disabled: !!hooks && hooks.claude!=="installed", onClick:()=>extras.onClaudeContext(leaf) },
             { label: t("agent.uninstallRemote"), disabled: Boolean(hooks) && !hooksOn, onClick: () => extras.onAgentHooks(leaf, false) },
             {
               label: t("agent.recheck"),
@@ -1630,7 +1713,7 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
             },
           ],
         },
-        {
+        !leaf.rdpLink && {
           label: t(shellStatus?.loading ? "si.menuLoading" : shellStatus?.detected ? "si.menuDetected" : shellStatus ? "si.menuNotDetected" : "si.menu"),
           disabled:
             Boolean(shellStatus?.loading) || !canInjectShellIntegration(leaf.session.protocol, leaf.status) || xtermRef.current?.buffer.active.type === "alternate",
@@ -1654,10 +1737,10 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
           onClick: () => extras.onPauseLog(leaf.paneId, !extras.pausedLogs[leaf.paneId]),
         },
         { label: t("menu.openLogFolder"), onClick: () => extras.onRevealLog(leaf.paneId) },
-        (leaf.session.protocol === "ssh" || leaf.session.protocol === "adb") && {
-          label: t(leaf.session.protocol === "adb" ? "adb.filesHere" : "sftp.openHere"),
+        (nativeShell || leaf.session.protocol === "ssh" || leaf.session.protocol === "adb") && {
+          label: t(nativeShell ? "sftp.nodeHere" : leaf.session.protocol === "adb" ? "adb.filesHere" : "sftp.openHere"),
           disabled: !connected,
-          onClick: () => extras.onOpenFileBrowser(leaf.paneId),
+          onClick: () => nativeShell && fileBlock ? extras.onToast(fileBlock) : extras.onOpenFileBrowser(leaf.paneId),
         },
         leaf.session.protocol === "ssh" &&
           Boolean(extras.onRemoteAdb) && {
@@ -1724,8 +1807,8 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
           shortcut: k["tab.lock"],
           onClick: () => extras.onToggleLock(leaf.paneId),
         },
-        { label: t("sessionForm.paneMenu"), onClick: () => extras.onPaneSettings(leaf.paneId) },
-        { label: t("pane.reconnect"), shortcut: k["tab.reconnect"], onClick: () => onReconnectPane(leaf.paneId) },
+        !leaf.rdpLink && { label: t("sessionForm.paneMenu"), onClick: () => extras.onPaneSettings(leaf.paneId) },
+        !leaf.rdpLink && { label: t("pane.reconnect"), shortcut: k["tab.reconnect"], onClick: () => onReconnectPane(leaf.paneId) },
         {
           label: t("menu.disconnect"),
           disabled: !connected || leaf.locked,
@@ -1742,7 +1825,19 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
   };
 
 
-  // Files dragged from Explorer: upload with ZModem (type `rz`, then send them).
+  // Use the actual prompt for CMD (it has no OSC 7). A stale path must never become a drop destination.
+  const dropDir = () => {
+    const term = xtermRef.current;
+    if (!term || term.buffer.active.type !== "normal") return;
+    return nodeDropDir(nativeShell, textBeforeCursor(term), paneCwd.get(leaf.paneId));
+  };
+  const dropHint = () => {
+    if (!nativeShell) return t("zmodem.dropHint", { cmd: modemOf(settings).zmodemUploadCommand });
+    if (fileBlock) return fileBlock;
+    if (fileAccess === "read") return t("sftp.nodeRead");
+    const dir = dropDir();
+    return dir ? t("sftp.nodeDrop", { path: nativePath(dir) }) : t("sftp.nodeChoose");
+  };
   const [fileOver, setFileOver] = useState(false);
   const dragDepth = useRef(0);
   const isFileDrag = (e: React.DragEvent) => e.dataTransfer.types.includes("Files");
@@ -1771,6 +1866,13 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
       dragDepth.current = 0;
       setFileOver(false);
       onActivate(leaf.paneId);
+      if (nativeShell) {
+        if (leaf.status !== "connected") return extras.onToast(t("sftp.notConnected"));
+        if (fileBlock) return extras.onToast(fileBlock);
+        if (fileAccess === "read") return extras.onToast(t("sftp.nodeRead"));
+        extras.onNodeDrop(leaf, e.dataTransfer, dropDir());
+        return;
+      }
       // Folders cannot be sent with ZModem.
       const entries = Array.from(e.dataTransfer.items).map((it) => it.webkitGetAsEntry?.());
       const files = Array.from(e.dataTransfer.files).filter((_, i) => !entries[i]?.isDirectory);
@@ -1807,7 +1909,7 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
           <div className="pane-drop-card">
             <Upload size={22} />
             <strong>{t("zmodem.dropTitle")}</strong>
-            <span>{t("zmodem.dropHint", { cmd: modemOf(settings).zmodemUploadCommand })}</span>
+            <span>{dropHint()}</span>
           </div>
         </div>
       )}
@@ -1965,6 +2067,7 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
             >
               <Search size={12} />
             </button>
+            {!leaf.rdpLink && <>
             <button
               type="button"
               className="icon-btn-xs"
@@ -1987,10 +2090,11 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
             >
               <Rows2 size={12} />
             </button>
+            </>}
             <button
               type="button"
               className="icon-btn-xs"
-              title={t("pane.reconnect")}
+              title={t(leaf.rdpLink ? "desktop.shell.returnDesktop" : "pane.reconnect")}
               onClick={(e) => {
                 e.stopPropagation();
                 onReconnectPane(leaf.paneId);
@@ -2204,7 +2308,7 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
                 className="btn-primary btn-xs"
                 onClick={() => onReconnectPane(leaf.paneId)}
               >
-                <RotateCw size={12} /> {t("pane.reconnect")}
+                <RotateCw size={12} /> {t(leaf.rdpLink ? "desktop.shell.returnDesktop" : "pane.reconnect")}
               </button>
             </div>
           </div>
@@ -2269,6 +2373,31 @@ function playBeep(): void {
   } catch {
     // no audio device
   }
+}
+
+/** Local shells: a link they print is reached from this computer. */
+const LOCAL_SHELLS = new Set(["powershell", "cmd", "wsl", "gitbash", "custom"]);
+
+/** The http(s) / ws(s) URL under a mouse position, on the logical line (so a wrapped URL counts). */
+function apiUrlAtPoint(term: Terminal, clientX: number, clientY: number): string | null {
+  const screen = term.element?.querySelector(".xterm-screen") as HTMLElement | null;
+  if (!screen) return null;
+  const r = screen.getBoundingClientRect();
+  const col = Math.floor(((clientX - r.left) / r.width) * term.cols);
+  const row = Math.floor(((clientY - r.top) / r.height) * term.rows);
+  if (col < 0 || row < 0 || col >= term.cols || row >= term.rows) return null;
+  const bufRow = term.buffer.active.viewportY + row;
+  const line = logicalLineAt(term, bufRow);
+  if (!line) return null;
+  // The character starting at or just before the column (a wide one covers two).
+  let index = -1;
+  for (let i = 0; i < line.pos.length; i++) {
+    const p = line.pos[i];
+    if (p.row > bufRow) break;
+    if (p.row === bufRow && p.col <= col) index = i;
+  }
+  if (index < 0 || col - line.pos[index].col > 1) return null;
+  return apiUrlAt(line.text, index);
 }
 
 /** The word under a mouse position, using the terminal's word separators. */
@@ -2361,6 +2490,7 @@ function paneSliceEqual(a: TerminalPaneProps, b: TerminalPaneProps): boolean {
   const y = b.extras;
   return (
     x.commandWatches[id] === y.commandWatches[id] &&
+    x.agentStates[id] === y.agentStates[id] &&
     x.logPaths[id] === y.logPaths[id] &&
     x.pausedLogs[id] === y.pausedLogs[id] &&
     x.syncChannels[id] === y.syncChannels[id] &&

@@ -1,78 +1,93 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { backend } from "../services/backend";
 import { clampQuickBarRows } from "../utils/quickCommands";
+import { MONITOR_ALERT_DEFAULTS, normalizeMonitorAlerts, type MonitorAlertSettings } from "../utils/monitorAlerts";
+import {
+  addPanels, defaultSidebarLayout, migrateSidebarLayout, restoreSidebarLayout, type SidebarLayout,
+} from "../utils/sidebarLayout";
 
 export interface UiState {
-  sidebarOpen: boolean;
-  sidebarWidth: number;
+  sidebarLayout: SidebarLayout;
+  agentTasks: boolean;
   quickBarOpen: boolean;
   /** Rows of chips the quick bar shows (dragged on its top edge). */
   quickBarRows: number;
-  /** Collapsed sidebar sections ("recent", ...). */
   sidebarRecentOpen: boolean;
-  /** Collapsed session group paths (`fullPath -> true`), restored on next start. */
-  sidebarCollapsed: Record<string, boolean>;
-  /** Side panels left open at exit, reopened on the next start. */
-  senderOpen: boolean;
-  historyOpen: boolean;
-  filesOpen: boolean;
-  monitorOpen: boolean;
-  portForwardOpen: boolean;
-  tmuxOpen: boolean;
+  sidebarFrequentOpen: boolean;
+  collapsedSessionPaths: string[];
+  /** Refresh interval in ms. 0 = paused (manual refresh only). */
+  monitorIntervalMs: number;
+  monitorAlerts: MonitorAlertSettings;
+}
+
+/** Refresh intervals offered by the monitor panel (ms). */
+export const MONITOR_INTERVAL_CHOICES = [1000, 2000, 3000, 5000, 10000, 30000, 0] as const;
+export const MONITOR_INTERVAL_DEFAULT = 3000;
+
+export function normalizeMonitorInterval(n: unknown): number {
+  const ms = Number(n);
+  if (!Number.isFinite(ms)) return MONITOR_INTERVAL_DEFAULT;
+  return (MONITOR_INTERVAL_CHOICES as readonly number[]).includes(ms) ? ms : MONITOR_INTERVAL_DEFAULT;
 }
 
 export const UI_DEFAULTS: UiState = {
-  sidebarOpen: true,
-  sidebarWidth: 268,
+  sidebarLayout: defaultSidebarLayout(),
+  agentTasks: false,
   quickBarOpen: true,
   quickBarRows: 1,
   sidebarRecentOpen: true,
-  sidebarCollapsed: {},
-  senderOpen: false,
-  historyOpen: false,
-  filesOpen: false,
-  monitorOpen: false,
-  portForwardOpen: false,
-  tmuxOpen: false,
+  sidebarFrequentOpen: true,
+  collapsedSessionPaths: [],
+  monitorIntervalMs: MONITOR_INTERVAL_DEFAULT,
+  monitorAlerts: MONITOR_ALERT_DEFAULTS,
 };
 
 /** Merges saved ui_state.json over the current state, keeping only well-typed values. */
 export function mergeUiState(cur: UiState, saved: unknown): UiState {
-  if (!saved || typeof saved !== "object") return cur;
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return cur;
   const src = saved as Record<string, unknown>;
   const next = { ...cur };
-  for (const key of Object.keys(UI_DEFAULTS) as (keyof UiState)[]) {
-    if (key === "sidebarWidth" || key === "quickBarRows" || key === "sidebarCollapsed") continue;
-    if (typeof src[key] === "boolean") (next as Record<string, unknown>)[key] = src[key];
+  for (const key of ["quickBarOpen", "sidebarRecentOpen", "sidebarFrequentOpen", "agentTasks"] as const) {
+    if (typeof src[key] === "boolean") next[key] = src[key];
   }
-  const width = Number(src.sidebarWidth);
-  if (Number.isFinite(width) && width > 0) next.sidebarWidth = Math.min(480, Math.max(190, width));
+  if (Array.isArray(src.collapsedSessionPaths)) {
+    const paths = src.collapsedSessionPaths.filter((p): p is string => typeof p === "string" && !!p.trim());
+    next.collapsedSessionPaths = [...new Set(paths)];
+  } else if (src.sidebarCollapsed && typeof src.sidebarCollapsed === "object" && !Array.isArray(src.sidebarCollapsed)) {
+    const paths = Object.entries(src.sidebarCollapsed as Record<string, unknown>)
+      .filter(([k, v]) => v === true && !!k.trim())
+      .map(([k]) => k);
+    next.collapsedSessionPaths = [...new Set(paths)];
+  }
   if (typeof src.quickBarRows === "number") next.quickBarRows = clampQuickBarRows(src.quickBarRows);
-  if (src.sidebarCollapsed && typeof src.sidebarCollapsed === "object" && !Array.isArray(src.sidebarCollapsed)) {
-    const collapsed: Record<string, boolean> = {};
-    for (const [k, v] of Object.entries(src.sidebarCollapsed as Record<string, unknown>)) {
-      if (v === true) collapsed[k] = true;
-    }
-    next.sidebarCollapsed = collapsed;
-  }
+  if (src.monitorIntervalMs != null) next.monitorIntervalMs = normalizeMonitorInterval(src.monitorIntervalMs);
+  if (src.monitorAlerts != null) next.monitorAlerts = normalizeMonitorAlerts(src.monitorAlerts);
+  const layout = src.sidebarLayout == null ? migrateSidebarLayout(src) : restoreSidebarLayout(src.sidebarLayout);
+  // Plugins and UI state load independently. Keep views registered before the read completed.
+  const current = cur.sidebarLayout;
+  next.sidebarLayout = addPanels(layout, [...current.left.groups, ...current.right.groups].flatMap((g) => g.panels));
   return next;
 }
 
-/**
- * Layout chrome the user arranged (sidebar open / width, quick bar, side panels ...), kept in
- * ui_state.json. Only the main window persists it; other windows start from defaults, with the
- * session sidebar closed (a tab dragged out is mostly about the terminal).
- */
+/** Only the main window persists the layout. Detached tab windows start with both docks closed. */
 export function usePersistentUiState(persist: boolean) {
-  const [ui, setUi] = useState<UiState>(() => (persist ? UI_DEFAULTS : { ...UI_DEFAULTS, sidebarOpen: false }));
+  const [ui, setUi] = useState<UiState>(() => {
+    if (persist) return UI_DEFAULTS;
+    const sidebarLayout = defaultSidebarLayout();
+    sidebarLayout.left.open = false;
+    return { ...UI_DEFAULTS, sidebarLayout };
+  });
   const loaded = useRef(!persist);
 
   useEffect(() => {
     if (!persist) return;
-    void backend.loadDataFile<Partial<UiState>>("ui_state").then((saved) => {
-      setUi((cur) => mergeUiState(cur, saved));
+    let cancelled = false;
+    void backend.loadDataFile<Partial<UiState>>("ui_state").catch(() => null).then((saved) => {
+      if (cancelled) return;
       loaded.current = true;
+      setUi((cur) => mergeUiState(cur, saved));
     });
+    return () => { cancelled = true; };
   }, [persist]);
 
   useEffect(() => {
@@ -87,19 +102,22 @@ export function usePersistentUiState(persist: boolean) {
       [key]: typeof value === "function" ? (value as (p: UiState[K]) => UiState[K])(cur[key]) : value,
     }));
 
+  const setSidebarLayout = useCallback((value: SidebarLayout | ((prev: SidebarLayout) => SidebarLayout)) =>
+    setUi((cur) => {
+      const sidebarLayout = typeof value === "function" ? value(cur.sidebarLayout) : value;
+      return sidebarLayout === cur.sidebarLayout ? cur : { ...cur, sidebarLayout };
+    }), []);
+
   return {
     ui,
-    setSidebarOpen: set("sidebarOpen"),
-    setSidebarWidth: set("sidebarWidth"),
+    setSidebarLayout,
+    setAgentTasks: set("agentTasks"),
     setQuickBarOpen: set("quickBarOpen"),
     setQuickBarRows: set("quickBarRows"),
     setSidebarRecentOpen: set("sidebarRecentOpen"),
-    setSidebarCollapsed: set("sidebarCollapsed"),
-    setSenderOpen: set("senderOpen"),
-    setHistoryOpen: set("historyOpen"),
-    setFilesOpen: set("filesOpen"),
-    setMonitorOpen: set("monitorOpen"),
-    setPortForwardOpen: set("portForwardOpen"),
-    setTmuxOpen: set("tmuxOpen"),
+    setSidebarFrequentOpen: set("sidebarFrequentOpen"),
+    setCollapsedSessionPaths: set("collapsedSessionPaths"),
+    setMonitorIntervalMs: set("monitorIntervalMs"),
+    setMonitorAlerts: set("monitorAlerts"),
   };
 }

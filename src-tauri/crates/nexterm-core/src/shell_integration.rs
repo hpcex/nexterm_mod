@@ -170,9 +170,15 @@ const POWERSHELL: &str = include_str!("../shell-integration/powershell.ps1");
 /// Arguments that load the integration into a local PowerShell (after its profile):
 /// `-NoExit -EncodedCommand <utf-16le base64>`. Inline, so the execution policy does not apply.
 pub fn powershell_args() -> Vec<String> {
+    vec!["-NoExit".into(), "-EncodedCommand".into(), powershell_encoded()]
+}
+
+/// The PowerShell shell integration script as `-EncodedCommand` expects it
+/// (UTF-16LE, base64).
+pub fn powershell_encoded() -> String {
     use base64::Engine;
     let utf16: Vec<u8> = POWERSHELL.encode_utf16().flat_map(u16::to_le_bytes).collect();
-    vec!["-NoExit".into(), "-EncodedCommand".into(), base64::engine::general_purpose::STANDARD.encode(utf16)]
+    base64::engine::general_purpose::STANDARD.encode(utf16)
 }
 
 /// A custom shell command that is a plain interactive PowerShell (no script or command of
@@ -482,6 +488,7 @@ mod tests {
         assert!(up.contains("d=/tmp/.nexterm-si-abc"));
         for body in [BASH, ZSH, FISH] {
             assert!(body.contains("printf '\\e]633;P;NextermShellIntegration=1\\a'"));
+            assert!(body.contains("633;P;NextermShellPid=%s"));
             assert!(!body.contains("\nNEXTERM_SI_EOF\n"));
         }
         assert!(loader_line("abc").starts_with(" sh /tmp/.nexterm-si-abc "));

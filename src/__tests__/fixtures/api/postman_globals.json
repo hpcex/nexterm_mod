@@ -1,0 +1,9 @@
+{
+  "id": "aaaa",
+  "name": "Globals",
+  "values": [
+    { "key": "tenant", "value": "acme", "type": "default", "enabled": true },
+    { "key": "apiKey", "value": "k-123", "type": "secret", "enabled": true }
+  ],
+  "_postman_variable_scope": "globals"
+}

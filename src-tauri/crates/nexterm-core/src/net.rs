@@ -73,7 +73,11 @@ fn is_command(p: &ProxyConfig) -> bool {
     p.kind.eq_ignore_ascii_case("command")
 }
 
-async fn proxy_handshake<S: AsyncRead + AsyncWrite + Unpin>(
+/// The client side of a proxy's handshake on a stream already connected to the proxy (`kind`
+/// `socks5`, `socks4` or `http`): afterwards `s` carries the connection to `host:port`. Host
+/// names go to the proxy as they are (SOCKS4a / SOCKS5 domain names), so the proxy resolves them.
+/// The API workbench runs it on streams that reach the proxy through an SSH route.
+pub async fn proxy_handshake<S: AsyncRead + AsyncWrite + Unpin>(
     s: &mut S,
     host: &str,
     port: u16,

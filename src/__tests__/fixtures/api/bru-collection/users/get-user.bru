@@ -1,0 +1,20 @@
+meta {
+  name: Get user
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/users/:id
+  body: none
+  auth: basic
+}
+
+params:path {
+  id: 42
+}
+
+auth:basic {
+  username: admin
+  password: {{password}}
+}

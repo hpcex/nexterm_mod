@@ -1,6 +1,6 @@
 /**
- * Working directory each terminal pane reported last (OSC 7 from shell integration).
- * Kept outside React state: prompts redraw often and only the file browser listens.
+ * Working directory each terminal pane reported last (OSC 7 or a Windows prompt).
+ * Kept outside React state for the file browser, quick commands and completion.
  */
 type Listener = (paneId: string, cwd: string) => void;
 

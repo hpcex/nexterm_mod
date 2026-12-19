@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Columns3, Download, FileCode2, ListFilter, Play, Plus, RefreshCw, Save, Table2, Undo2, Upload } from "lucide-react";
+import { Columns3, Download, FileCode2, ListFilter, MessageSquareText, Play, Plus, RefreshCw, Save, Table2, Undo2, Upload } from "lucide-react";
 import { db } from "../services/db";
-import type { Cell, DbInfo, ResultSet, TableInfo, TableRef } from "../types/db";
+import type { Cell, DbInfo, HeaderColumnInfo, ResultSet, TableInfo, TableRef } from "../types/db";
 import type { DbEngine } from "../types/domain";
-import { addInsert, editCount, emptyEdits, removeInsert, setCell, setInsertCell, shownCell, toRowEdits, toggleDelete, type PendingEdits } from "../utils/dbEdits";
+import { addInsert, editCount, emptyEdits, removeInsert, setCell, setCells, setInsertCell, shownCell, toRowEdits, toggleDelete, type PendingEdits } from "../utils/dbEdits";
 import {
   activeRules,
   defaultValueType,
@@ -34,6 +34,7 @@ import { DbHistoryInput } from "./DbHistoryInput";
 import { confirmAsk } from "../utils/confirm";
 import { quoteAlways } from "../utils/dbDialect";
 import { DbResultGrid } from "./DbResultGrid";
+import { columnIndexes, loadHeaderNotes, saveHeaderNotes, type GridBatch } from "../utils/dbGrid";
 import { DbCellViewer, DbExportDialog, DbImportDialog, DbModal, DbSqlPreviewDialog } from "./DbDialogs";
 import type { MenuItem } from "./ContextMenu";
 
@@ -89,6 +90,12 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
   const [reloadKey, setReloadKey] = useState(0);
   /** The row just added: the grid scrolls to it. */
   const [reveal, setReveal] = useState<{ row: number; key: number } | null>(null);
+  /** Headers show column comments (remembered for every table on this computer). */
+  const [showNotes, setShowNotesState] = useState(loadHeaderNotes);
+  const setShowNotes = (on: boolean) => {
+    setShowNotesState(on);
+    saveHeaderNotes(on);
+  };
 
   const pending = editCount(edits);
   useEffect(() => {
@@ -168,6 +175,14 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
 
   const columns = page?.columns ?? [];
   const colIndex = useMemo(() => new Map(columns.map((c, i) => [c.name, i])), [columns]);
+  /** The table's declared types, comments and indexes, for the grid's headers. */
+  const columnInfo = useMemo(() => {
+    if (!meta) return undefined;
+    const m = new Map<string, HeaderColumnInfo>();
+    for (const c of meta.columns) m.set(c.name, { type: c.dbType, comment: c.comment || undefined, indexes: columnIndexes(c.name, meta.indexes) });
+    return m;
+  }, [meta]);
+  const hasComments = Boolean(meta?.columns.some((c) => c.comment?.trim()));
   const loaded = page?.rows.length ?? 0;
   const rowCount = loaded + edits.inserts.length;
 
@@ -178,6 +193,9 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
         return columns.map((c) => (c.name in ins ? ins[c.name] : null));
       }
       const row = page!.rows[r];
+      // The common read-only path can reuse the backend row directly. Mapping every
+      // cell during a scroll is needlessly expensive when there are no pending edits.
+      if (!edits.updates.has(r)) return row;
       return columns.map((c, i) => shownCell(edits, r, c.name, row[i]));
     },
     [page, columns, edits, loaded]
@@ -193,10 +211,14 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
 
   const onEdit = (r: number, c: number, value: Cell) => {
     const col = columns[c];
-    if (!col || col.name === ROWID) return;
+    if (!col || col.name === ROWID || edits.deletes.has(r)) return;
     if (r >= loaded) setEdits((e) => setInsertCell(e, r - loaded, col.name, value));
     else setEdits((e) => setCell(e, r, col.name, value, page!.rows[r][c]));
   };
+
+  const onEditBatch = useCallback((batch: GridBatch) => {
+    if (page) setEdits((e) => setCells(e, page, slice.start, batch));
+  }, [page, slice.start]);
 
   const save = async () => {
     const list = toRowEdits(edits, keyOf);
@@ -359,6 +381,17 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
           </>
         )}
         <span className="db-spacer" />
+        {view === "data" && hasComments && (
+          <button
+            type="button"
+            className={`btn-ghost btn-xs ${showNotes ? "active" : ""}`}
+            title={showNotes ? t("db.grid.hideCommentsTip") : t("db.grid.showCommentsTip")}
+            aria-pressed={showNotes}
+            onClick={() => setShowNotes(!showNotes)}
+          >
+            <MessageSquareText size={13} /> {t("db.grid.comments")}
+          </button>
+        )}
         {view === "data" && info.editable && (
           <button type="button" className="btn-ghost btn-xs" title={t("db.import.title")} onClick={() => setImporting(true)} disabled={meta.kind === "view"}>
             <Upload size={13} /> {t("db.import.short")}
@@ -432,7 +465,7 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
                 rowCount={slice.count}
                 rowAt={(r) => rowAt(abs(r))}
                 rowBase={offset + slice.start}
-                resetKey={`${offset}:${slice.page}`}
+                resetKey={`${offset}:${slice.start}:${pageSize}`}
                 hidden={hidden}
                 reveal={reveal}
                 layoutKey={layoutBase ? `${layoutBase}|${table.database}|${table.schema}|${table.name}` : undefined}
@@ -447,9 +480,15 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
                   },
                 }}
                 keyColumns={meta.rowKey}
+                columnInfo={columnInfo}
+                showNotes={showNotes}
+                onShowNotes={hasComments ? setShowNotes : undefined}
                 sort={order}
                 onSortSet={sortBy}
-                onEdit={editable ? (r, c, v) => onEdit(abs(r), c, v) : undefined}
+                onEdit={editable && !loading ? (r, c, v) => onEdit(abs(r), c, v) : undefined}
+                onEditBatch={editable && !loading && visible && !preview ? onEditBatch : undefined}
+                sqlClipboard
+                onToast={onToast}
                 onOpenCell={(row, col) => setViewer({ row: abs(row), col })}
                 onOpenRow={(r) => setRowView(abs(r))}
                 extraMenu={(r, c, rows) => cellMenu(abs(r), c, rows.map(abs))}
@@ -501,7 +540,7 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
           kind={viewerCol.kind}
           value={rowAt(viewer.row)[viewer.col]}
           onClose={() => setViewer(null)}
-          onSave={editable && viewerCol.name !== ROWID ? (v) => onEdit(viewer.row, viewer.col, v) : undefined}
+          onSave={editable && viewerCol.name !== ROWID && !edits.deletes.has(viewer.row) ? (v) => onEdit(viewer.row, viewer.col, v) : undefined}
         />
       )}
       {rowView !== null && rowView < rowCount && (

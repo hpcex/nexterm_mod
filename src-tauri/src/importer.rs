@@ -276,7 +276,9 @@ fn parse_windterm_sessions_with_login(
             adb: None,
             db: None,
             files: None,
+            api: None,
             node: None,
+            via: None,
             extra: match get_str("session.dataType") {
                 Some(t) if t.eq_ignore_ascii_case("binary") => {
                     [("dataType".to_string(), Value::from("binary"))].into_iter().collect()

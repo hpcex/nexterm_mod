@@ -89,6 +89,8 @@ export interface Policy {
   adb: boolean;
   pty: boolean;
   pty_custom: boolean;
+  files?: "off" | "read" | "read_write" | null;
+  file_roots?: string[];
   max_streams: number;
 }
 

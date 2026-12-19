@@ -13,7 +13,7 @@
 .plugin-activity button { flex-shrink: 0; display: grid; place-items: center; width: 33px; height: 34px; border: 0; background: transparent; color: var(--fg-muted); cursor: pointer; }
 .plugin-activity button.active, .plugin-activity button:hover { color: var(--fg-strong); background: var(--bg-active); }
 .plugin-region { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
-.plugin-region-sidebar { flex: 0 0 280px; max-width: 35%; border-right: 1px solid var(--border-subtle); }
+.plugin-sidebar-panel .side-panel-header span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .plugin-region-panel { flex: 0 0 250px; max-height: 45%; border-top: 1px solid var(--border-subtle); }
 .plugin-region-tab { flex: 0 0 auto; }
 .plugin-region-tab:has(.plugin-view-content:not([hidden])) { flex: 1; }

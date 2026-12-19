@@ -459,6 +459,10 @@ button {
   display: flex;
   flex-direction: column;
 }
+.agent-link {color:inherit; border:0; background:transparent; text-align:left; padding:4px 0}
+.agent-message {padding:12px 16px; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.55; user-select:text; border-bottom:1px solid var(--line)}
+#agents-page {flex:1; text-align:center}
+#pane-agents button:disabled {opacity:.4}
 .pad {
   margin: 10px 16px 4px;
 }

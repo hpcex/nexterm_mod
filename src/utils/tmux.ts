@@ -29,7 +29,7 @@ const NOT_INSTALLED = "@@NEXTERM_NO_TMUX";
 const WINDOWS_MARK = "@@NEXTERM_TMUX_WINDOWS";
 
 /**
- * POSIX sh, run on an SSH exec channel or `wsl.exe --exec sh -c`. tmux replaces ':' and '.'
+ * POSIX sh, run on an SSH exec channel or streamed to WSL stdin. tmux replaces ':' and '.'
  * in session names, so ':' separates fields; window names go last and may contain anything.
  */
 export const TMUX_LIST_COMMAND = [

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { parseDelimited } from "../utils/delimited";
 import {
   baseName,
   crumbs,
@@ -11,7 +12,6 @@ import {
   normalize,
   numberedName,
   parentOf,
-  parseDelimited,
   parseOctal,
   previewKind,
   resolveTyped,

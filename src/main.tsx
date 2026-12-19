@@ -3,8 +3,11 @@ import ReactDOM from "react-dom/client";
 import "./i18n";
 import { App } from "./App";
 import { MenuHost } from "./components/ContextMenu";
+import { TitleTooltip } from "./components/TitleTooltip";
 import "./styles/app.css";
+import "./styles/agentHub.css";
 import "./styles/sftp.css";
+import "./styles/sidebar.css";
 import { applyCachedThemeVars } from "./constants/themes";
 
 applyCachedThemeVars();
@@ -39,7 +42,10 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     {isMenuHost ? (
       <MenuHost />
     ) : (
-      <App />
+      <>
+        <App />
+        <TitleTooltip />
+      </>
     )}
   </React.StrictMode>
 );

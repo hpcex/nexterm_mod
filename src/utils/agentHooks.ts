@@ -14,8 +14,26 @@ export const AGENT_STATE_SCRIPT = `#!/bin/sh
 # Usage: agent-state.sh <app> <hook-event>   (hook JSON on stdin)
 app="$1"; event="$2"; kind=""
 input=$(cat 2>/dev/null)
+sid=""
+if command -v python3 >/dev/null 2>&1; then
+  sid=$(printf '%s' "$input" | python3 -c 'import sys,json,re
+o=json.load(sys.stdin)
+s=o.get("session_id") or o.get("sessionId") or o.get("conversationId") or o.get("conversation_id") or ""
+if not o.get("agent_id") and re.fullmatch("[a-zA-Z0-9_-]{1,160}",s): print(s)' 2>/dev/null)
+fi
 case "$app" in claude|codex|agy) ;; *) exit 0 ;; esac
 case "$event" in
+  ContextWindow)
+    [ "$app" = claude ] || exit 0
+    usage=$(printf '%s' "$input" | python3 -c 'import sys,json
+w=json.load(sys.stdin).get("context_window") or {}
+n=w.get("context_window_size")
+u=w.get("current_usage") or {}
+if type(n) is int and 0<n<=1000000000:
+ used=sum(u.get(k) or 0 for k in ("input_tokens","cache_creation_input_tokens","cache_read_input_tokens"))
+ if type(used) is int and 0<=used<=1000000000: print(str(used)+" / "+str(n))' 2>/dev/null)
+    if [ -n "$usage" ]; then printf 'Context: %s\\n' "$usage"; fi
+    exit 0 ;;
   SessionStart) state=idle ;;
   UserPromptSubmit|PostToolUse|SubagentStart|PreInvocation) state=working ;;
   PreToolUse)
@@ -48,7 +66,7 @@ elif [ "$event" = Stop ]; then printf '{"continue":true}\\n'
 fi
 
 if [ -n "$NEXTERM_AGENT_URL" ] && [ -n "$NEXTERM_PANE_ID" ]; then
-  url="$NEXTERM_AGENT_URL&pane=$NEXTERM_PANE_ID&app=$app&state=$state&kind=$kind"
+  url="$NEXTERM_AGENT_URL&pane=$NEXTERM_PANE_ID&app=$app&state=$state&kind=$kind&sid=$sid"
   # WSL NAT cannot normally reach the Windows loopback listener from Linux.
   if [ -n "$WSL_INTEROP" ] && command -v curl.exe >/dev/null 2>&1; then
     curl.exe --noproxy '*' -fsS -m 2 -o /dev/null "$url" 2>/dev/null && exit 0
@@ -58,7 +76,7 @@ if [ -n "$NEXTERM_AGENT_URL" ] && [ -n "$NEXTERM_PANE_ID" ]; then
   fi
 fi
 
-seq=$(printf '\\033]7501;:state=%s%s:app=%s\\033\\\\' "$state" "\${kind:+:kind=$kind}" "$app")
+seq=$(printf '\\033]7501;:state=%s%s:app=%s:sid=%s\\033\\\\' "$state" "\${kind:+:kind=$kind}" "$app" "$sid")
 # Hooks may run without a controlling terminal: find the agent's tty up the process tree.
 p=$PPID; i=0
 while [ -n "$p" ] && [ "$p" -gt 1 ] 2>/dev/null && [ $i -lt 8 ]; do
@@ -79,6 +97,18 @@ $inputJson = [Console]::In.ReadToEnd()
 $kind = ''
 if ($app -notin 'claude', 'codex', 'agy') { exit 0 }
 switch ($eventName) {
+  'ContextWindow' {
+    try {
+      $w = ($inputJson | ConvertFrom-Json).context_window
+      $n = [long]$w.context_window_size
+      $u = $w.current_usage
+      $used = [long]$u.input_tokens + [long]$u.cache_creation_input_tokens + [long]$u.cache_read_input_tokens
+      if ($n -gt 0 -and $n -le 1000000000 -and $used -ge 0 -and $used -le 1000000000) {
+        [Console]::Out.WriteLine("Context: $used / $n")
+      }
+    } catch { }
+    exit 0
+  }
   'SessionStart' { $state = 'idle' }
   { $_ -in 'UserPromptSubmit', 'PostToolUse', 'SubagentStart', 'PreInvocation' } { $state = 'working' }
   'PreToolUse' { if ($inputJson -match 'AskUserQuestion|ExitPlanMode') { $state = 'blocked'; $kind = 'question' } else { $state = 'working' } }
@@ -107,7 +137,17 @@ switch ($eventName) {
 if ($app -eq 'agy') { [Console]::Out.WriteLine('{}') }
 elseif ($eventName -eq 'Stop') { [Console]::Out.WriteLine('{"continue":true}') }
 if ($env:NEXTERM_AGENT_URL -and $env:NEXTERM_PANE_ID) {
+  $sid = ''
+  try {
+    $msg = $inputJson | ConvertFrom-Json
+    if (!$msg.agent_id) {
+      foreach ($id in @($msg.session_id, $msg.sessionId, $msg.conversationId, $msg.conversation_id)) {
+        if ($id -match '^[a-zA-Z0-9_-]{1,160}$') { $sid = $id; break }
+      }
+    }
+  } catch { }
   $url = $env:NEXTERM_AGENT_URL + '&pane=' + [uri]::EscapeDataString($env:NEXTERM_PANE_ID) + '&app=' + [uri]::EscapeDataString($app) + '&state=' + $state + '&kind=' + $kind
+  $url += '&sid=' + $sid
   try {
     $request = [System.Net.WebRequest]::Create($url)
     $request.Proxy = $null
@@ -190,8 +230,26 @@ function mergeHooks(text: string | null | undefined, file: string, app: string, 
   return `${JSON.stringify(next, null, 2)}\n`;
 }
 
-export const mergeClaudeSettings = (text: string | null | undefined, install: boolean, windows = false) =>
-  mergeHooks(text, "settings.json", "claude", CLAUDE_EVENTS, install, windows);
+const contextCommand = (windows:boolean) => hookCommand("claude","ContextWindow",windows);
+export function contextLineState(text:string|null|undefined): "missing"|"installed"|"custom" {
+  const line = parse(text,"settings.json").statusLine as {type?:string;command?:string}|undefined;
+  if (line == null) return "missing";
+  return line.type==="command" && [contextCommand(false),contextCommand(true)].includes(line.command || "") ? "installed" : "custom";
+}
+
+export function mergeContextLine(text:string|null|undefined, install:boolean, windows=false) {
+  const state=contextLineState(text);
+  if (state==="custom") return text!;
+  const doc=parse(text,"settings.json");
+  if (install) doc.statusLine={type:"command",command:contextCommand(windows)};
+  else delete doc.statusLine;
+  return JSON.stringify(doc,null,2)+"\n";
+}
+
+export function mergeClaudeSettings(text:string|null|undefined, install:boolean, windows=false) {
+  const merged=mergeHooks(text,"settings.json","claude",CLAUDE_EVENTS,install,windows);
+  return !install && contextLineState(merged)==="installed" ? mergeContextLine(merged,false,windows) : merged;
+}
 export const mergeCodexHooks = (text: string | null | undefined, install: boolean, windows = false) =>
   mergeHooks(text, "hooks.json", "codex", CODEX_EVENTS, install, windows);
 
@@ -360,6 +418,8 @@ for path,app in targets:
             hooks[event].append(group)
     if hooks: doc['hooks']=hooks
     else: doc.pop('hooks',None)
+    if app=='claude' and not c['install'] and (doc.get('statusLine') or {})=={'type':'command','command':'sh "$HOME/.nexterm/agent-state.sh" claude ContextWindow'}:
+        del doc['statusLine']
     changes.append((path,json.dumps(doc,ensure_ascii=False,indent=2)+'\\n'))
 agy=home/'.gemini'/'config'/'hooks.json'
 use_agy=agy_dir.is_dir() if c['install'] else agy.is_file()

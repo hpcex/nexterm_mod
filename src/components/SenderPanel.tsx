@@ -1,6 +1,7 @@
+import { DockHeader } from "./sidebar/DockHeader";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Copy, Pause, Play, Plus, Save, Send, Square, Trash2, X } from "lucide-react";
+import { Copy, Pause, Play, Plus, Save, Send, Square, Trash2 } from "lucide-react";
 import type { SenderItem } from "../types/domain";
 import { joinPackets, parseHexPackets, withEol } from "../utils/hexSend";
 
@@ -40,22 +41,20 @@ interface Running {
 
 /**
  * WindTerm Sender: send saved text to one or more sessions, line by line with a delay,
- * repeated a number of times (or until stopped). Docked on the right like the forwarding panel.
+ * repeated a number of times (or until stopped). A hidden sender keeps an active job running.
  */
 export const SenderPanel: React.FC<{
   items: SenderItem[];
   targets: SenderTarget[];
   activePaneId: string | null;
-  /** Pane the panel was opened for (pane menu). */
-  preferredPaneId: string | null;
   onChange: (items: SenderItem[]) => void;
   /** Send raw text or bytes (no line ending added) to the given panes. */
   onSend: (paneIds: string[], data: string | Uint8Array) => void;
-  onClose: () => void;
-}> = ({ items, targets, activePaneId, preferredPaneId, onChange, onSend, onClose }) => {
+  onRunningChange?: (running: boolean) => void;
+}> = ({ items, targets, activePaneId, onChange, onSend, onRunningChange }) => {
   const { t } = useTranslation();
   const [draft, setDraft] = useState<SenderItem>(() => items[0] ?? newSender());
-  const [selected, setSelected] = useState<Set<string>>(() => new Set(preferredPaneId ? [preferredPaneId] : []));
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [running, setRunning] = useState<Running | null>(null);
   const stopRef = useRef(false);
   const pauseRef = useRef(false);
@@ -64,9 +63,6 @@ export const SenderPanel: React.FC<{
   const activeRef = useRef(activePaneId);
   activeRef.current = activePaneId;
 
-  useEffect(() => {
-    if (preferredPaneId) setSelected(new Set([preferredPaneId]));
-  }, [preferredPaneId]);
   useEffect(() => () => void (stopRef.current = true), []);
 
   const resolveTargets = (item: SenderItem): string[] => {
@@ -79,7 +75,7 @@ export const SenderPanel: React.FC<{
       case "selected":
         return live.filter((x) => selected.has(x.paneId)).map((x) => x.paneId);
       default: {
-        const id = preferredPaneId && live.some((x) => x.paneId === preferredPaneId) ? preferredPaneId : activeRef.current;
+        const id = activeRef.current;
         return id ? [id] : [];
       }
     }
@@ -99,6 +95,12 @@ export const SenderPanel: React.FC<{
   const run = async (item: SenderItem) => {
     const ids = resolveTargets(item);
     if (!ids.length || !item.text) return;
+    // While hidden a running sender must never redirect later lines to a newly focused terminal.
+    const send = (data: string | Uint8Array) => {
+      const live = ids.filter(id => targetsRef.current.some(target => target.paneId === id));
+      if (live.length) onSend(live, data);
+      else stopRef.current = true;
+    };
     const eol = EOL[item.eol];
     // Text: one string per line. Hex: one packet of raw bytes per non-blank line.
     let lines: string[] | Uint8Array[];
@@ -123,14 +125,14 @@ export const SenderPanel: React.FC<{
           setRunning({ id: item.id, round, line: i + 1, paused: pauseRef.current });
           await sleep(0);
           if (stopRef.current) break;
-          onSend(resolveTargets(item), one(lines[i]));
+          send(one(lines[i]));
           if (i < lines.length - 1) await sleep(item.lineDelay);
         }
       } else {
         setRunning({ id: item.id, round, line: lines.length, paused: false });
-        onSend(ids, all());
+        send(all());
       }
-      if (round < rounds) await sleep(Math.max(0, item.interval));
+      if (round < rounds) await sleep(Math.max(1, item.interval));
     }
     setRunning(null);
   };
@@ -143,6 +145,10 @@ export const SenderPanel: React.FC<{
   };
 
   const busy = running !== null;
+  useEffect(() => {
+    onRunningChange?.(busy);
+  }, [busy, onRunningChange]);
+  useEffect(() => () => onRunningChange?.(false), [onRunningChange]);
   const targetCount = resolveTargets(draft).length;
   const isHex = draft.mode === "hex";
   const hex = useMemo(() => (isHex ? parseHexPackets(draft.text) : null), [isHex, draft.text]);
@@ -158,12 +164,7 @@ export const SenderPanel: React.FC<{
 
   return (
     <aside className="side-panel sender-panel">
-      <div className="side-panel-header">
-        <Send size={14} /> {t("sender.title")}
-        <button type="button" className="icon-btn-xs" title={t("forward.close")} onClick={onClose}>
-          <X size={13} />
-        </button>
-      </div>
+      <DockHeader />
       <div className="side-panel-body">
         <div className="sender-list">
           {items.map((item) => (

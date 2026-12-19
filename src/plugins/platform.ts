@@ -108,6 +108,8 @@ export class PluginPlatform {
   opened: {pluginId: string; view: PluginView}[] = [];
   active: Partial<Record<DockedViewLocation, string>> = {};
   get modalView() { return this.opened.find(item => isModalLocation(item.view.location)); }
+  /** The workspace owns sidebar selection. Each explicit request (including a repeat) is delivered once. */
+  onSidebar?: {open: (id: string) => void; close: (id: string) => void};
   onSession?: (session: SessionConfig) => string;
   private isLocked = false;
   get locked() { return this.isLocked; }
@@ -192,7 +194,7 @@ export class PluginPlatform {
     if (this.accountPrompt?.pluginId === id) this.chooseSessionAccount(undefined);
     if (runtime) {runtime.background?.close(); for (const client of runtime.clients) client.close(); if (isTauriRuntime()) void invoke("plugin_revoke", {capability: runtime.capability}).catch(() => undefined); this.runtimes.delete(id);}
     this.opened = this.opened.filter(item => item.pluginId !== id);
-    for (const location of ["sidebar", "panel", "tab"] as const) if (!this.opened.some(item => item.pluginId + ":" + item.view.id === this.active[location])) delete this.active[location];
+    for (const location of ["panel", "tab"] as const) if (!this.opened.some(item => item.pluginId + ":" + item.view.id === this.active[location])) delete this.active[location];
     if (error) {if (runtime) runtime.error = error; this.failures.set(id, error);} else this.failures.delete(id);
     this.emit();
   }
@@ -208,17 +210,48 @@ export class PluginPlatform {
     return this.quickCache.list;
   }
   run(id: string, command: string, value?: unknown) { void this.command(id, command, value).catch(() => {this.lastError = i18n.t("plugin.commandFailed"); this.emit();}); }
+  /** Manifest identifiers cannot contain colons. Never trust a saved layout to grant access to a view. */
+  sidebarView(id: string) {
+    const [prefix, pluginId, viewId, extra] = id.split(":");
+    if (prefix !== "plugin" || extra !== undefined) return;
+    const runtime = this.runtimes.get(pluginId);
+    if (!runtime?.entry.enabled || runtime.entry.hidden.includes(viewId)) return;
+    const view = runtime.entry.bundle.manifest.contributes.views?.find(item => item.location === "sidebar" && item.id === viewId);
+    if (view) return {runtime, view};
+  }
+  sidebarPanels() {
+    return this.entries.flatMap(entry => {
+      const manifest = entry.bundle.manifest;
+      if (!entry.enabled || !this.runtimes.has(manifest.id)) return [];
+      return (manifest.contributes.views ?? [])
+        .filter(view => view.location === "sidebar" && !entry.hidden.includes(view.id))
+        .map(view => ({id: `plugin:${manifest.id}:${view.id}`, title: view.title}));
+    });
+  }
   open(id: string, viewId: string) {
     const runtime = this.runtimes.get(id);
     const view = runtime?.entry.bundle.manifest.contributes.views?.find(view => view.id === viewId);
     if (!view) throw new Error("Unknown or disabled plugin view");
     const key = id + ":" + viewId;
+    if (view.location === "sidebar") {
+      if (!this.locked && this.sidebarView("plugin:" + key)) this.onSidebar?.open("plugin:" + key);
+      return;
+    }
     if (isModalLocation(view.location)) this.opened = this.opened.filter(item => !isModalLocation(item.view.location));
     if (!this.opened.some(item => item.pluginId + ":" + item.view.id === key)) this.opened = [...this.opened, {pluginId: id, view}];
     if (!isModalLocation(view.location)) this.active[view.location] = key;
     this.emit();
   }
-  close(key: string) { const view = this.opened.find(item => item.pluginId + ":" + item.view.id === key); this.opened = this.opened.filter(item => item !== view); if (view && !isModalLocation(view.view.location) && this.active[view.view.location] === key) delete this.active[view.view.location]; this.emit(); }
+  close(key: string) {
+    if (this.sidebarView("plugin:" + key)) {
+      if (!this.locked) this.onSidebar?.close("plugin:" + key);
+      return;
+    }
+    const view = this.opened.find(item => item.pluginId + ":" + item.view.id === key);
+    this.opened = this.opened.filter(item => item !== view);
+    if (view && !isModalLocation(view.view.location) && this.active[view.view.location] === key) delete this.active[view.view.location];
+    this.emit();
+  }
   async command(id: string, command: string, value?: unknown) { const runtime = this.runtimes.get(id); if (this.locked || !runtime?.background || !runtime.entry.bundle.manifest.contributes.commands?.some(item => item.id === command)) throw new Error("Plugin unavailable"); await runtime.background.call("command:" + command, value); }
   sessionSources() {
     return this.entries.flatMap(entry => {

@@ -1,3 +1,14 @@
+import {
+  computeDiskIo,
+  parseDiskstats,
+  parseTcpStates,
+  parseThermal,
+  type DiskIoCounters,
+  type DiskIoStats,
+  type TcpStates,
+  type ThermalReading,
+} from "./serverStatsExtra";
+
 /**
  * Server resource monitor: parse the raw output of the sampling script
  * (src-tauri/src/server_stats.rs: /proc/stat, /proc/meminfo, /proc/loadavg, /proc/net/dev,
@@ -33,6 +44,8 @@ export interface RawSample {
   at: number;
   cpu: CpuTimes | null;
   cores: number;
+  /** Per-core jiffies (`cpu0`, `cpu1` ...), in core order; empty when /proc/stat is hidden. */
+  coreTimes?: CpuTimes[];
   /** Bytes. */
   memTotal: number;
   memAvailable: number;
@@ -45,6 +58,10 @@ export interface RawSample {
   disks: DiskUsage[];
   /** Android (`dumpsys battery`), else null. */
   battery?: BatteryInfo | null;
+  /** Whole-disk I/O counters (/proc/diskstats). */
+  diskio?: Record<string, DiskIoCounters>;
+  tcp?: TcpStates | null;
+  thermal?: ThermalReading[];
 }
 
 export interface BatteryInfo {
@@ -75,6 +92,8 @@ export interface ServerStats {
   /** 0-100, null until two samples exist. */
   cpuPercent: number | null;
   cores: number;
+  /** 0-100 per core (null until two samples exist or when a core went offline), in core order. */
+  corePercents: (number | null)[];
   memTotal: number;
   memUsed: number;
   memPercent: number;
@@ -89,6 +108,13 @@ export interface ServerStats {
   txRate: number | null;
   disks: DiskUsage[];
   battery: BatteryInfo | null;
+  /** Per whole disk read / write rate and busy percent. */
+  diskIo: DiskIoStats[];
+  /** Sum over all disks, null until a rate is known. */
+  diskReadRate: number | null;
+  diskWriteRate: number | null;
+  tcp: TcpStates | null;
+  thermal: ThermalReading[];
 }
 
 /** Split the script output into `@@name` sections. */
@@ -109,24 +135,39 @@ export function splitSections(text: string): Map<string, string[]> {
   return out;
 }
 
-/** The aggregate `cpu` line of /proc/stat plus the number of `cpuN` lines. */
-export function parseProcStat(lines: string[]): { cpu: CpuTimes | null; cores: number } {
+function cpuTimesOf(parts: string[]): CpuTimes | null {
+  // user nice system idle iowait irq softirq steal [guest guest_nice]
+  const v = parts.slice(1, 9).map((x) => Number(x) || 0);
+  if (v.length < 4) return null;
+  return { total: v.reduce((a, b) => a + b, 0), idle: v[3] + (v[4] ?? 0) };
+}
+
+/** The aggregate `cpu` line of /proc/stat, the number of `cpuN` lines, and each core's times. */
+export function parseProcStat(lines: string[]): { cpu: CpuTimes | null; cores: number; coreTimes: CpuTimes[] } {
   let cpu: CpuTimes | null = null;
   let cores = 0;
+  const byIndex = new Map<number, CpuTimes>();
   for (const line of lines) {
     const parts = line.trim().split(/\s+/);
     if (parts[0] === "cpu") {
-      // user nice system idle iowait irq softirq steal [guest guest_nice]
-      const v = parts.slice(1, 9).map((x) => Number(x) || 0);
-      if (v.length >= 4) {
-        const total = v.reduce((a, b) => a + b, 0);
-        cpu = { total, idle: v[3] + (v[4] ?? 0) };
-      }
+      cpu = cpuTimesOf(parts);
     } else if (/^cpu\d+$/.test(parts[0])) {
       cores++;
+      const t = cpuTimesOf(parts);
+      if (t) byIndex.set(Number(parts[0].slice(3)), t);
     }
   }
-  return { cpu, cores };
+  const coreTimes = [...byIndex.entries()].sort((a, b) => a[0] - b[0]).map(([, t]) => t);
+  return { cpu, cores, coreTimes };
+}
+
+/** Busy percentage between two readings of one CPU line; null when no time passed. */
+export function cpuBusyPercent(prev: CpuTimes | undefined, cur: CpuTimes | undefined): number | null {
+  if (!prev || !cur) return null;
+  const dTotal = cur.total - prev.total;
+  const dIdle = cur.idle - prev.idle;
+  if (dTotal <= 0 || dIdle < 0) return null;
+  return Math.min(100, Math.max(0, ((dTotal - dIdle) / dTotal) * 100));
 }
 
 /** /proc/meminfo in bytes. MemAvailable when the kernel has it (3.14+), else estimated. */
@@ -248,7 +289,7 @@ export function parseServerSample(text: string, at: number): ParseResult {
   const cpuLines = sec.get("cpu") ?? [];
   const memLines = sec.get("mem");
   if (!memLines) return { supported: false, os: "" };
-  const { cpu, cores } = parseProcStat(cpuLines);
+  const { cpu, cores, coreTimes } = parseProcStat(cpuLines);
   const mem = parseMeminfo(memLines);
   if (!cpu && mem.memTotal === 0) return { supported: false, os: "" };
   return {
@@ -257,12 +298,16 @@ export function parseServerSample(text: string, at: number): ParseResult {
       at,
       cpu,
       cores,
+      coreTimes,
       ...mem,
       load: parseLoadavg(sec.get("load") ?? []),
       uptime: parseUptime(sec.get("uptime") ?? []),
       nics: parseNetDev(sec.get("net") ?? []),
       disks: parseDf(sec.get("df") ?? []),
       battery: sec.has("battery") ? parseBattery(sec.get("battery") ?? []) : null,
+      diskio: parseDiskstats(sec.get("diskio") ?? []),
+      tcp: parseTcpStates(sec.get("tcp") ?? []),
+      thermal: parseThermal(sec.get("thermal") ?? []),
     },
   };
 }
@@ -293,6 +338,10 @@ export function computeServerStats(prev: RawSample | null, cur: RawSample): Serv
     const dIdle = cur.cpu.idle - usable.cpu.idle;
     if (dTotal > 0 && dIdle >= 0) cpuPercent = Math.min(100, Math.max(0, ((dTotal - dIdle) / dTotal) * 100));
   }
+  const curCores = cur.coreTimes ?? [];
+  const prevCores = usable?.coreTimes ?? [];
+  // Same number of cores in both samples, else (hot-plug) wait for the next one.
+  const corePercents = curCores.map((c, i) => (prevCores.length === curCores.length ? cpuBusyPercent(prevCores[i], c) : null));
   const secs = usable ? sampleInterval(usable, cur) : 0;
   const nics: NicStats[] = Object.entries(cur.nics).map(([name, c]) => ({
     name,
@@ -306,12 +355,15 @@ export function computeServerStats(prev: RawSample | null, cur: RawSample): Serv
   const physical = nics.filter((n) => !n.virtual);
   const sum = (key: "rxRate" | "txRate") =>
     physical.length && physical.every((n) => n[key] != null) ? physical.reduce((a, n) => a + (n[key] ?? 0), 0) : null;
+  const diskIo = computeDiskIo(usable?.diskio, cur.diskio, secs);
+  const ioKnown = diskIo.length > 0 && diskIo.every((d) => d.readRate != null && d.writeRate != null);
   const memUsed = Math.max(0, cur.memTotal - cur.memAvailable);
   const swapUsed = Math.max(0, cur.swapTotal - cur.swapFree);
   const pct = (used: number, total: number) => (total > 0 ? (used / total) * 100 : 0);
   return {
     cpuPercent,
     cores: cur.cores,
+    corePercents,
     memTotal: cur.memTotal,
     memUsed,
     memPercent: pct(memUsed, cur.memTotal),
@@ -325,6 +377,11 @@ export function computeServerStats(prev: RawSample | null, cur: RawSample): Serv
     txRate: sum("txRate"),
     disks: cur.disks,
     battery: cur.battery ?? null,
+    diskIo,
+    diskReadRate: ioKnown ? diskIo.reduce((a, d) => a + (d.readRate ?? 0), 0) : null,
+    diskWriteRate: ioKnown ? diskIo.reduce((a, d) => a + (d.writeRate ?? 0), 0) : null,
+    tcp: cur.tcp ?? null,
+    thermal: cur.thermal ?? [],
   };
 }
 
@@ -354,4 +411,547 @@ export function formatServerUptime(secs: number | null): string {
   if (d > 0) return `${d}d ${h}h`;
   if (h > 0) return `${h}h ${m}m`;
   return `${m}m`;
+}
+
+// ------------------------------------------------------------ Processes
+
+export interface ServerProcess {
+  pid: number;
+  ppid: number;
+  user: string;
+  /** CPU percentage (0+), null when ps output has no %CPU column. */
+  cpu: number | null;
+  /** Memory percentage (0-100), null when ps output has no %MEM column. */
+  mem: number | null;
+  /** Resident set size in bytes, null when unavailable. */
+  rss: number | null;
+  state: string;
+  /** Short executable name derived from `command`. */
+  name: string;
+  /** Full command line. */
+  command: string;
+}
+
+export type ProcessSortKey = "cpu" | "rss" | "pid" | "name";
+
+/** Short process name from a command line (e.g. `/usr/sbin/nginx -g ...` -> `nginx`, `[kworker/0:1]` kept). */
+export function processDisplayName(command: string): string {
+  const trimmed = command.trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("[") && trimmed.endsWith("]")) return trimmed;
+  const first = trimmed.split(/\s+/)[0] ?? "";
+  const stripped = first.replace(/^-+/, "").replace(/:+$/, "");
+  const slash = stripped.lastIndexOf("/");
+  const base = slash >= 0 ? stripped.slice(slash + 1) : stripped;
+  return base || first;
+}
+
+/** Parse an RSS value from ps (KiB by default, or with K/M/G suffix on BusyBox). Returns bytes or null. */
+function parsePsRssBytes(raw: string): number | null {
+  const m = /^(\d+(?:\.\d+)?)([kKmMgGtT])?$/.exec(raw.trim());
+  if (!m) return null;
+  const v = Number(m[1]);
+  if (!Number.isFinite(v)) return null;
+  const u = (m[2] ?? "k").toLowerCase();
+  const mul = u === "g" ? 1024 ** 3 : u === "m" ? 1024 ** 2 : u === "t" ? 1024 ** 4 : 1024;
+  return Math.round(v * mul);
+}
+
+function parseFinite(raw: string | undefined): number | null {
+  if (raw == null || raw === "" || raw === "-") return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** Parse `ps` output with a header row (toybox / BusyBox / generic). */
+function parseHeaderedPs(lines: string[]): ServerProcess[] {
+  if (lines.length < 2) return [];
+  const cols = lines[0].trim().split(/\s+/).map((c) => c.toUpperCase());
+  const idx = (...names: string[]) => cols.findIndex((c) => names.includes(c));
+  const pidI = idx("PID");
+  const cmdI = idx("ARGS", "COMMAND", "CMD", "NAME");
+  if (pidI < 0 || cmdI < 0) return [];
+  const ppidI = idx("PPID");
+  const userI = idx("USER", "UID");
+  const cpuI = idx("%CPU", "CPU");
+  const memI = idx("%MEM", "MEM");
+  const rssI = idx("RSS", "VSZ");
+  const statI = idx("STAT", "S", "STATE");
+  const out: ServerProcess[] = [];
+
+  for (let i = 1; i < lines.length; i++) {
+    const parts = lines[i].trim().split(/\s+/);
+    if (parts.length < cols.length) continue;
+    const pid = Number(parts[pidI]);
+    if (!Number.isInteger(pid) || pid < 0) continue;
+    // Android toolbox ps prints an unnamed single-char state letter right before NAME.
+    let state = statI >= 0 ? parts[statI] ?? "" : "";
+    let cmdStart = cmdI;
+    if (statI < 0 && parts.length > cols.length && (parts[cmdI]?.length ?? 0) === 1) {
+      state = parts[cmdI];
+      cmdStart = cmdI + 1;
+    }
+    const command = parts.slice(cmdStart).join(" ");
+    if (!command) continue;
+    out.push({
+      pid,
+      ppid: ppidI >= 0 ? Number(parts[ppidI]) || 0 : 0,
+      user: userI >= 0 ? parts[userI] ?? "" : "",
+      cpu: cpuI >= 0 ? parseFinite(parts[cpuI]) : null,
+      mem: memI >= 0 ? parseFinite(parts[memI]) : null,
+      rss: rssI >= 0 ? parsePsRssBytes(parts[rssI] ?? "") : null,
+      state,
+      name: processDisplayName(command),
+      command,
+    });
+  }
+  return out;
+}
+
+/** Parse output of `server_stats::PROCESSES_SCRIPT`. */
+export function parseServerProcesses(text: string): ServerProcess[] {
+  const sec = splitSections(text);
+  const lines = sec.get("ps_mode") ?? [];
+  if (lines.length === 0) return [];
+  const [mode, ...rows] = lines;
+  if (mode === "procps") {
+    const out: ServerProcess[] = [];
+    const re = /^(\d+)\s+(\d+)\s+(\S+)\s+([\d.]+|-)\s+([\d.]+|-)\s+(\d+|-)\s+(\S+)\s+(.*)$/;
+    for (const row of rows) {
+      const m = re.exec(row.trim());
+      if (!m) continue;
+      const command = m[8].trim();
+      if (!command) continue;
+      const rssKb = parseFinite(m[6]);
+      out.push({
+        pid: Number(m[1]),
+        ppid: Number(m[2]),
+        user: m[3],
+        cpu: parseFinite(m[4]),
+        mem: parseFinite(m[5]),
+        rss: rssKb != null ? Math.round(rssKb * 1024) : null,
+        state: m[7],
+        name: processDisplayName(command),
+        command,
+      });
+    }
+    return out;
+  }
+  return parseHeaderedPs(rows);
+}
+
+export function filterAndSortProcesses(
+  procs: ServerProcess[],
+  query: string,
+  sort: ProcessSortKey
+): ServerProcess[] {
+  const needle = query.trim().toLowerCase();
+  const filtered = needle
+    ? procs.filter(
+        (p) =>
+          p.name.toLowerCase().includes(needle) ||
+          p.command.toLowerCase().includes(needle) ||
+          p.user.toLowerCase().includes(needle) ||
+          String(p.pid).includes(needle)
+      )
+    : procs;
+  return [...filtered].sort((a, b) => {
+    if (sort === "cpu") {
+      return (b.cpu ?? -1) - (a.cpu ?? -1) || (b.rss ?? -1) - (a.rss ?? -1) || a.pid - b.pid;
+    }
+    if (sort === "rss") {
+      return (b.rss ?? -1) - (a.rss ?? -1) || (b.cpu ?? -1) - (a.cpu ?? -1) || a.pid - b.pid;
+    }
+    if (sort === "pid") return a.pid - b.pid;
+    return a.name.localeCompare(b.name) || a.pid - b.pid;
+  });
+}
+
+/** Reverse a sorted list (the UI toggles ascending / descending on the same key). */
+/** Lower bounds of heat levels 1-5 for a process' CPU (% of one core, as ps reports it). */
+const CPU_HEAT = [0.5, 5, 20, 50, 90];
+/** Lower bounds of heat levels 1-5 for a process' memory (% of total RAM). */
+const MEM_HEAT = [0.5, 2, 5, 15, 40];
+
+/**
+ * Heat level 0-5 used to shade a process' CPU / memory cell (like Task Manager). CPU is per core,
+ * so one process spinning a whole core is already the hottest level on a many-core server.
+ */
+export function processHeat(kind: "cpu" | "mem", value: number | null): number {
+  if (value == null || !Number.isFinite(value)) return 0;
+  const steps = kind === "cpu" ? CPU_HEAT : MEM_HEAT;
+  let level = 0;
+  while (level < steps.length && value >= steps[level]) level++;
+  return level;
+}
+
+export function sortProcesses(
+  procs: ServerProcess[],
+  query: string,
+  sort: ProcessSortKey,
+  desc: boolean
+): ServerProcess[] {
+  const base = filterAndSortProcesses(procs, query, sort);
+  // cpu / rss are descending by nature: `desc` flips relative to that natural order.
+  const natural = sort === "cpu" || sort === "rss";
+  return desc === natural ? base : base.slice().reverse();
+}
+
+export interface ProcessTreeRow {
+  proc: ServerProcess;
+  depth: number;
+  /** Direct children, used to show a collapse marker. */
+  children: number;
+}
+
+/**
+ * Parent / child order of the processes (roots first, siblings by CPU then PID). Processes whose
+ * parent is not in the list count as roots. With a query, matching processes keep their ancestors
+ * so the branch stays readable. `collapsed` hides the subtree of the given pids.
+ */
+export function flattenProcessTree(
+  procs: ServerProcess[],
+  query = "",
+  collapsed: ReadonlySet<number> = new Set()
+): ProcessTreeRow[] {
+  const byPid = new Map<number, ServerProcess>();
+  for (const p of procs) byPid.set(p.pid, p);
+  const needle = query.trim().toLowerCase();
+  let keep: Set<number> | null = null;
+  if (needle) {
+    keep = new Set();
+    for (const p of procs) {
+      const hit =
+        p.name.toLowerCase().includes(needle) ||
+        p.command.toLowerCase().includes(needle) ||
+        p.user.toLowerCase().includes(needle) ||
+        String(p.pid).includes(needle);
+      if (!hit) continue;
+      let cur: ServerProcess | undefined = p;
+      const guard = new Set<number>();
+      while (cur && !keep.has(cur.pid) && !guard.has(cur.pid)) {
+        guard.add(cur.pid);
+        keep.add(cur.pid);
+        cur = byPid.get(cur.ppid);
+      }
+    }
+  }
+  const kids = new Map<number, ServerProcess[]>();
+  const roots: ServerProcess[] = [];
+  for (const p of procs) {
+    if (keep && !keep.has(p.pid)) continue;
+    if (p.ppid !== p.pid && byPid.has(p.ppid) && (!keep || keep.has(p.ppid))) {
+      const arr = kids.get(p.ppid) ?? [];
+      arr.push(p);
+      kids.set(p.ppid, arr);
+    } else {
+      roots.push(p);
+    }
+  }
+  const order = (a: ServerProcess, b: ServerProcess) => (b.cpu ?? -1) - (a.cpu ?? -1) || a.pid - b.pid;
+  roots.sort(order);
+  const out: ProcessTreeRow[] = [];
+  const seen = new Set<number>();
+  const walk = (p: ServerProcess, depth: number) => {
+    if (seen.has(p.pid)) return;
+    seen.add(p.pid);
+    const children = (kids.get(p.pid) ?? []).slice().sort(order);
+    out.push({ proc: p, depth, children: children.length });
+    if (collapsed.has(p.pid)) return;
+    for (const c of children) walk(c, depth + 1);
+  };
+  for (const r of roots) walk(r, 0);
+  return out;
+}
+
+// ------------------------------------------------------------ Docker
+
+export type DockerStatus = "ok" | "not_installed" | "permission_denied" | "daemon_down" | "error";
+
+export interface DockerContainer {
+  id: string;
+  shortId: string;
+  name: string;
+  image: string;
+  /** Lowercased container state: running, exited, paused, restarting, created, dead... */
+  state: string;
+  /** Human-readable status, e.g. "Up 3 hours (healthy)". */
+  status: string;
+  ports: string;
+  runningFor: string;
+  /** CPU percentage from `docker stats --no-stream` (running containers only). */
+  cpuPercent: number | null;
+  memUsage: string;
+  memPercent: number | null;
+  netIO: string;
+  blockIO: string;
+  pids: number | null;
+}
+
+export interface DockerImage {
+  id: string;
+  repository: string;
+  tag: string;
+  size: string;
+  createdSince: string;
+}
+
+export interface DockerNetwork {
+  id: string;
+  shortId: string;
+  name: string;
+  driver: string;
+  scope: string;
+}
+
+export interface DockerVolume {
+  name: string;
+  driver: string;
+  mountpoint: string;
+}
+
+/** One row of `docker system df` (Images / Containers / Local Volumes / Build Cache). */
+export interface DockerDiskUsage {
+  type: string;
+  /** Chinese / English label resolved from `type` by the view. */
+  total: number | null;
+  size: string;
+  reclaimable: string;
+}
+
+export interface DockerSnapshot {
+  status: DockerStatus;
+  version: string;
+  error: string;
+  containers: DockerContainer[];
+  images: DockerImage[];
+  networks: DockerNetwork[];
+  volumes: DockerVolume[];
+  diskUsage: DockerDiskUsage[];
+}
+
+interface DockerStatRow {
+  cpuPercent: number | null;
+  memUsage: string;
+  memPercent: number | null;
+  netIO: string;
+  blockIO: string;
+  pids: number | null;
+}
+
+function parsePercent(raw: string | undefined): number | null {
+  if (!raw) return null;
+  const n = Number(raw.trim().replace(/%$/, ""));
+  return Number.isFinite(n) ? n : null;
+}
+
+function containerStateRank(state: string): number {
+  switch (state) {
+    case "running":
+      return 0;
+    case "restarting":
+      return 1;
+    case "paused":
+      return 2;
+    case "created":
+      return 3;
+    case "exited":
+      return 4;
+    default:
+      return 5;
+  }
+}
+
+/** Parse output of `server_stats::DOCKER_SCRIPT`. */
+export function parseDockerSnapshot(text: string): DockerSnapshot {
+  const sec = splitSections(text);
+  const statusLines = sec.get("docker_status") ?? [];
+  const rawStatus = statusLines[0] ?? "";
+  const known: DockerStatus[] = ["ok", "not_installed", "permission_denied", "daemon_down", "error"];
+  const status: DockerStatus = known.includes(rawStatus as DockerStatus) ? (rawStatus as DockerStatus) : "error";
+  if (status !== "ok") {
+    return {
+      status,
+      version: "",
+      error: statusLines.slice(1).join("\n").trim(),
+      containers: [],
+      images: [],
+      networks: [],
+      volumes: [],
+      diskUsage: [],
+    };
+  }
+
+  const version = (sec.get("docker_version") ?? [])[0]?.trim() ?? "";
+  const statsById = new Map<string, DockerStatRow>();
+  for (const line of sec.get("docker_stats") ?? []) {
+    const parts = line.split("|");
+    if (parts.length < 7) continue;
+    const id = parts[0].trim();
+    if (!id) continue;
+    const row: DockerStatRow = {
+      cpuPercent: parsePercent(parts[1]),
+      memUsage: parts[2].trim(),
+      memPercent: parsePercent(parts[3]),
+      netIO: parts[4].trim(),
+      blockIO: parts[5].trim(),
+      pids: parseFinite(parts[6].trim()),
+    };
+    statsById.set(id, row);
+    if (id.length > 12) statsById.set(id.slice(0, 12), row);
+  }
+
+  const containers: DockerContainer[] = [];
+  for (const line of sec.get("docker_containers") ?? []) {
+    const parts = line.split("|");
+    if (parts.length < 5) continue;
+    const id = parts[0].trim();
+    if (!id) continue;
+    const shortId = id.slice(0, 12);
+    const stat = statsById.get(id) ?? statsById.get(shortId);
+    containers.push({
+      id,
+      shortId,
+      name: (parts[1] ?? "").trim().replace(/^\/+/, ""),
+      image: (parts[2] ?? "").trim(),
+      state: (parts[3] ?? "").trim().toLowerCase(),
+      status: (parts[4] ?? "").trim(),
+      ports: (parts[5] ?? "").trim(),
+      runningFor: (parts[6] ?? "").trim(),
+      cpuPercent: stat?.cpuPercent ?? null,
+      memUsage: stat?.memUsage ?? "",
+      memPercent: stat?.memPercent ?? null,
+      netIO: stat?.netIO ?? "",
+      blockIO: stat?.blockIO ?? "",
+      pids: stat?.pids ?? null,
+    });
+  }
+  containers.sort((a, b) => containerStateRank(a.state) - containerStateRank(b.state) || a.name.localeCompare(b.name));
+
+  const images: DockerImage[] = [];
+  for (const line of sec.get("docker_images") ?? []) {
+    const parts = line.split("|");
+    if (parts.length < 4) continue;
+    const id = parts[0].trim();
+    if (!id) continue;
+    images.push({
+      id,
+      repository: (parts[1] ?? "").trim(),
+      tag: (parts[2] ?? "").trim(),
+      size: (parts[3] ?? "").trim(),
+      createdSince: (parts[4] ?? "").trim(),
+    });
+  }
+
+  const networks: DockerNetwork[] = [];
+  for (const line of sec.get("docker_networks") ?? []) {
+    const parts = line.split("|");
+    if (parts.length < 3) continue;
+    const id = parts[0].trim();
+    const name = (parts[1] ?? "").trim();
+    if (!id || !name) continue;
+    networks.push({
+      id,
+      shortId: id.slice(0, 12),
+      name,
+      driver: (parts[2] ?? "").trim(),
+      scope: (parts[3] ?? "").trim(),
+    });
+  }
+
+  const volumes: DockerVolume[] = [];
+  for (const line of sec.get("docker_volumes") ?? []) {
+    const parts = line.split("|");
+    if (parts.length < 2) continue;
+    const name = parts[0].trim();
+    if (!name) continue;
+    volumes.push({
+      name,
+      driver: (parts[1] ?? "").trim(),
+      mountpoint: (parts[2] ?? "").trim(),
+    });
+  }
+
+  const diskUsage: DockerDiskUsage[] = [];
+  for (const line of sec.get("docker_df") ?? []) {
+    const parts = line.split("|");
+    if (parts.length < 3) continue;
+    const type = parts[0].trim();
+    if (!type) continue;
+    diskUsage.push({
+      type,
+      total: parseFinite(parts[1]?.trim()),
+      size: (parts[2] ?? "").trim(),
+      reclaimable: (parts[3] ?? "").trim(),
+    });
+  }
+
+  return { status: "ok", version, error: "", containers, images, networks, volumes, diskUsage };
+}
+
+export function filterDockerContainers(
+  containers: DockerContainer[],
+  query: string,
+  onlyRunning: boolean
+): DockerContainer[] {
+  const needle = query.trim().toLowerCase();
+  return containers.filter((c) => {
+    if (onlyRunning && c.state !== "running") return false;
+    if (!needle) return true;
+    return (
+      c.name.toLowerCase().includes(needle) ||
+      c.image.toLowerCase().includes(needle) ||
+      c.shortId.toLowerCase().includes(needle) ||
+      c.ports.toLowerCase().includes(needle) ||
+      c.state.includes(needle)
+    );
+  });
+}
+
+export function filterDockerImages(images: DockerImage[], query: string): DockerImage[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return images;
+  return images.filter(
+    (img) =>
+      img.repository.toLowerCase().includes(needle) ||
+      img.tag.toLowerCase().includes(needle) ||
+      img.id.toLowerCase().includes(needle)
+  );
+}
+
+export function filterDockerNetworks(networks: DockerNetwork[], query: string): DockerNetwork[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return networks;
+  return networks.filter(
+    (n) =>
+      n.name.toLowerCase().includes(needle) ||
+      n.driver.toLowerCase().includes(needle) ||
+      n.shortId.toLowerCase().includes(needle)
+  );
+}
+
+export function filterDockerVolumes(volumes: DockerVolume[], query: string): DockerVolume[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return volumes;
+  return volumes.filter((v) => v.name.toLowerCase().includes(needle) || v.mountpoint.toLowerCase().includes(needle));
+}
+
+/** Docker's built-in objects that `docker network rm` / `volume rm` must not be offered for. */
+export function isBuiltinNetwork(n: DockerNetwork): boolean {
+  return n.name === "bridge" || n.name === "host" || n.name === "none";
+}
+
+/** Reasons a container may be removed / started, shown next to the menu items. */
+export function containerCanRemove(c: DockerContainer): boolean {
+  return c.state !== "removing";
+}
+
+/**
+ * Shell command that changes into a volume's mount point. The path comes from
+ * `docker volume ls`, so it is single-quoted (POSIX) before being typed into the shell.
+ */
+export function volumeCdCommand(mountpoint: string): string {
+  const path = mountpoint.trim();
+  if (!path) return "";
+  return `cd '${path.replace(/'/g, `'\\''`)}'`;
 }

@@ -59,6 +59,27 @@ jobs:
       - name: Rust tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --workspace --lib
 
+      - name: Check Windows PowerShell history integration on PSReadLine 2.0 and 2.3
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          foreach ($v in "2.0.0", "2.3.4") {
+            $moduleRoot = Join-Path $env:RUNNER_TEMP "nexterm-psrl-$v"
+            New-Item -ItemType Directory -Force -Path $moduleRoot | Out-Null
+            $installed = Get-Module -ListAvailable -Name PSReadLine |
+              Where-Object { $_.Version -eq [version]$v } | Select-Object -First 1
+            if ($installed) {
+              $target = New-Item -ItemType Directory -Force -Path "$moduleRoot\PSReadLine\$v"
+              Copy-Item "$($installed.ModuleBase)\*" -Destination $target.FullName -Recurse
+            } else {
+              Save-Module -Name PSReadLine -RequiredVersion $v -Repository PSGallery -Path $moduleRoot -Force
+            }
+            $env:NX_TEST_PSMODULEPATH = "$moduleRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules"
+            $env:NX_TEST_PSREADLINE_VERSION = $v
+            cargo test --manifest-path src-tauri/Cargo.toml -p nexterm-core --lib powershell_integration -- --ignored
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
       # Database drivers use SChannel (native-tls) or rustls + ring: a feature that pulls in
       # aws-lc-rs or a vendored OpenSSL would need NASM / Perl to build (see CLAUDE.md, db/).
       - name: No aws-lc / OpenSSL in the Windows build

@@ -4,7 +4,8 @@
  * printing, CSV / TSV parsing and Markdown rendering.
  */
 import { renderMarkdown } from "../utils/markdownLite";
-import { looksBinary, parseDelimited, type PreviewKind } from "../utils/sftpPaths";
+import { parseDelimited } from "../utils/delimited";
+import { looksBinary, TABLE_ROW_LIMIT, type PreviewKind } from "../utils/sftpPaths";
 
 export interface PreviewJob {
   id: number;
@@ -45,7 +46,7 @@ self.onmessage = (ev: MessageEvent<PreviewJob>) => {
         return post({ id, ok: true, html: renderMarkdown(text), text, encoding });
       case "csv":
       case "tsv": {
-        const { rows, truncated } = parseDelimited(text, kind === "csv" ? "," : "\t");
+        const { rows, truncated } = parseDelimited(text, kind === "csv" ? "," : "\t", TABLE_ROW_LIMIT);
         return post({ id, ok: true, rows, truncated, encoding });
       }
       default:

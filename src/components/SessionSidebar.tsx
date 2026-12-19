@@ -1,3 +1,4 @@
+import { DockHeader } from "./sidebar/DockHeader";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -11,26 +12,28 @@ import {
   FolderPlus,
   KeyRound,
   LayoutList,
+  Pin,
   Play,
   Plus,
   Search,
+  Star,
   Trash2,
 } from "lucide-react";
 import {
   buildSessionTree,
+  frequentSessions,
   groupNameError,
   isInGroupPath,
-  movedGroupPath,
   normalizeGroupPath,
   parentGroup,
-  remapGroupPath,
   renamedGroupPath,
+  setSessionFrequent,
   type SessionSortMode,
   type SessionTreeNode,
   type SessionUsage,
 } from "../utils/sessionTree";
 import { allGroupPaths, siblingsAfterDrop, type SessionFolders } from "../utils/sessionFolders";
-import type { SessionConfig } from "../types/domain";
+import type { SessionConfig, SessionSections } from "../types/domain";
 import { QuickIcon } from "./QuickIcon";
 import { IconPickerDialog } from "./IconPicker";
 import { ProtocolBadge } from "./ProtocolBadge";
@@ -54,6 +57,7 @@ export interface SessionOpenState {
 }
 
 interface SessionSidebarProps {
+  visible?: boolean;
   sessions: SessionConfig[];
   selectedSessionId: string | null;
   onSelectSession: (id: string) => void;
@@ -63,7 +67,19 @@ interface SessionSidebarProps {
   onFocusSession: (session: SessionConfig) => void;
   onFocusPluginSession: (key: string) => boolean;
   openState: Record<string, SessionOpenState>;
+  sections?: SessionSections;
+  onChangeSections: (sections: SessionSections) => void;
+  collapsedPaths: string[];
+  setCollapsedPaths: React.Dispatch<React.SetStateAction<string[]>>;
+  frequentOpen?: boolean;
+  onToggleFrequent?: () => void;
   onOpenInSplit: (session: SessionConfig) => void;
+  /** SSH sessions: open an SFTP file manager tab with the same login. */
+  onOpenFilesTab?: (session: SessionConfig) => void;
+  /** SSH sessions: an API draft going through the session. */
+  onDebugApi?: (session: SessionConfig) => void;
+  /** SSH sessions: the session editor with a new API session going through the session. */
+  onNewApiSession?: (session: SessionConfig) => void;
   onCreateSession: () => void;
   onEditSession: (session: SessionConfig) => void;
   /** Open the session form prefilled with `session`, as a new session (ADB devices). */
@@ -104,16 +120,15 @@ interface SessionSidebarProps {
    * after the move) when dropped before / after another folder. false when it did not happen.
    */
   onPlaceGroup?: (path: string, parent: string, order?: string[]) => Promise<boolean>;
-  /** Persisted collapsed folder paths (`fullPath -> true`). */
-  collapsedPaths?: Record<string, boolean>;
-  onCollapsedPathsChange?: (updater: (prev: Record<string, boolean>) => Record<string, boolean>) => void;
 }
 
 const EMPTY_FOLDERS: SessionFolders = {};
+const DEFAULT_SECTIONS: SessionSections = {};
 
 const SORT_MODES: SessionSortMode[] = ["default", "name", "recent", "frequent"];
 
 export const SessionSidebar: React.FC<SessionSidebarProps> = ({
+  visible = true,
   sessions,
   selectedSessionId,
   onSelectSession,
@@ -121,7 +136,16 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
   onFocusSession,
   onFocusPluginSession,
   openState,
+  sections: savedSections,
+  onChangeSections,
+  collapsedPaths,
+  setCollapsedPaths,
+  frequentOpen = true,
+  onToggleFrequent,
   onOpenInSplit,
+  onOpenFilesTab,
+  onDebugApi,
+  onNewApiSession,
   onCreateSession,
   onEditSession,
   onNewSessionFrom,
@@ -145,25 +169,12 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
   onSetSessionIcon,
   onMoveSession,
   onPlaceGroup,
-  collapsedPaths: controlledCollapsedPaths,
-  onCollapsedPathsChange,
 }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
   const [filter, setFilter] = useState("");
-  const [localCollapsedPaths, setLocalCollapsedPaths] = useState<Record<string, boolean>>({});
-  const collapsedPaths = controlledCollapsedPaths ?? localCollapsedPaths;
-  const setCollapsedPaths = (updater: (prev: Record<string, boolean>) => Record<string, boolean>) => {
-    const clean = (prev: Record<string, boolean>) => {
-      const next: Record<string, boolean> = {};
-      for (const [k, v] of Object.entries(updater(prev))) {
-        if (v) next[k] = true;
-      }
-      return next;
-    };
-    if (onCollapsedPathsChange) onCollapsedPathsChange(clean);
-    else setLocalCollapsedPaths(clean);
-  };
+  const collapsed = useMemo(() => new Set(collapsedPaths), [collapsedPaths]);
+  const expandFolder = (path: string) => setCollapsedPaths((prev) => prev.filter((p) => p !== path));
   /** The group being renamed in place, and the typed name. */
   const [renaming, setRenaming] = useState<{ path: string; name: string } | null>(null);
   const renameError = renaming ? groupNameError(renaming.name) : null;
@@ -182,15 +193,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
     } finally {
       committing.current = false;
     }
-    if (done) {
-      setRenaming(null);
-      // Keep the folders folded as they were.
-      if (to !== path) {
-        setCollapsedPaths((prev) =>
-          Object.fromEntries(Object.entries(prev).map(([key, value]) => [remapGroupPath(key, path, to), value]))
-        );
-      }
-    }
+    if (done) setRenaming(null);
   };
 
   const tree = useMemo(
@@ -210,7 +213,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
     if (!onCreateGroup) return;
     // Empty folders are hidden while filtering.
     setFilter("");
-    if (parent) setCollapsedPaths((prev) => ({ ...prev, [parent]: false }));
+    if (parent) expandFolder(parent);
     setCreating({ parent, name: "" });
   };
   const commitCreate = () => {
@@ -317,31 +320,18 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
     return Boolean(onMoveSession) && groupOfSession(src.id) !== "";
   };
 
-  const placeGroup = (path: string, parent: string, order?: string[]) => {
-    const to = movedGroupPath(path, parent);
-    if (!onPlaceGroup || to === null) return;
-    void onPlaceGroup(path, parent, order).then((done) => {
-      // Keep the folders folded as they were.
-      if (done && to !== path) {
-        setCollapsedPaths((prev) =>
-          Object.fromEntries(Object.entries(prev).map(([key, value]) => [remapGroupPath(key, path, to), value]))
-        );
-      }
-    });
-  };
-
   const dropOnFolder = (path: string, siblings: string[], pos: DropPos) => {
     const src = dragRef.current;
     if (!src) return;
     if (src.kind === "session") onMoveSession?.(src.id, path);
-    else if (pos === "into") placeGroup(src.path, path);
-    else placeGroup(src.path, parentGroup(path), siblingsAfterDrop(siblings, src.path, path, pos === "after"));
+    else if (pos === "into") void onPlaceGroup?.(src.path, path);
+    else void onPlaceGroup?.(src.path, parentGroup(path), siblingsAfterDrop(siblings, src.path, path, pos === "after"));
   };
 
   const dropOnSession = (s: SessionConfig, pos: DropPos) => {
     const src = dragRef.current;
     if (!src) return;
-    if (src.kind === "folder") placeGroup(src.path, normalizeGroupPath(s.group));
+    if (src.kind === "folder") void onPlaceGroup?.(src.path, normalizeGroupPath(s.group));
     else if (pos === "into") onMoveSession?.(src.id, s.group);
     else onMoveSession?.(src.id, s.group, { id: s.id, after: pos === "after" });
   };
@@ -349,7 +339,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
   const dropOnRoot = () => {
     const src = dragRef.current;
     if (!src) return;
-    if (src.kind === "folder") placeGroup(src.path, "");
+    if (src.kind === "folder") void onPlaceGroup?.(src.path, "");
     else onMoveSession?.(src.id, "");
   };
 
@@ -392,17 +382,43 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
     e.target === e.currentTarget || (e.target instanceof HTMLElement && e.target.hasAttribute("data-tree-blank"));
   const rootFolders = tree.flatMap((n) => (n.kind === "folder" ? [n.fullPath] : []));
 
+  const sections = savedSections ?? DEFAULT_SECTIONS;
+  const { showFrequent = false } = sections;
+  const { rows: frequent, pinned } = useMemo(
+    () => frequentSessions(sessions, usage, sections),
+    [sessions, usage, sections]
+  );
+
+  /** One collapsible section above the tree ("Frequent"). */
+  const renderSection = (
+    key: string,
+    icon: React.ReactNode,
+    label: string,
+    title: string,
+    open: boolean,
+    onToggle: () => void,
+    rows: React.ReactNode[]
+  ) =>
+    rows.length > 0 ? (
+      <div className="tree-folder-block sidebar-section" key={key}>
+        <div className="tree-folder-row" style={{ paddingLeft: "8px" }} title={title} onClick={onToggle}>
+          {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          {icon}
+          <span className="folder-name">{label}</span>
+        </div>
+        {open && <div className="tree-folder-children">{rows}</div>}
+      </div>
+    ) : null;
+
   const toggleFolder = (fullPath: string) => {
-    setCollapsedPaths((prev) => ({
-      ...prev,
-      [fullPath]: !prev[fullPath],
-    }));
+    if (filter.trim()) return;
+    setCollapsedPaths((prev) => prev.includes(fullPath) ? prev.filter((p) => p !== fullPath) : [...prev, fullPath]);
   };
 
   /** `siblings`: the folder paths of the node's level, as shown (dropping between folders). */
   const renderNode = (node: SessionTreeNode, depth: number, siblings: string[]): React.ReactNode => {
     if (node.kind === "folder") {
-      const isCollapsed = Boolean(collapsedPaths[node.fullPath]) && !filter.trim();
+      const isCollapsed = collapsed.has(node.fullPath) && !filter.trim();
       const isRenaming = renaming?.path === node.fullPath;
       const startRename = () => onRelocateGroup && setRenaming({ path: node.fullPath, name: node.name });
       const icon = folders[node.fullPath]?.icon;
@@ -433,7 +449,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
                 const path = node.fullPath;
                 expandTimer.current = {
                   path,
-                  timer: window.setTimeout(() => setCollapsedPaths((prev) => ({ ...prev, [path]: false })), 700),
+                  timer: window.setTimeout(() => expandFolder(path), 700),
                 };
               }
             )}
@@ -510,7 +526,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
       );
     }
 
-    return renderSession(node.session, depth, node.session.id);
+    return renderSession(node.session, depth, node.session.id, true);
   };
 
   /** Double-click / Enter / Play: switch to the open tab if there is one; Ctrl opens another. */
@@ -519,15 +535,28 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
     else onOpenSession(s);
   };
 
-  const renderSession = (s: SessionConfig, depth: number, key: string): React.ReactNode => {
+  /** The session's notes under the row's tooltip, shortened. */
+  const notesHint = (s: SessionConfig) => {
+    const notes = s.notes?.trim();
+    if (!notes) return "";
+    return `\n\n${t("sessionForm.notes")}\n${notes.length > 500 ? `${notes.slice(0, 500)}…` : notes}`;
+  };
+
+  /** `inTree`: a row of the folder tree, where things can be dropped. */
+  const renderSession = (s: SessionConfig, depth: number, key: string, inTree: boolean, showUses = false): React.ReactNode => {
     const isSelected = s.id === selectedSessionId;
     const hintKey = `session:${s.id}`;
     const open = openState[s.id];
+    const isPinned = pinned.has(s.id);
+    const used = usage[s.id];
+    const usedText = used
+      ? t("sidebar.usedInfo", { count: used.count, time: new Date(used.lastUsed).toLocaleString() })
+      : t("sidebar.neverUsed");
 
     return (
       <div
         key={key}
-        className={`tree-session-row ${isSelected ? "selected" : ""} ${open ? "is-open" : ""}${hintClass(hintKey)}`}
+        className={`tree-session-row ${isSelected ? "selected" : ""} ${open ? "is-open" : ""}${inTree ? hintClass(hintKey) : ""}`}
         style={{ paddingLeft: `${14 + depth * 14}px` }}
         tabIndex={0}
         draggable
@@ -538,7 +567,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
           e.dataTransfer.effectAllowed = "copyMove";
         }}
         onDragEnd={endDrag}
-        {...dropProps(hintKey, (e) => sessionDropPos(e, s), (pos) => dropOnSession(s, pos))}
+        {...(inTree ? dropProps(hintKey, (e) => sessionDropPos(e, s), (pos) => dropOnSession(s, pos)) : {})}
         onClick={() => onSelectSession(s.id)}
         onDoubleClick={(e) => activate(s, e.ctrlKey || e.metaKey)}
         onKeyDown={(e) => {
@@ -546,20 +575,33 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
         }}
         onContextMenu={(e) => {
           onSelectSession(s.id);
-          openMenu(e, [
-            ...(open ? [{ label: t("sidebar.switchToTab"), onClick: () => onFocusSession(s) }] : []),
+          const isFrequent = frequent.some((row) => row.id === s.id);
+          openMenu(e, compactMenu([
+            open && { label: t("sidebar.switchToTab"), onClick: () => onFocusSession(s) },
             { label: open ? t("sidebar.connectAnother") : t("sidebar.connectTab"), onClick: () => onOpenSession(s) },
             { label: t("sidebar.openSplit"), onClick: () => onOpenInSplit(s) },
+            s.protocol === "ssh" && onOpenFilesTab && { label: t("sidebar.openSftp"), onClick: () => onOpenFilesTab(s) },
+            s.protocol === "ssh" && onDebugApi && { label: t("apiLink.sessionDebug"), onClick: () => onDebugApi(s) },
+            s.protocol === "ssh" && onNewApiSession && { label: t("apiLinks.session.newApi"), onClick: () => onNewApiSession(s) },
+            { type: "separator" },
+            !isPinned && {
+              label: t(isFrequent ? "sidebar.pinFrequent" : "sidebar.addFrequent"),
+              onClick: () => onChangeSections(setSessionFrequent(sections, s.id, true)),
+            },
+            isFrequent && {
+              label: t("sidebar.removeFrequent"),
+              onClick: () => onChangeSections(setSessionFrequent(sections, s.id, false)),
+            },
             { type: "separator" },
             { label: t("sidebar.edit"), onClick: () => onEditSession(s) },
-            ...(onSetSessionIcon ? [{ label: t("iconPicker.change"), onClick: () => setIconTarget({ kind: "session", session: s }) }] : []),
+            onSetSessionIcon && { label: t("iconPicker.change"), onClick: () => setIconTarget({ kind: "session", session: s }) },
             { label: t("sidebar.duplicate"), onClick: () => onDuplicateSession(s) },
             { label: t("sidebar.delete"), danger: true, onClick: () => onDeleteSession(s) },
             { type: "separator" },
             { label: t("sidebar.manager"), onClick: onOpenManager },
-          ]);
+          ]));
         }}
-        title={s.label}
+        title={`${s.label}${notesHint(s)}`}
       >
         <span className="session-icon">
           {s.icon ? <QuickIcon icon={s.icon} size={13} /> : <ProtocolBadge protocol={s.protocol} db={s.db} files={s.files} size={13} />}
@@ -569,6 +611,8 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
         <div className="session-row-text">
           <span className="session-row-label">{s.label}</span>
         </div>
+        {showUses && isPinned && <Pin size={12} className="session-row-pin" aria-label={t("sidebar.pinnedFrequent")} />}
+        {showUses && used && <span className="session-row-uses" title={usedText}>{used.count}</span>}
         {showHoverActions && (
           <div className="session-row-actions" onClick={(e) => e.stopPropagation()}>
             <button
@@ -619,7 +663,14 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
 
   return (
     <aside className={`session-sidebar${showHoverActions ? "" : " no-hover-actions"}`}>
-      <div className="sidebar-header">
+      <DockHeader
+        items={[
+          { label: t("sidebar.manager"), icon: <LayoutList size={13} />, onClick: onOpenManager },
+          { label: t("credentials.title"), icon: <KeyRound size={13} />, onClick: onOpenCredentials },
+          { type: "separator" },
+          { label: t("sidebar.showFrequent"), checked: showFrequent, onClick: () => onChangeSections({ ...sections, showFrequent: !showFrequent }) },
+        ]}
+      >
         <button
           type="button"
           className={`icon-btn-xs ${sortMode !== "default" ? "active" : ""}`}
@@ -633,22 +684,6 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
         >
           <ArrowDownUp size={13} />
         </button>
-        <button
-          type="button"
-          className="icon-btn-xs"
-          onClick={onOpenManager}
-          title={t("sidebar.manager")}
-        >
-          <LayoutList size={13} />
-        </button>
-        <button
-          type="button"
-          className="icon-btn-xs"
-          onClick={onOpenCredentials}
-          title={t("credentials.title")}
-        >
-          <KeyRound size={13} />
-        </button>
         {onCreateGroup && (
           <button type="button" className="icon-btn-xs" onClick={() => startCreate("")} title={t("sidebar.group.newGroup")}>
             <FolderPlus size={13} />
@@ -659,6 +694,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
           className="btn-primary btn-xs"
           onClick={onCreateSession}
           title={t("toolbar.newSession")}
+          aria-label={t("toolbar.newSession")}
           onContextMenu={(e) =>
             openMenu(
               e,
@@ -669,9 +705,9 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
             )
           }
         >
-          <Plus size={12} /> {t("sidebar.newBtn")}
+          <Plus size={12} /> <span>{t("sidebar.newBtn")}</span>
         </button>
-      </div>
+      </DockHeader>
 
       <div className="sidebar-search">
         <Search size={13} className="muted-icon" />
@@ -717,13 +753,23 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
           endDrag();
         }}
       >
+        {showFrequent && !filter.trim() &&
+          renderSection(
+            "frequent",
+            <Star size={13} className="frequent-icon" />,
+            t("sidebar.frequent"),
+            t("sidebar.frequentHint"),
+            frequentOpen,
+            () => onToggleFrequent?.(),
+            frequent.map((s) => renderSession(s, 1, `frequent-${s.id}`, false, true))
+          )}
         {renderCreating("", 0)}
         {tree.length === 0 && !creating && !plugins.sessionSources().length ? (
           <div className="sidebar-empty">{t("sidebar.empty")}</div>
         ) : (
           tree.map((node) => renderNode(node, 0, rootFolders))
         )}
-        <AdbDeviceSource filter={filter} sessions={sessions} onOpen={onOpenSession} onSave={(s) => (onNewSessionFrom ?? onEditSession)(s)} onMirror={onAdbMirror} />
+        <AdbDeviceSource visible={visible} filter={filter} sessions={sessions} onOpen={onOpenSession} onSave={(s) => (onNewSessionFrom ?? onEditSession)(s)} onMirror={onAdbMirror} />
         <PluginSessionSources filter={filter} selectedId={selectedSessionId} onSelect={onSelectSession} openState={openState} onFocus={onFocusPluginSession} />
         {/* Room below the list to drop things to the top level, also when it scrolls. */}
         <div className="sidebar-tree-end" data-tree-blank />

@@ -14,9 +14,10 @@ import {
 import { zmodemDrop } from "../utils/zmodemDrop";
 
 /** SSH host key confirmation, one prompt at a time (queued by the backend). */
-export const HostKeyDialog: React.FC<{ labelFor: (instanceId: string) => string; owns: (instanceId: string) => boolean }> = ({
+export const HostKeyDialog: React.FC<{ labelFor: (instanceId: string) => string; owns: (instanceId: string) => boolean; action?: { label: string; onClick: () => void; disabled?: boolean } }> = ({
   labelFor,
   owns,
+  action,
 }) => {
   const { t } = useTranslation();
   const [queue, setQueue] = useState<HostKeyPromptPayload[]>([]);
@@ -74,6 +75,7 @@ export const HostKeyDialog: React.FC<{ labelFor: (instanceId: string) => string;
           </div>
         </div>
         <div className="modal-footer">
+          {action && <button type="button" className="btn-danger" disabled={action.disabled} onClick={action.onClick}>{action.label}</button>}
           <button type="button" className="btn-ghost" onClick={() => answer("reject")}>
             {t("hostKey.reject")}
           </button>

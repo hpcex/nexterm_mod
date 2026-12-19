@@ -1,13 +1,57 @@
 import { backend } from "./backend";
 import { computeServerStats, parseServerSample, type RawSample, type ServerStats } from "../utils/serverStats";
 
-/** Seconds between samples of one pane. */
+/** Default milliseconds between samples of one pane. */
 export const MONITOR_INTERVAL_MS = 3000;
+
+/** Current sampling interval (ms); 0 = paused (manual refresh only). */
+let currentIntervalMs = MONITOR_INTERVAL_MS;
+
+/** Change the sampling rate of every active poller at once. */
+export function setMonitorInterval(ms: number) {
+  const next = Number.isFinite(ms) && ms >= 0 ? ms : MONITOR_INTERVAL_MS;
+  if (next === currentIntervalMs) return;
+  currentIntervalMs = next;
+  for (const p of pollers.values()) p.reschedule();
+}
+
+/** One point of the trend charts. Rates are null until two samples exist. */
+export interface TrendPoint {
+  at: number;
+  cpu: number | null;
+  mem: number;
+  rx: number | null;
+  tx: number | null;
+  diskRead: number | null;
+  diskWrite: number | null;
+}
+
+/** Points kept per pane (at the default 3 s that is 6 minutes). */
+export const TREND_CAPACITY = 120;
 
 export type MonitorState =
   | { status: "loading" }
-  | { status: "ok"; stats: ServerStats; updatedAt: number; stale: boolean }
+  | { status: "ok"; stats: ServerStats; updatedAt: number; stale: boolean; history: TrendPoint[] }
   | { status: "unsupported"; os: string };
+
+/** Append to a bounded history without mutating the previous array (React state). */
+export function pushTrend(history: TrendPoint[], point: TrendPoint, capacity = TREND_CAPACITY): TrendPoint[] {
+  const next = history.length >= capacity ? history.slice(history.length - capacity + 1) : history.slice();
+  next.push(point);
+  return next;
+}
+
+function trendPointOf(stats: ServerStats, at: number): TrendPoint {
+  return {
+    at,
+    cpu: stats.cpuPercent,
+    mem: stats.memPercent,
+    rx: stats.rxRate,
+    tx: stats.txRate,
+    diskRead: stats.diskReadRate,
+    diskWrite: stats.diskWriteRate,
+  };
+}
 
 type Listener = (s: MonitorState) => void;
 
@@ -27,6 +71,7 @@ class Poller {
   private everOk = false;
   private failures = 0;
   private stopped = false;
+  private history: TrendPoint[] = [];
 
   constructor(private readonly paneId: string) {}
 
@@ -43,8 +88,17 @@ class Poller {
   }
 
   private onVisibility = () => {
-    if (!document.hidden && this.timer == null && !this.inFlight && this.state.status !== "unsupported") void this.tick();
+    if (currentIntervalMs > 0 && !document.hidden && this.timer == null && !this.inFlight && this.state.status !== "unsupported") void this.tick();
   };
+
+  /** The interval changed: restart the wait (or sample right away when leaving pause). */
+  reschedule() {
+    if (this.stopped) return;
+    if (this.timer != null) window.clearTimeout(this.timer);
+    this.timer = null;
+    if (this.inFlight) return; // schedule() runs when the sample finishes
+    if (currentIntervalMs > 0 && !document.hidden && this.state.status !== "unsupported") void this.tick();
+  }
 
   private set(s: MonitorState) {
     this.state = s;
@@ -54,11 +108,11 @@ class Poller {
   private schedule() {
     if (this.stopped || this.state.status === "unsupported") return;
     // Hidden window: wait for visibilitychange instead of polling.
-    if (document.hidden) return;
+    if (document.hidden || currentIntervalMs <= 0) return;
     this.timer = window.setTimeout(() => {
       this.timer = null;
       void this.tick();
-    }, MONITOR_INTERVAL_MS);
+    }, currentIntervalMs);
   }
 
   private async tick() {
@@ -76,7 +130,9 @@ class Poller {
       this.prev = parsed.sample;
       this.everOk = true;
       this.failures = 0;
-      this.set({ status: "ok", stats, updatedAt: Date.now(), stale: false });
+      const now = Date.now();
+      this.history = pushTrend(this.history, trendPointOf(stats, now));
+      this.set({ status: "ok", stats, updatedAt: now, stale: false, history: this.history });
     } catch {
       if (this.stopped) return;
       this.failures++;

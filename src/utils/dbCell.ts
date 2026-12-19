@@ -49,7 +49,7 @@ export function cellFullText(v: Cell): string {
 export function cellCopyText(v: Cell, nullText = "NULL"): string {
   if (v === null) return nullText;
   const t = cellFullText(v);
-  return /[\t\n"]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+  return /[\t\r\n"]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
 }
 
 export function formatBytes(n: number): string {

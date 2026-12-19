@@ -27,10 +27,11 @@ import { onekeyChoiceLabel, SessionOnekeyDialog } from "./OnekeyPickers";
 import { useCredentials } from "../services/credentials";
 import { takesCredential } from "../utils/credentials";
 import { BatchLoginDialog } from "./BatchLoginDialog";
+import { removeSessions, viaName, viaReferrers } from "../utils/viaSession";
 
 type SortKey = "label" | "group" | "protocol" | "target";
 
-const PROTOCOLS: ProtocolType[] = ["ssh", "rdp", "vnc", "database", "files", "adb", "telnet", "serial", "powershell", "cmd", "wsl", "gitbash", "custom", "tcp"];
+const PROTOCOLS: ProtocolType[] = ["ssh", "rdp", "vnc", "database", "files", "api", "adb", "telnet", "serial", "powershell", "cmd", "wsl", "gitbash", "custom", "tcp"];
 
 function uid(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -96,7 +97,7 @@ export const SessionManager: React.FC<SessionManagerProps> = ({ sessions, onChan
       if (protoFilter !== "all" && s.protocol !== protoFilter) return false;
       if (groupFilter !== "__all__" && (s.group || "") !== groupFilter) return false;
       if (!q) return true;
-      return [s.label, s.group, s.host, s.username, sessionTargetSummary(s)]
+      return [s.label, s.group, s.host, s.username, sessionTargetSummary(s), s.notes ?? ""]
         .join(" ")
         .toLowerCase()
         .includes(q);
@@ -169,20 +170,24 @@ export const SessionManager: React.FC<SessionManagerProps> = ({ sessions, onChan
 
   const duplicate = (list: SessionConfig[]) => {
     const suffix = t("sidebar.copySuffix");
-    const copies = list.map((s) => ({ ...s, id: uid(), label: `${s.label} (${suffix})` }));
+    const copies = list.map((s) => {
+      const id = uid();
+      return { ...s, id, label: `${s.label} (${suffix})`, ...(s.protocol === "api" ? { api: {} } : {}) };
+    });
     persist([...sessions, ...copies], t("manager.duplicated", { count: copies.length }));
     setSelected(new Set(copies.map((c) => c.id)));
   };
 
   const deleteSelected = () => {
     const count = selected.size;
-    persist(
-      sessions.filter((s) => !selected.has(s.id)),
-      t("manager.deleted", { count })
-    );
+    // Sessions going through a deleted SSH session lose that route (listed in the banner).
+    persist(removeSessions(sessions, selected), t("manager.deleted", { count }));
     setSelected(new Set());
     setConfirmDelete(false);
   };
+
+  /** Sessions that go through one of the selected sessions (deleting clears their route). */
+  const viaUsers = useMemo(() => (confirmDelete ? viaReferrers(sessions, selected) : []), [confirmDelete, sessions, selected]);
 
   const moveSelected = (group: string) => {
     const count = selected.size;
@@ -377,7 +382,15 @@ export const SessionManager: React.FC<SessionManagerProps> = ({ sessions, onChan
 
       {confirmDelete && (
         <div className="manager-banner banner-danger">
-          <span>{t("manager.confirmDelete", { count: selected.size })}</span>
+          <span>
+            {t("manager.confirmDelete", { count: selected.size })}
+            {viaUsers.length > 0 && (
+              <>
+                <br />
+                {t("via.managerNote", { count: viaUsers.length, names: viaUsers.map(viaName).join(t("via.sep")) })}
+              </>
+            )}
+          </span>
           <button type="button" className="btn-danger btn-sm" onClick={deleteSelected}>
             {t("manager.confirmDeleteBtn")}
           </button>

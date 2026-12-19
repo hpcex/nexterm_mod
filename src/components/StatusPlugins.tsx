@@ -1,7 +1,8 @@
+import { DockHeader } from "./sidebar/DockHeader";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { ArrowDown, ArrowUp, Columns2, Download, LoaderCircle, Maximize2, Minimize2, Puzzle, RotateCw, Settings2, ShieldOff, TerminalSquare, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Download, LoaderCircle, Maximize2, Minimize2, Puzzle, RotateCw, Settings2, ShieldOff, TerminalSquare, Trash2, X } from "lucide-react";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { isTauriRuntime } from "../services/backend";
 import { Endpoint, plugins, type Runtime } from "../plugins/platform";
@@ -166,6 +167,29 @@ export function PluginToolbar() {
   return <div className="plugin-toolbar">{items.map(({entry, item}) => <button type="button" className="btn-ghost" aria-label={item.text} title={item.tooltip ?? item.text} key={entry.bundle.manifest.id + item.id} onClick={() => plugins.run(entry.bundle.manifest.id, item.command)}><Puzzle size={14} /><span>{item.text}</span></button>)}</div>;
 }
 
+/** Sidebar frames live in the same persistent hosts as built-in tools, independent of tab/panel selection. */
+export function useSidebarPlugins(onOpen: (id: string) => void, onClose: (id: string) => void) {
+  const version = useSyncExternalStore(plugins.subscribe, plugins.snapshot);
+  useLayoutEffect(() => {
+    plugins.onSidebar = {open: onOpen, close: onClose};
+    return () => { plugins.onSidebar = undefined; };
+  }, [onOpen, onClose]);
+  return useMemo(() => plugins.sidebarPanels(), [version]);
+}
+
+export function PluginSidebarPanel({id}: {id: string}) {
+  usePluginPlatform();
+  const panel = plugins.sidebarView(id);
+  if (!panel) return null;
+  const {runtime, view} = panel;
+  return <aside className="side-panel plugin-sidebar-panel">
+    <DockHeader />
+    <div className="plugin-view-content">
+      <PluginFrame key={runtime.entry.revision + ":" + view.id} runtime={runtime} view={view} />
+    </div>
+  </aside>;
+}
+
 export function PluginViews({location}: {location: DockedViewLocation}) {
   usePluginPlatform();
   const { t } = useTranslation();
@@ -187,15 +211,15 @@ export function PluginViews({location}: {location: DockedViewLocation}) {
   </section>;
 }
 
-export function PluginActivity() {
+export function usePluginActivity() {
   usePluginPlatform();
   const { t } = useTranslation();
-  const views = plugins.entries.flatMap(entry => (entry.bundle.manifest.contributes.views ?? []).flatMap(view => !isModalLocation(view.location) && plugins.runtimes.has(entry.bundle.manifest.id) && !entry.hidden.includes(view.id) ? [{entry, view, location: view.location}] : []));
+  const views = plugins.entries.flatMap(entry => (entry.bundle.manifest.contributes.views ?? []).flatMap(view => (view.location === "tab" || view.location === "panel") && plugins.runtimes.has(entry.bundle.manifest.id) && !entry.hidden.includes(view.id) ? [{entry, view, location: view.location}] : []));
   if (!views.length) return null;
   return <nav className="plugin-activity" aria-label={t("plugin.activity")}>{views.map(({entry, view, location}) => <button type="button" key={entry.bundle.manifest.id + view.id} title={view.title} aria-label={view.title} className={plugins.active[location] === entry.bundle.manifest.id + ":" + view.id ? "active" : ""} onClick={() => {
     const key = entry.bundle.manifest.id + ":" + view.id;
     if (plugins.active[location] === key) plugins.close(key); else plugins.open(entry.bundle.manifest.id, view.id);
-  }}>{view.location === "sidebar" ? <Columns2 size={17} /> : <Puzzle size={17} />}</button>)}</nav>;
+  }}><Puzzle size={17} /></button>)}</nav>;
 }
 
 export function pluginContextMenu(selection: string): MenuItem[] {

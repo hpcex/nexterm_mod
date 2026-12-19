@@ -1,11 +1,15 @@
 pub mod adb;
 pub mod adb_conn;
 pub mod agent;
+pub mod api;
+mod agent_reader;
 pub mod anti_idle;
 pub mod app_paths;
 pub mod background;
+pub mod batch;
 pub mod charset;
 pub mod commands;
+mod cwd_commands;
 pub mod credentials;
 pub mod db;
 pub mod desktop;
@@ -30,6 +34,7 @@ pub mod manager;
 pub mod mcp;
 pub mod mcp_files;
 pub mod mcp_db;
+pub mod mcp_api;
 pub mod mcp_desktop;
 pub mod models;
 pub mod node_manager;
@@ -49,6 +54,7 @@ pub mod share;
 pub mod socks;
 pub mod session_log;
 pub mod sftp;
+mod sftp_sync;
 pub use nexterm_core::shell_integration;
 pub mod ssh_conn;
 pub mod storage;
@@ -59,6 +65,7 @@ pub mod tcp_conn;
 pub mod telnet_conn;
 pub mod term_capture;
 pub mod transfer;
+pub mod via;
 pub mod node_upgrade;
 pub mod window_at;
 pub mod window_opacity;
@@ -97,6 +104,8 @@ pub struct AppContext {
     pub databases: db::DbManager,
     /// File manager panes (SFTP / SCP / FTP / WebDAV / S3).
     pub files: files::FileManager,
+    /// API workbench panes (`api/`).
+    pub apis: api::ApiManager,
     /// Remote nodes: saved entries and one live link per node (`node_manager.rs`).
     pub nodes: Arc<node_manager::NodeManager>,
     /// Mirrors AppSettings.askBeforeCloseWindow: confirm quitting while sessions are open.
@@ -106,12 +115,22 @@ pub struct AppContext {
 }
 
 impl AppContext {
+    /// A value of `settings.extra` (newer settings live there).
+    pub fn settings_extra(&self, key: &str) -> Option<serde_json::Value> {
+        self.settings().extra.get(key).cloned()
+    }
+
     fn settings(&self) -> AppSettings {
         self.storage
             .lock()
             .ok()
             .and_then(|s| s.load_settings().ok())
             .unwrap_or_default()
+    }
+
+    pub fn remote_fs(&self, instance_id: &str) -> Option<Arc<dyn crate::files::RemoteFs>> {
+        if let Some(fs) = self.connections.node_files(instance_id) { return Some(fs); }
+        self.files.remote(instance_id)
     }
 
     /// The SSH connection behind a pane: an SSH terminal, or a file manager pane on SFTP / SCP.
@@ -134,6 +153,8 @@ impl AppContext {
         session: &mut SessionConfig,
         sink: &dyn crate::manager::TerminalSink,
     ) -> Result<(), String> {
+        // A session through a saved SSH session uses only that route.
+        via::normalize(session);
         if let Err(e) = crate::node_manager::check_supported(session) {
             sink.emit_state(instance_id, "error", Some(e.clone()));
             return Err(e);
@@ -150,6 +171,33 @@ impl AppContext {
             sink.emit_state(instance_id, "error", Some(e.clone()));
         }
         result
+    }
+}
+
+/// Saved sessions and SSH panes for sessions that go through a saved SSH session (`via.rs`).
+struct ViaSessions(AppHandle);
+
+impl via::Env for ViaSessions {
+    fn saved(&self, id: &str) -> Result<SessionConfig, String> {
+        let ctx = self.0.state::<AppContext>();
+        let storage = ctx.storage.lock().map_err(|e| e.to_string())?;
+        let sessions = storage.load_sessions().map_err(|e| format!("{e:#}"))?;
+        let mut session = via::pick(&sessions, id)?;
+        if credentials::needed(&session) {
+            let list = storage.load_credentials().map_err(|e| format!("{e:#}"))?;
+            credentials::apply(&mut session, &list)?;
+        }
+        Ok(session)
+    }
+
+    fn pane(&self, id: &str) -> Option<(String, crate::ssh_conn::SshLink)> {
+        self.0.state::<AppContext>().connections.ssh_of_session(id)
+    }
+
+    fn pane_by_instance(&self, instance_id: &str) -> Option<(String, crate::ssh_conn::SshLink)> {
+        let ctx = self.0.state::<AppContext>();
+        let link = ctx.ssh_link(instance_id).ok().filter(|l| !l.is_closed())?;
+        Some((ctx.connections.pane_label(instance_id).unwrap_or_default(), link))
     }
 }
 
@@ -585,6 +633,7 @@ async fn connect_terminal(
     cols: u16,
     rows: u16,
     reuse_from: Option<String>,
+    rdp_link: Option<desktop::RdpTerminalLink>,
 ) -> Result<Option<String>, String> {
     if let Some(password) = plugin_http::take_ssh_password(window.label(), &session.id, &session.host, session.port, &session.username) {
         session.password = Some(password);
@@ -592,14 +641,19 @@ async fn connect_terminal(
         session.credential_id = None;
     }
     let sink = Arc::new(TauriSink { app });
+    let report_error = |message: String| {
+        crate::manager::TerminalSink::emit_state(&*sink, &instance_id, "error", Some(message.clone()));
+        message
+    };
+    let parent = rdp_link.map(|link| ctx.desktops.linked_parent(&link)).transpose().map_err(&report_error)?;
     ctx.apply_credentials(&instance_id, &mut session, sink.as_ref())?;
     // Before connecting, so the first output is recorded; a reconnect keeps the pane's history.
     crate::history::ensure(&instance_id, cols, rows);
     let auto_log = session.auto_log;
     let vars = log_vars(&session);
     ctx.connections
-        .connect(instance_id.clone(), session, cols, rows, sink, reuse_from.as_deref())
-        .map_err(|e| format!("{:#}", e))?;
+        .connect_with_parent(instance_id.clone(), session, cols, rows, sink.clone(), reuse_from.as_deref(), parent)
+        .map_err(|e| report_error(format!("{e:#}")))?;
     if !auto_log || ctx.connections.is_logging(&instance_id) {
         return Ok(ctx.connections.log_path(&instance_id));
     }
@@ -991,23 +1045,10 @@ async fn ssh_exec(ctx: State<'_, AppContext>, instance_id: String, command: Stri
 #[tauri::command]
 async fn wsl_agent_exec(ctx: State<'_, AppContext>, instance_id: String, command: String) -> Result<String, String> {
     let runtime = ctx.connections.pane_runtime(&instance_id).ok_or("该窗格没有活动的连接")?;
-    if runtime.protocol != "wsl" || runtime.status != "connected" {
+    if runtime.protocol != "wsl" || runtime.on_node || runtime.status != "connected" {
         return Err("该窗格不是已连接的 WSL 会话".into());
     }
-    let mut child = tokio::process::Command::new("wsl.exe");
-    child.args(["--exec", "sh", "-c", &command]);
-    #[cfg(windows)]
-    child.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    child.kill_on_drop(true);
-    let output = tokio::time::timeout(std::time::Duration::from_secs(20), child.output())
-        .await.map_err(|_| "WSL 命令执行超时".to_string())?
-        .map_err(|e| format!("无法启动 WSL: {e}"))?;
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("WSL 命令失败: {}", if stderr.trim().is_empty() { stdout.trim() } else { stderr.trim() }));
-    }
-    Ok(stdout)
+    agent::wsl_script(&command).await
 }
 
 /// Integration markers observed on a connection, queried when opening its menu.
@@ -1145,7 +1186,7 @@ where
     if let Ok(device) = ctx.connections.adb_device(instance_id) {
         return f(crate::sftp::Fs::Adb(device)).await.map_err(|e| format!("{:#}", e));
     }
-    if let Some(remote) = ctx.files.remote(instance_id) {
+    if let Some(remote) = ctx.remote_fs(instance_id) {
         return f(crate::sftp::Fs::Remote(remote)).await.map_err(|e| format!("{:#}", e));
     }
     let mut retried = false;
@@ -1192,9 +1233,24 @@ async fn sftp_stat(ctx: State<'_, AppContext>, instance_id: String, path: String
     .await
 }
 
+/// A command from an existing Node listing must stay on that exact PTY,
+/// even if the pane reconnects while a dialog is open.
+async fn with_listing_fs<T, F, Fut>(ctx: &AppContext, instance_id: &str, epoch: Option<String>, f: F) -> Result<T, String>
+where
+    F: Fn(crate::sftp::Fs) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<T>>,
+{
+    let Some(epoch) = epoch else { return with_sftp(ctx, instance_id, f).await };
+    let fs = ctx.connections.node_files(instance_id).ok_or("节点已断开")?;
+    if fs.epoch().map_err(|e| e.to_string())? != epoch {
+        return Err("节点连接已变化，请刷新目录后重试".into());
+    }
+    f(crate::sftp::Fs::Remote(fs)).await.map_err(|e| format!("{e:#}"))
+}
+
 #[tauri::command]
-async fn sftp_mkdir(ctx: State<'_, AppContext>, instance_id: String, path: String) -> Result<(), String> {
-    with_sftp(&ctx, &instance_id, |s| {
+async fn sftp_mkdir(ctx: State<'_, AppContext>, instance_id: String, path: String, node_epoch: Option<String>) -> Result<(), String> {
+    with_listing_fs(&ctx, &instance_id, node_epoch, |s| {
         let path = path.clone();
         async move { s.mkdir(&path).await }
     })
@@ -1202,8 +1258,8 @@ async fn sftp_mkdir(ctx: State<'_, AppContext>, instance_id: String, path: Strin
 }
 
 #[tauri::command]
-async fn sftp_touch(ctx: State<'_, AppContext>, instance_id: String, path: String) -> Result<(), String> {
-    with_sftp(&ctx, &instance_id, |s| {
+async fn sftp_touch(ctx: State<'_, AppContext>, instance_id: String, path: String, node_epoch: Option<String>) -> Result<(), String> {
+    with_listing_fs(&ctx, &instance_id, node_epoch, |s| {
         let path = path.clone();
         async move { s.touch(&path).await }
     })
@@ -1212,8 +1268,8 @@ async fn sftp_touch(ctx: State<'_, AppContext>, instance_id: String, path: Strin
 
 /// Rename or move (to another folder) a remote file or folder.
 #[tauri::command]
-async fn sftp_rename(ctx: State<'_, AppContext>, instance_id: String, from: String, to: String) -> Result<(), String> {
-    with_sftp(&ctx, &instance_id, |s| {
+async fn sftp_rename(ctx: State<'_, AppContext>, instance_id: String, from: String, to: String, node_epoch: Option<String>) -> Result<(), String> {
+    with_listing_fs(&ctx, &instance_id, node_epoch, |s| {
         let (from, to) = (from.clone(), to.clone());
         async move { s.rename(&from, &to).await }
     })
@@ -1221,7 +1277,19 @@ async fn sftp_rename(ctx: State<'_, AppContext>, instance_id: String, from: Stri
 }
 
 #[tauri::command]
-async fn sftp_remove(ctx: State<'_, AppContext>, instance_id: String, paths: Vec<String>) -> Result<(), String> {
+async fn sftp_remove(ctx: State<'_, AppContext>, instance_id: String, paths: Vec<String>, node_epoch: Option<String>) -> Result<(), String> {
+    let node = ctx.connections.node_files(&instance_id);
+    if let Some(epoch) = node_epoch {
+        let active = node.as_ref().ok_or("节点已断开")?.epoch().map_err(|e| e.to_string())?;
+        if active != epoch { return Err("连接已变化，删除已取消".into()); }
+    }
+    if let Some(node) = node {
+        use crate::files::RemoteFs;
+        for path in paths {
+            node.remove_tree(&path).await.map_err(|e| format!("删除 {path}：{e:#}"))?;
+        }
+        return Ok(());
+    }
     for path in paths {
         with_sftp(&ctx, &instance_id, |s| {
             let path = path.clone();
@@ -1256,9 +1324,9 @@ async fn sftp_symlink(ctx: State<'_, AppContext>, instance_id: String, link: Str
 /// A remote file's bytes for the preview (raw, not JSON). Above `limit`: "TOO_LARGE:<size>",
 /// or with `head` the first `limit` bytes (the details pane previews the start of big text).
 #[tauri::command]
-async fn sftp_read(ctx: State<'_, AppContext>, instance_id: String, path: String, limit: u64, head: Option<bool>) -> Result<tauri::ipc::Response, String> {
+async fn sftp_read(ctx: State<'_, AppContext>, instance_id: String, path: String, limit: u64, head: Option<bool>, node_epoch: Option<String>) -> Result<tauri::ipc::Response, String> {
     let head = head.unwrap_or(false);
-    let bytes = with_sftp(&ctx, &instance_id, |s| {
+    let bytes = with_listing_fs(&ctx, &instance_id, node_epoch, |s| {
         let path = path.clone();
         async move {
             match &s {
@@ -1270,6 +1338,24 @@ async fn sftp_read(ctx: State<'_, AppContext>, instance_id: String, path: String
     })
     .await?;
     Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Capture the pane generation before reading any dropped content. A target
+/// folder is checked by the same node before staging, including virtual parents.
+#[tauri::command]
+async fn node_file_session(ctx: State<'_, AppContext>, instance_id: String, dir: Option<String>) -> Result<serde_json::Value, String> {
+    let fs = ctx.connections.node_files(&instance_id).ok_or("节点未连接")?;
+    let path = match dir {
+        Some(p) => Some(fs.destination(&p).await.map_err(|e| format!("{e:#}"))?),
+        None => None,
+    };
+    let epoch = fs.epoch().map_err(|e| format!("{e:#}"))?;
+    Ok(serde_json::json!({"epoch": epoch, "path": path}))
+}
+
+#[tauri::command]
+fn sftp_discard_stage(tokens: Vec<String>) -> Result<(), String> {
+    crate::transfer::discard_unqueued(tokens).map_err(|e| format!("{e:#}"))
 }
 
 /// Write one chunk of an item dropped on the file browser. Headers: x-token (one dropped
@@ -1323,10 +1409,19 @@ async fn sftp_edit_start(
     instance_id: String,
     path: String,
     program: Option<String>,
+    node_epoch: Option<String>,
 ) -> Result<crate::sftp::EditInfo, String> {
-    let target = match ctx.connections.adb_device(&instance_id) {
-        Ok(d) => crate::sftp::EditTarget::Adb(d),
-        Err(_) => match ctx.files.remote(&instance_id) {
+    let target = match (node_epoch, ctx.connections.adb_device(&instance_id)) {
+        (Some(epoch), _) => {
+            use crate::files::RemoteFs;
+            let fs = ctx.connections.node_files(&instance_id).ok_or("节点已断开")?;
+            if fs.epoch().map_err(|e| e.to_string())? != epoch { return Err("节点已经重新连接，请重新打开文件".into()); }
+            if fs.mode() == "node_read" { return Err("节点仅允许读取文件".into()); }
+            crate::sftp::EditTarget::Remote(fs)
+        }
+        (None, Ok(d)) => crate::sftp::EditTarget::Adb(d),
+        (None, Err(_)) => match ctx.remote_fs(&instance_id) {
+            Some(r) if r.mode() == "node_read" => return Err("节点仅允许读取文件".into()),
             Some(r) => crate::sftp::EditTarget::Remote(r),
             None => {
                 if ctx.files.ssh(&instance_id).is_some_and(|(_, scp)| scp) {
@@ -1350,6 +1445,160 @@ async fn server_stats_sample(ctx: State<'_, AppContext>, instance_id: String) ->
     }
     let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
     crate::server_stats::sample(&link).await.map_err(|e| format!("{:#}", e))
+}
+
+/// Raw process listing of the SSH / ADB host behind a pane (parsed by utils/serverStats.ts).
+#[tauri::command]
+async fn server_stats_processes(ctx: State<'_, AppContext>, instance_id: String) -> Result<String, String> {
+    if let Ok(device) = ctx.connections.adb_device(&instance_id) {
+        return crate::server_stats::processes_adb(&device).await.map_err(|e| format!("{:#}", e));
+    }
+    let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
+    crate::server_stats::processes(&link).await.map_err(|e| format!("{:#}", e))
+}
+
+/// Raw Docker container / stats / image snapshot of the SSH host behind a pane.
+#[tauri::command]
+async fn server_stats_docker(ctx: State<'_, AppContext>, instance_id: String) -> Result<String, String> {
+    if ctx.connections.adb_device(&instance_id).is_ok() {
+        return Ok("@@docker_status not_installed\n@@end\n".to_string());
+    }
+    let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
+    crate::server_stats::docker(&link).await.map_err(|e| format!("{:#}", e))
+}
+
+/// Listening ports (with owning process) of the SSH host behind a pane.
+#[tauri::command]
+async fn server_stats_ports(ctx: State<'_, AppContext>, instance_id: String) -> Result<String, String> {
+    if ctx.connections.adb_device(&instance_id).is_ok() {
+        return Ok("@@ports_mode none\n@@end\n".to_string());
+    }
+    let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
+    crate::server_stats::ports(&link).await.map_err(|e| format!("{:#}", e))
+}
+
+/// systemd service units of the SSH host behind a pane.
+#[tauri::command]
+async fn server_stats_services(ctx: State<'_, AppContext>, instance_id: String) -> Result<String, String> {
+    if ctx.connections.adb_device(&instance_id).is_ok() {
+        return Ok("@@systemd none\n@@end\n".to_string());
+    }
+    let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
+    crate::server_stats::services(&link).await.map_err(|e| format!("{:#}", e))
+}
+
+/// One systemd action (start / stop / restart / reload / enable / disable / status) on a service.
+#[tauri::command]
+async fn server_stats_service_action(
+    ctx: State<'_, AppContext>,
+    instance_id: String,
+    unit: String,
+    action: String,
+) -> Result<String, String> {
+    if ctx.connections.adb_device(&instance_id).is_ok() {
+        return Err("ADB 设备不支持服务操作".into());
+    }
+    let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
+    crate::server_stats::service_action(&link, &unit, &action)
+        .await
+        .map_err(|e| format!("{:#}", e))
+}
+
+#[tauri::command]
+async fn server_stats_hardware(ctx: State<'_, AppContext>, instance_id: String) -> Result<String, String> {
+    let script = crate::server_stats::hardware_script();
+    if let Ok(device) = ctx.connections.adb_device(&instance_id) {
+        return device.exec_output(&script).await.map_err(|e| format!("{:#}", e));
+    }
+    let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
+    link.exec_output(&script).await.map_err(|e| format!("{:#}", e))
+}
+
+/// NVIDIA GPUs (cards and compute processes) of the SSH host behind a pane.
+#[tauri::command]
+async fn server_stats_gpu(ctx: State<'_, AppContext>, instance_id: String) -> Result<String, String> {
+    if ctx.connections.adb_device(&instance_id).is_ok() {
+        return Ok("@@gpu_status none\n@@end\n".to_string());
+    }
+    let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
+    crate::server_stats::gpu(&link).await.map_err(|e| format!("{:#}", e))
+}
+
+/// Logged-in users and recent logins of the SSH host behind a pane.
+#[tauri::command]
+async fn server_stats_logins(ctx: State<'_, AppContext>, instance_id: String) -> Result<String, String> {
+    if ctx.connections.adb_device(&instance_id).is_ok() {
+        return Ok("@@who\n@@last\n@@end\n".to_string());
+    }
+    let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
+    crate::server_stats::logins(&link).await.map_err(|e| format!("{:#}", e))
+}
+
+/// Docker Compose projects (with their containers) of the SSH host behind a pane.
+#[tauri::command]
+async fn server_stats_compose(ctx: State<'_, AppContext>, instance_id: String) -> Result<String, String> {
+    if ctx.connections.adb_device(&instance_id).is_ok() {
+        return Ok("@@compose_status not_installed\n@@end\n".to_string());
+    }
+    let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
+    crate::server_stats::compose(&link).await.map_err(|e| format!("{:#}", e))
+}
+
+/// One Compose operation (up / down / restart / pull …) on a project of the SSH host behind a pane.
+#[tauri::command]
+async fn server_stats_compose_action(
+    ctx: State<'_, AppContext>,
+    instance_id: String,
+    project: String,
+    config: String,
+    action: String,
+) -> Result<String, String> {
+    if ctx.connections.adb_device(&instance_id).is_ok() {
+        return Err("ADB 设备不支持 Compose 操作".into());
+    }
+    let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
+    crate::server_stats::compose_action(&link, &project, &config, &action)
+        .await
+        .map_err(|e| format!("{:#}", e))
+}
+
+/// Process control (signal / nice) on the SSH / ADB host behind a pane. The arguments are
+/// validated in `server_stats` before they reach a shell.
+#[tauri::command]
+async fn server_stats_process_action(
+    ctx: State<'_, AppContext>,
+    instance_id: String,
+    pid: u32,
+    action: String,
+    value: String,
+) -> Result<String, String> {
+    if let Ok(device) = ctx.connections.adb_device(&instance_id) {
+        return crate::server_stats::process_action_adb(&device, pid, &action, &value)
+            .await
+            .map_err(|e| format!("{:#}", e));
+    }
+    let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
+    crate::server_stats::process_action(&link, pid, &action, &value)
+        .await
+        .map_err(|e| format!("{:#}", e))
+}
+
+/// One Docker operation (start / stop / rm / prune …) on the SSH host behind a pane.
+#[tauri::command]
+async fn server_stats_docker_action(
+    ctx: State<'_, AppContext>,
+    instance_id: String,
+    kind: String,
+    target: String,
+    force: bool,
+) -> Result<String, String> {
+    if ctx.connections.adb_device(&instance_id).is_ok() {
+        return Err("ADB 设备不支持 Docker 操作".into());
+    }
+    let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
+    crate::server_stats::docker_action(&link, &kind, &target, force)
+        .await
+        .map_err(|e| format!("{:#}", e))
 }
 
 /// Open a file manager pane (`files/`). Failures also reach the pane as `terminal-state`.
@@ -1397,7 +1646,10 @@ fn transfer_hub() -> Result<&'static crate::transfer::Hub, String> {
 }
 
 #[tauri::command]
-fn transfer_enqueue(requests: Vec<crate::transfer::TransferRequest>) -> Result<Vec<crate::transfer::TransferInfo>, String> {
+fn transfer_enqueue(requests: Vec<crate::transfer::TransferRequest>, node_epoch: Option<String>) -> Result<Vec<crate::transfer::TransferInfo>, String> {
+    if let Some(epoch) = node_epoch {
+        return transfer_hub()?.enqueue_node(requests, &epoch).map_err(|e| format!("{e:#}"));
+    }
     Ok(transfer_hub()?.enqueue(requests))
 }
 
@@ -1456,6 +1708,21 @@ fn reveal_path(path: String) -> Result<(), String> {
         cmd.arg(format!("/select,{}", path.replace('/', "\\")));
     }
     cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Lists a folder on this computer (empty path = drives), for the local pane of the file manager.
+#[tauri::command]
+async fn local_list_dir(path: String) -> Result<sftp::LocalListing, String> {
+    tauri::async_runtime::spawn_blocking(move || sftp::list_local(&path))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{:#}", e))
+}
+
+/// Returns the user's well-known folders (Desktop, Documents, Downloads, …).
+#[tauri::command]
+fn local_known_dirs() -> Vec<sftp::KnownDir> {
+    sftp::known_dirs()
 }
 
 /// Open a local file with its default program. Files that would run when opened (scripts,
@@ -1558,10 +1825,10 @@ fn mcp_pending_requests() -> Vec<mcp::ControlRequest> {
     mcp::pending_requests()
 }
 
-/// The main window answered an agent's open_session (and opened the tab if allowed).
+/// Only create the proposed tab if the agent's open_session request is still pending.
 #[tauri::command]
-fn mcp_open_respond(request_id: String, result: mcp::OpenResult) {
-    mcp::respond_open(&request_id, result);
+fn mcp_open_respond(request_id: String, result: mcp::OpenResult) -> bool {
+    mcp::respond_open(&request_id, result)
 }
 
 /// The user allowed / refused an agent's request_control.
@@ -1708,6 +1975,31 @@ fn desktop_ack(ctx: State<'_, AppContext>, instance_id: String, seq: u32) {
 }
 
 #[tauri::command]
+fn rdp_terminal_link(ctx: State<'_, AppContext>, instance_id: String) -> Result<desktop::RdpTerminalLink, String> {
+    Ok(ctx.desktops.terminal_parent(&instance_id)?.link)
+}
+
+/// Mounts / stops the RDP pane's remote PowerShell (`desktop::console`) and returns its state.
+#[tauri::command]
+fn rdp_console_control(ctx: State<'_, AppContext>, instance_id: String, action: String) -> Result<serde_json::Value, String> {
+    let console = ctx.desktops.console(&instance_id).ok_or("RDP 未连接")?;
+    match action.as_str() {
+        "mount" if !mcp::user_desktop_allowed(&instance_id) => return Err("请先暂停 AI 对桌面的控制".into()),
+        "mount" => console.share()?,
+        "stop" => console.stop(),
+        "status" => {}
+        _ => return Err("无效的控制台操作".into()),
+    }
+    Ok(serde_json::json!({ "console": console.phase(), "consoleDrive": console.drive_phase(), "consolePty": console.pty() }))
+}
+
+/// The command the RDP pane types into the remote Run dialog; help shows it for a manual start.
+#[tauri::command]
+fn rdp_console_command() -> String {
+    desktop::console::launch_command()
+}
+
+#[tauri::command]
 fn desktop_disconnect(ctx: State<'_, AppContext>, instance_id: String) {
     ctx.desktops.disconnect(&instance_id);
 }
@@ -1723,6 +2015,7 @@ fn disconnect_terminal(
     ctx.desktops.disconnect(&instance_id);
     ctx.databases.disconnect(&instance_id);
     ctx.files.disconnect(&instance_id);
+    ctx.apis.close(&instance_id);
     crate::adb::logcat::stop(&instance_id);
     mcp::forget(&instance_id);
     crate::sftp::forget_instance(&app, &instance_id);
@@ -2037,9 +2330,11 @@ pub fn run() {
                 desktops: desktop::DesktopManager::default(),
                 databases: db::DbManager::default(),
                 files: files::FileManager::default(),
+                apis: api::ApiManager::default(),
                 ask_before_quit: AtomicBool::new(extra_bool(&settings, "askBeforeCloseWindow", true)),
                 quit_confirmed: AtomicBool::new(false),
             });
+            via::init(Box::new(ViaSessions(app.handle().clone())));
             let lookup_app = app.handle().clone();
             crate::adb::route::set_lookup(Box::new(move |pane| lookup_app.state::<AppContext>().connections.ssh_link(pane)));
             let xs_app = app.handle().clone();
@@ -2052,6 +2347,8 @@ pub fn run() {
             );
             agent::start(app.handle().clone());
             mcp::start(app.handle().clone());
+            api::clean_spill_dir();
+            api::watch(app.handle().clone());
             crate::remote::init(app.handle().clone(), remote_config(&settings));
             crate::share::init(app.handle().clone());
             crate::transfer::init(app.handle().clone());
@@ -2159,6 +2456,7 @@ pub fn run() {
                 let _ = window.run_on_main_thread(move || crate::window_opacity::ensure(&w));
             }
             WindowEvent::Destroyed => {
+                batch::close_window(window.label());
                 crate::window_opacity::forget(window.label());
                 crate::plugin_http::forget_window(window.label());
                 if let Ok(mut m) = locked_counts().lock() {
@@ -2175,6 +2473,13 @@ pub fn run() {
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
+            batch::batch_start,
+            batch::batch_describe,
+            batch::batch_status,
+            batch::batch_cancel,
+            batch::batch_templates,
+            batch::batch_save_templates,
+            batch::batch_export,
             close_main_window,
             git_bash::find_git_bash,
             set_window_background,
@@ -2231,6 +2536,9 @@ pub fn run() {
             desktop_ack,
             desktop_capture_keys,
             desktop_disconnect,
+            rdp_console_control,
+            rdp_console_command,
+            rdp_terminal_link,
             adb::commands::adb_status,
             adb::commands::adb_download,
             adb::commands::adb_devices,
@@ -2253,6 +2561,7 @@ pub fn run() {
             db::commands::db_tree,
             db::commands::db_table_info,
             db::commands::db_object_info,
+            db::commands::db_object_list,
             db::commands::db_browse,
             db::commands::db_count,
             db::commands::db_distinct,
@@ -2308,6 +2617,7 @@ pub fn run() {
             write_text_file,
             open_external,
             command_catalog,
+            cwd_commands::directory_commands,
             command_options,
             xserver_status,
             xserver_start,
@@ -2325,6 +2635,18 @@ pub fn run() {
             tunnel_start,
             tunnel_stop,
             server_stats_sample,
+            server_stats_processes,
+            server_stats_docker,
+            server_stats_process_action,
+            server_stats_docker_action,
+            server_stats_ports,
+            server_stats_services,
+            server_stats_service_action,
+            server_stats_logins,
+            server_stats_gpu,
+            server_stats_hardware,
+            server_stats_compose,
+            server_stats_compose_action,
             zmodem_cancel,
             zmodem_answer,
             zmodem_stage_chunk,
@@ -2338,6 +2660,7 @@ pub fn run() {
             mouse_primary_down,
             terminal_window_at,
             agent_hooks_read_local,
+            agent_reader::agent_history_query,
             show_notification,
             agent_hooks_write_local,
             mcp_controls,
@@ -2366,6 +2689,9 @@ pub fn run() {
             share_list,
             sftp_home,
             sftp_list,
+            sftp_sync::sftp_sync_scan,
+            sftp_sync::sftp_sync_apply,
+            sftp_sync::sftp_sync_discard,
             sftp_stat,
             sftp_mkdir,
             sftp_touch,
@@ -2374,12 +2700,87 @@ pub fn run() {
             sftp_chmod,
             sftp_symlink,
             sftp_read,
+            node_file_session,
+            sftp_discard_stage,
             sftp_stage_chunk,
             sftp_edit_start,
             sftp_edit_stop,
             sftp_edit_retry,
             sftp_edit_list,
             files_connect,
+            api::commands::api_open,
+            api::commands::api_close,
+            api::commands::api_update_session,
+            api::commands::api_snapshot,
+            api::commands::api_read,
+            api::commands::api_write,
+            api::commands::api_create,
+            api::commands::api_rename,
+            api::commands::api_move,
+            api::commands::api_delete,
+            api::commands::api_duplicate,
+            api::commands::api_env_create,
+            api::commands::api_env_rename,
+            api::commands::api_env_delete,
+            api::commands::api_settings_save,
+            api::commands::api_secrets_get,
+            api::commands::api_secret_set,
+            api::commands::api_globals_get,
+            api::commands::api_globals_set,
+            api::commands::api_runtime_vars,
+            api::commands::api_runtime_vars_set,
+            api::commands::api_cookies,
+            api::commands::api_cookies_clear,
+            api::commands::api_cookie_delete,
+            api::commands::api_route_set,
+            api::commands::api_prepare_folder,
+            api::commands::api_folder_kind,
+            api::commands::api_send,
+            api::commands::api_cancel,
+            api::commands::api_response_body,
+            api::commands::api_response_save,
+            api::commands::api_prepare,
+            api::commands::api_variables,
+            api::commands::api_oauth2,
+            api::commands::api_oauth2_list,
+            api::commands::api_graphql_schema,
+            api::commands::api_import,
+            api::commands::api_trust_get,
+            api::commands::api_trust_set,
+            api::commands::api_runner_start,
+            api::commands::api_runner_report,
+            api::commands::api_read_folder,
+            api::commands::api_history_list,
+            api::commands::api_history_get,
+            api::commands::api_history_delete,
+            api::commands::api_history_clear,
+            api::more::api_proto_describe,
+            api::more::api_copy_request,
+            api::more::api_create_with,
+            api::more::api_collection_folders,
+            api::more::api_gql_schema_cache_get,
+            api::more::api_gql_schema_cache_put,
+            api::more::api_secret_refs_get,
+            api::more::api_secret_ref_set,
+            api::streams::api_grpc_describe,
+            api::streams::api_grpc_template,
+            api::streams::api_grpc_start,
+            api::streams::api_grpc_send,
+            api::streams::api_grpc_end,
+            api::streams::api_grpc_cancel,
+            api::streams::api_ws_connect,
+            api::streams::api_ws_send,
+            api::streams::api_ws_ping,
+            api::streams::api_ws_close,
+            api::streams::api_forward_start,
+            api::streams::api_forward_list,
+            api::streams::api_forward_stop,
+            api::streams::api_forward_list_ssh,
+            api::links::api_prepare_command,
+            api::links::api_mask_secrets,
+            api::links::api_route_status,
+            api::proxy::api_proxy_inherit,
+            api::flow::api_stream_ack,
             files_disconnect,
             transfer_enqueue,
             transfer_list,
@@ -2390,6 +2791,8 @@ pub fn run() {
             transfer_answer,
             transfer_remove,
             reveal_path,
+            local_list_dir,
+            local_known_dirs,
             open_local_path,
             history_info,
             history_lines,

@@ -1,0 +1,42 @@
+License of opencollection.schema.json
+=====================================
+
+File:    opencollection.schema.json
+Source:  https://raw.githubusercontent.com/opencollection-dev/opencollection/35ee5c302f1d4953b86df7c880d320fe7407c823/packages/oc-schema/src/opencollection.schema.json
+Commit:  35ee5c302f1d4953b86df7c880d320fe7407c823 (main, 2026-12-16, "chore: version bump v0.16.1")
+Package: @opencollection/schema 0.16.1 (identical bytes, SHA-256 cca02c6fe91343e9a0a7697a28d80a93903785548ac6ae50917c825b5b4f260b)
+
+Upstream ships no LICENSE file: neither the GitHub repository
+(https://github.com/opencollection-dev/opencollection) nor the npm tarball
+(https://registry.npmjs.org/@opencollection/schema/-/schema-0.16.1.tgz) contains one.
+The license is declared only in packages/oc-schema/package.json:
+
+    "author": "Bruno Software Inc.",
+    "license": "MIT",
+
+and on https://www.usebruno.com/opencollection: "The schema, TypeScript types and
+converters, published as MIT-licensed npm packages."
+
+The standard MIT License text (SPDX, https://spdx.org/licenses/MIT.html) follows.
+Upstream states no copyright year; the copyright holder below is the package.json author.
+
+--------------------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) Bruno Software Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+associated documentation files (the "Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the
+following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial
+portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT
+LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO
+EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
+USE OR OTHER DEALINGS IN THE SOFTWARE.

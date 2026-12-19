@@ -1,19 +1,16 @@
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Activity,
-  ArrowRightLeft,
   ArrowRight,
-  History,
-  Layers,
-  HardDrive,
-  Send,
   Columns2,
   Command,
   Ellipsis,
+  HardDrive,
+  Layers,
   Maximize2,
   Minimize2,
   PanelLeft,
+  PanelRight,
   Pause,
   Play,
   PlugZap,
@@ -25,6 +22,7 @@ import {
   MonitorSmartphone,
   Zap,
 } from "lucide-react";
+import type { Side, SidebarSide } from "../utils/sidebarLayout";
 import type { SplitDirection, SyncInputScope } from "../types/domain";
 import { backend, type RemoteStatus } from "../services/backend";
 import { TOOLBAR_ITEMS, type ToolbarItem } from "../utils/actions";
@@ -39,8 +37,10 @@ export interface SyncMember {
 }
 
 interface ToolbarProps {
-  sidebarOpen: boolean;
+  sidebars: Record<Side, SidebarSide>;
   quickBarOpen: boolean;
+  filesOpen?: boolean;
+  onToggleFiles?: () => void;
   focusMode: boolean;
   syncScope: SyncInputScope;
   syncPaused: boolean;
@@ -52,7 +52,7 @@ interface ToolbarProps {
   hidden: string[];
   /** actionId -> shortcut, shown in tooltips. */
   keymap: Record<string, string>;
-  onToggleSidebar: () => void;
+  onToggleSidebar: (side: Side) => void;
   onToggleQuickBar: () => void;
   onToggleFocusMode: () => void;
   onChangeSyncScope: (scope: SyncInputScope) => void;
@@ -62,18 +62,7 @@ interface ToolbarProps {
   onReconnectActive: () => void;
   onDisconnectActive: () => void;
   onOpenSettings: () => void;
-  portForwardOpen: boolean;
-  onTogglePortForward: () => void;
-  monitorOpen: boolean;
-  onToggleMonitor: () => void;
-  senderOpen: boolean;
-  onToggleSender: () => void;
-  historyOpen: boolean;
-  onToggleHistory: () => void;
-  tmuxOpen: boolean;
-  onToggleTmux: () => void;
-  filesOpen: boolean;
-  onToggleFiles: () => void;
+  onOpenBatchTasks: () => void;
   remoteEnabled: boolean;
   /** A relay address is saved; without one the button opens the remote settings. */
   remoteConfigured: boolean;
@@ -88,8 +77,10 @@ interface ToolbarProps {
 }
 
 export const Toolbar: React.FC<ToolbarProps> = ({
-  sidebarOpen,
+  sidebars,
   quickBarOpen,
+  filesOpen,
+  onToggleFiles,
   focusMode,
   syncScope,
   syncPaused,
@@ -109,18 +100,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   onReconnectActive,
   onDisconnectActive,
   onOpenSettings,
-  portForwardOpen,
-  onTogglePortForward,
-  monitorOpen,
-  onToggleMonitor,
-  senderOpen,
-  onToggleSender,
-  historyOpen,
-  onToggleHistory,
-  tmuxOpen,
-  onToggleTmux,
-  filesOpen,
-  onToggleFiles,
+  onOpenBatchTasks,
   remoteEnabled,
   remoteConfigured,
   onToggleRemote,
@@ -190,9 +170,12 @@ export const Toolbar: React.FC<ToolbarProps> = ({
     ]);
   };
 
+  const dockButtons = [
+    { item: "sidebar", side: "left", Icon: PanelLeft, action: "view.toggleLeftSidebar" },
+    { item: "rightSidebar", side: "right", Icon: PanelRight, action: "view.toggleRightSidebar" },
+  ] as const;
   // Buttons not on the toolbar are one click away in "More".
   const overflowItem: Partial<Record<ToolbarItem, MenuItem>> = {
-    sidebar: { label: t("toolbar.toggleSidebar"), shortcut: keymap["view.toggleSidebar"], checked: sidebarOpen, onClick: onToggleSidebar },
     newSession: { label: t("toolbar.newSession"), onClick: onNewSessionModal },
     palette: { label: t("actions.view.commandPalette"), shortcut: keymap["view.commandPalette"], onClick: onOpenPalette },
     reconnect: { label: t("toolbar.reconnect"), shortcut: keymap["tab.reconnect"], disabled: !hasActivePane, onClick: onReconnectActive },
@@ -200,21 +183,22 @@ export const Toolbar: React.FC<ToolbarProps> = ({
     splitRight: { label: t("toolbar.splitRight"), shortcut: keymap["split.right"], disabled: !hasActivePane, onClick: () => onSplitActive("horizontal") },
     splitDown: { label: t("toolbar.splitDown"), shortcut: keymap["split.down"], disabled: !hasActivePane, onClick: () => onSplitActive("vertical") },
     quickBar: { label: t("toolbar.toggleQuickBar"), shortcut: keymap["view.toggleQuickBar"], checked: quickBarOpen, onClick: onToggleQuickBar },
-    portForward: { label: t("forward.title"), shortcut: keymap["view.portForward"], checked: portForwardOpen, onClick: onTogglePortForward },
-    sender: { label: t("sender.title"), shortcut: keymap["view.sender"], checked: senderOpen, onClick: onToggleSender },
-    history: { label: t("history.title"), shortcut: keymap["view.history"], checked: historyOpen, onClick: onToggleHistory },
-    tmux: { label: t("tmux.title"), shortcut: keymap["terminal.tmux"], checked: tmuxOpen, onClick: onToggleTmux },
-    files: { label: t("sftp.title"), shortcut: keymap["view.files"], checked: filesOpen, onClick: onToggleFiles },
-    monitor: { label: t("monitor.title"), shortcut: keymap["view.serverMonitor"], checked: monitorOpen, onClick: onToggleMonitor },
     remote: { label: t("remote.enabled"), checked: remoteEnabled, onClick: onToggleRemote },
     settings: { label: t("toolbar.settings"), shortcut: keymap["view.settings"], onClick: onOpenSettings },
     focusMode: { label: t("toolbar.focusMode"), shortcut: keymap["view.focusMode"], checked: focusMode, onClick: onToggleFocusMode },
   };
+  for (const { item, side, action } of dockButtons) {
+    overflowItem[item] = {
+      label: t("actions." + action), shortcut: keymap[action], checked: sidebars[side].open,
+      disabled: !sidebars[side].groups.length, onClick: () => onToggleSidebar(side),
+    };
+  }
   const showOverflow = (e: React.MouseEvent) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const items = TOOLBAR_ITEMS.filter((i) => !show(i)).map((i) => overflowItem[i]).filter((x): x is MenuItem => Boolean(x));
     openMenu({ clientX: r.right - 220, clientY: r.bottom + 4 }, [
       ...items,
+      { label: t("batch.title"), onClick: onOpenBatchTasks },
       ...(items.length ? [{ type: "separator" } as MenuItem] : []),
       { label: t("toolbar.customize"), onClick: onCustomize },
       { type: "separator" },
@@ -238,16 +222,20 @@ export const Toolbar: React.FC<ToolbarProps> = ({
       }}
     >
       <div className="toolbar-group">
-        {show("sidebar") && (
+        {dockButtons.map(({ item, side, Icon, action }) => show(item) && (
           <button
+            key={item}
             type="button"
-            className={`icon-btn ${sidebarOpen ? "active" : ""}`}
-            onClick={onToggleSidebar}
-            title={tip(t("toolbar.toggleSidebar"), "view.toggleSidebar")}
+            className={`icon-btn ${sidebars[side].open ? "active" : ""}`}
+            aria-pressed={sidebars[side].open}
+            aria-label={t("actions." + action)}
+            disabled={!sidebars[side].groups.length}
+            onClick={() => onToggleSidebar(side)}
+            title={tip(t("actions." + action), action)}
           >
-            <PanelLeft size={15} />
+            <Icon size={15} />
           </button>
-        )}
+        ))}
         {show("newSession") && (
           <button type="button" className="icon-btn" onClick={onNewSessionModal} title={t("toolbar.newSession")}>
             <Plus size={15} />
@@ -392,56 +380,9 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           </button>
         )}
 
-        {show("portForward") && (
-          <button
-            type="button"
-            className={`icon-btn ${portForwardOpen ? "active" : ""}`}
-            onClick={onTogglePortForward}
-            title={tip(t("forward.title"), "view.portForward")}
-          >
-            <ArrowRightLeft size={15} />
-          </button>
-        )}
-        {show("sender") && (
-          <button
-            type="button"
-            className={`icon-btn ${senderOpen ? "active" : ""}`}
-            onClick={onToggleSender}
-            title={tip(t("sender.title"), "view.sender")}
-          >
-            <Send size={15} />
-          </button>
-        )}
-        {show("history") && (
-          <button
-            type="button"
-            className={`icon-btn ${historyOpen ? "active" : ""}`}
-            onClick={onToggleHistory}
-            title={tip(t("history.title"), "view.history")}
-          >
-            <History size={15} />
-          </button>
-        )}
-        {show("tmux") && (
-          <button
-            type="button"
-            className={`icon-btn ${tmuxOpen ? "active" : ""}`}
-            onClick={onToggleTmux}
-            title={tip(t("tmux.title"), "terminal.tmux")}
-          >
-            <Layers size={15} />
-          </button>
-        )}
-        {show("monitor") && (
-          <button
-            type="button"
-            className={`icon-btn ${monitorOpen ? "active" : ""}`}
-            onClick={onToggleMonitor}
-            title={tip(t("monitor.title"), "view.serverMonitor")}
-          >
-            <Activity size={15} />
-          </button>
-        )}
+        <button type="button" className="icon-btn" onClick={onOpenBatchTasks} title={t("batch.title")} aria-label={t("batch.title")}>
+          <Layers size={15} />
+        </button>
         {show("remote") && (
           <button
             type="button"

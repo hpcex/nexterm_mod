@@ -1,6 +1,7 @@
+import { DockHeader } from "./sidebar/DockHeader";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, ChevronRight, ExternalLink, Layers, Pencil, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { ChevronDown, ChevronRight, ExternalLink, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { backend } from "../services/backend";
 import { confirmAsk } from "../utils/confirm";
 import {
@@ -41,19 +42,21 @@ export const TmuxPanel: React.FC<{
   /** Type a line into the pane (Enter added) and focus it. */
   onType: (paneId: string, line: string) => void;
   onOpenInNewTab: (paneId: string, startupCommand: string) => void;
-  onClose: () => void;
-}> = ({ targets, activePaneId, preferredPaneId, onType, onOpenInNewTab, onClose }) => {
+  visible?: boolean;
+  /** Bumped by an explicit pane action, even if the same pane was requested again. */
+  requestKey?: number;
+}> = ({ targets, activePaneId, preferredPaneId, onType, onOpenInNewTab, visible = true, requestKey }) => {
   const { t } = useTranslation();
-  const has = useCallback((id: string | null): id is string => Boolean(id && targets.some((x) => x.paneId === id)), [targets]);
-
-  // Follows the active pane; keeps the last SSH / WSL pane while a local shell is active.
+  // Rebuilding the workspace (e.g. resizing a dock) must not override a manual selection.
   const [paneId, setPaneId] = useState<string | null>(null);
+  const targetKeys = targets.map((x) => x.paneId).join(",");
   useEffect(() => {
-    if (has(preferredPaneId)) setPaneId(preferredPaneId);
-  }, [preferredPaneId, has]);
+    const has = (id: string | null) => id && targets.some((x) => x.paneId === id);
+    setPaneId((cur) => has(activePaneId) ? activePaneId : has(cur) ? cur : targets[0]?.paneId ?? null);
+  }, [activePaneId, targetKeys]);
   useEffect(() => {
-    setPaneId((cur) => (has(activePaneId) ? activePaneId : has(cur) ? cur : targets[0]?.paneId ?? null));
-  }, [activePaneId, targets, has]);
+    if (preferredPaneId && targets.some((x) => x.paneId === preferredPaneId)) setPaneId(preferredPaneId);
+  }, [preferredPaneId, requestKey]);
   const target = targets.find((x) => x.paneId === paneId) ?? null;
 
   const [listing, setListing] = useState<TmuxListing | null>(null);
@@ -73,8 +76,9 @@ export const TmuxPanel: React.FC<{
 
   // Answers for an earlier pane are dropped once the panel moved on.
   const seq = useRef(0);
+  const pollingPane = useRef<string | null>(null);
   const refresh = useCallback(async () => {
-    if (!target) return;
+    if (!target || pollingPane.current !== target.paneId) return;
     const mine = ++seq.current;
     setLoading(true);
     try {
@@ -93,14 +97,23 @@ export const TmuxPanel: React.FC<{
     setListing(null);
     setError(null);
     setRenaming(null);
-    if (!target) return;
+    setLoading(false);
+  }, [target?.paneId]);
+
+  useEffect(() => {
+    if (!visible || !target) return;
+    pollingPane.current = target.paneId;
     void refresh();
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") void refresh();
     }, POLL_MS);
-    return () => window.clearInterval(timer);
+    return () => {
+      pollingPane.current = null;
+      seq.current++;
+      window.clearInterval(timer);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target?.paneId]);
+  }, [visible, target?.paneId]);
 
   /** Typed commands land asynchronously; look again shortly after. */
   const refreshSoon = () => {
@@ -175,17 +188,11 @@ export const TmuxPanel: React.FC<{
 
   return (
     <aside className="side-panel tmux-panel">
-      <div className="side-panel-header">
-        <Layers size={14} /> {t("tmux.title")}
-        <span className="tmux-header-actions">
-          <button type="button" className="icon-btn-xs" title={t("tmux.refresh")} disabled={!target || loading} onClick={() => void refresh()}>
-            <RefreshCw size={12} className={loading ? "spin" : undefined} />
-          </button>
-          <button type="button" className="icon-btn-xs" title={t("forward.close")} onClick={onClose}>
-            <X size={13} />
-          </button>
-        </span>
-      </div>
+      <DockHeader>
+        <button type="button" className="icon-btn-xs" title={t("tmux.refresh")} disabled={!target || loading} onClick={() => void refresh()}>
+          <RefreshCw size={12} className={loading ? "spin" : undefined} />
+        </button>
+      </DockHeader>
       <div className="side-panel-body">
         {!target ? (
           <div className="side-panel-empty">{t("tmux.noTarget")}</div>

@@ -169,6 +169,18 @@ describe("buildSessionTree", () => {
     const filtered = buildSessionTree(sessions, "db-primary");
     expect(filtered.length).toBe(1);
   });
+
+  it("matches the session notes when filtering", () => {
+    const sessions: SessionConfig[] = [
+      { ...dummySession("1", "Gateway-01", "Prod"), notes: "nginx + Redis 缓存" },
+      dummySession("2", "DB-Primary", "Prod"),
+    ];
+    const hits = buildSessionTree(sessions, "redis");
+    expect(hits.length).toBe(1);
+    expect(hits[0].kind === "folder" && hits[0].children.map((c) => c.kind === "session" && c.session.id)).toEqual(["1"]);
+    expect(buildSessionTree(sessions, "缓存").length).toBe(1);
+    expect(buildSessionTree(sessions, "mysql").length).toBe(0);
+  });
 });
 
 describe("session sidebar sorting", () => {

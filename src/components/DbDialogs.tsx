@@ -60,7 +60,7 @@ export const DbCellViewer: React.FC<{
             {value === null ? "NULL" : len !== undefined ? formatBytes(len) : `${full.length} ${t("db.cell.chars")}`}
             {cut ? ` · ${t("db.cell.cut")}` : ""}
           </span>
-          <button type="button" className="btn-ghost" onClick={() => void backend.writeClipboard(text)}>
+          <button type="button" className="btn-ghost" disabled={cut} onClick={() => void backend.writeClipboard(text)}>
             <Copy size={13} /> {t("db.grid.copy")}
           </button>
           {editable && (

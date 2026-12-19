@@ -1,0 +1,40 @@
+.modal-panel.batch-dialog { width: min(1100px, 100%); max-width: 100%; max-height: 100%; min-width: 0; background: var(--bg-panel); }
+.batch-dialog .modal-header { flex: none; }
+.batch-body { padding: 16px; overflow: auto; min-height: 0; container-type: inline-size; }
+.batch-setup { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 16px; }
+.batch-setup .text-input { min-width: 0; width: 100%; }
+.batch-setup .field, .batch-setup .form-grid-2 { min-width: 0; }
+.batch-setup .form-grid-2 { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.batch-body .batch-target-list .checkbox-row { display: flex; width: 100%; min-width: 0; }
+.batch-target-list input, .batch-group small { flex: none; }
+.batch-group span, .batch-host code, .batch-host strong { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.batch-setup fieldset { min-width: 0; border: 1px solid var(--border-strong); border-radius: 6px; padding: 12px; }
+.batch-setup legend { padding: 0 6px; font-weight: 600; }
+.batch-command { display: flex; flex-direction: column; gap: 10px; }
+.batch-command-input { min-height: 140px; resize: vertical; }
+.batch-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
+.batch-actions h4 { margin: 0; }
+.batch-target-list { max-height: 340px; overflow: auto; }
+.batch-target-list h4 { margin: 12px 0 6px; }
+.batch-host { padding: 6px 0; align-items: flex-start; }
+.batch-host span { display: flex; min-width: 0; flex-direction: column; gap: 3px; overflow-wrap: anywhere; }
+.batch-host code, .batch-host small { color: var(--fg-muted); }
+.batch-group { padding: 5px 0; }
+.batch-group small { margin-left: auto; }
+.batch-error { color: var(--danger, #e06c75); overflow-wrap: anywhere; }
+.batch-run-command, .batch-review pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px; background: var(--bg-base); }
+.batch-review { max-height: 65vh; overflow: auto; }
+.batch-review li { margin: 8px 0; overflow-wrap: anywhere; }
+.batch-result { margin: 8px 0; border: 1px solid var(--border-strong); border-radius: 5px; padding: 10px; }
+.batch-result summary { cursor: pointer; display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+.batch-result summary code { overflow-wrap: anywhere; }
+.batch-result pre { max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.batch-result h5 { margin: 12px 0 4px; }
+.batch-failed, .batch-timedOut { border-color: var(--danger, #e06c75); }
+@container (max-width: 670px) {
+  .batch-setup { grid-template-columns: minmax(0, 1fr); }
+  .batch-target-list { max-height: 220px; }
+}
+@container (max-width: 365px) {
+  .batch-setup .form-grid-2 { grid-template-columns: minmax(0, 1fr); }
+}

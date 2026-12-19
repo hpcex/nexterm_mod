@@ -1,6 +1,6 @@
 [package]
 name = "nexterm-core"
-version = "0.4.4"
+version = "0.6.0"
 license = "MIT OR Apache-2.0"
 description = "Nexterm core: connections and helpers shared by the app and the remote node (no Tauri / WebView2)"
 authors = ["Nexterm Contributors"]
@@ -12,6 +12,8 @@ name = "nexterm_core"
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+rusqlite = { version = "0.43", features = ["bundled"] }
+percent-encoding = "2"
 tokio = { version = "1", features = ["full"] }
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
@@ -29,12 +31,15 @@ rand_core = { version = "0.6", default-features = false }
 curve25519-dalek = { version = "4.1", default-features = false }
 toml = "0.8"
 
+[dev-dependencies]
+tempfile = "3"
+
 # Relay connections (wss): SChannel on Windows; rustls with ring elsewhere, so the Linux node
 # links no OpenSSL (static musl builds) and no aws-lc. With only `ring` enabled rustls picks it
 # as the default provider by itself.
 [target.'cfg(windows)'.dependencies]
 tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
-windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_LibraryLoader", "Win32_Security_Cryptography"] }
+windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Security", "Win32_System_Registry", "Win32_System_LibraryLoader", "Win32_Security_Cryptography"] }
 
 [target.'cfg(not(windows))'.dependencies]
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots", "rustls-tls-webpki-roots"] }

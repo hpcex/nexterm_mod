@@ -14,6 +14,8 @@ interface Props {
   onOpen: (t: TableRef, view?: "data" | "structure") => void;
   /** New query tab on a database (and schema). */
   onNewQuery: (database: string, schema: string, sql?: string) => void;
+  /** A database or schema was selected: show its objects in the workspace. */
+  onSelectGroup?: (database: string, schema: string) => void;
   /** More actions for a table (export, import). */
   tableMenu?: (t: TableRef) => MenuItem[];
   onError: (msg: string) => void;
@@ -33,7 +35,7 @@ interface NodeState {
 const key = (path: string[]) => path.join("\u0000");
 
 /** Databases → (schemas →) tables / views / collections, loaded as they are opened. */
-export const DbObjectTree: React.FC<Props> = ({ paneId, info, onOpen, onNewQuery, tableMenu, onError, refreshKey = 0, reloadKey = 0 }) => {
+export const DbObjectTree: React.FC<Props> = ({ paneId, info, onOpen, onNewQuery, onSelectGroup, tableMenu, onError, refreshKey = 0, reloadKey = 0 }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
   const [nodes, setNodes] = useState<Record<string, NodeState>>({});
@@ -183,6 +185,7 @@ export const DbObjectTree: React.FC<Props> = ({ paneId, info, onOpen, onNewQuery
             style={{ paddingLeft: 8 + depth * 14 }}
             onClick={() => {
               setSelected({ path: full, kind: n.kind, name: n.name });
+              if (n.kind === "database" || n.kind === "schema") onSelectGroup?.(full[0], n.kind === "schema" ? n.name : "");
               if (!object) toggle(full);
             }}
             onDoubleClick={() => object && onOpen(refOf(path, n), "data")}

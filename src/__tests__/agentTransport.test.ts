@@ -32,10 +32,14 @@ describe.skipIf(process.platform !== "win32")("real hook transports", () => {
       const env = { ...process.env, NEXTERM_AGENT_URL: `http://127.0.0.1:${port}/agent?token=test`, NEXTERM_PANE_ID: "pane 1" };
       const doc = JSON.parse(mergeClaudeSettings("{}", true, true));
       const command = doc.hooks.PreToolUse[0].hooks[0].command.replace("(Join-Path ([Environment]::GetFolderPath('UserProfile')) '.nexterm/agent-state.ps1')", `'${path.replaceAll("'", "''")}'`);
-      const result = await run("cmd.exe", ["/d", "/s", "/c", `"${command}"`], env, '{"tool_name":"AskUserQuestion"}');
+      const result = await run("cmd.exe", ["/d", "/s", "/c", `"${command}"`], env, '{"tool_name":"AskUserQuestion","session_id":"x-123"}');
+      const context = await run("cmd.exe", ["/d", "/s", "/c", '"'+command.replace("PreToolUse","ContextWindow")+'"'],env,
+        JSON.stringify({context_window:{context_window_size:1000000,current_usage:{input_tokens:200,cache_read_input_tokens:150,cache_creation_input_tokens:30}}}));
+      expect(context.out.trim()).toBe("Context: 380 / 1000000");
       expect(result, result.err).toMatchObject({ code: 0 });
       expect(requests, JSON.stringify(result)).toHaveLength(1);
       expect(new URL(requests[0], "http://localhost").searchParams.get("state")).toBe("blocked");
+      expect(new URL(requests[0], "http://localhost").searchParams.get("sid")).toBe("x-123");
       expect(new URL(requests[0], "http://localhost").searchParams.get("kind")).toBe("question");
     } finally { server.close(); await rm(dir, { recursive: true, force: true }); }
   }, 15000);
@@ -47,7 +51,7 @@ describe.skipIf(process.platform !== "win32")("real hook transports", () => {
       const port = (server.address() as { port: number }).port;
       const env = { ...process.env, NEXTERM_AGENT_URL: `http://127.0.0.1:${port}/agent?token=test`, NEXTERM_PANE_ID: "test-pane", WSLENV: "NEXTERM_AGENT_URL/u:NEXTERM_PANE_ID/u" };
       const cmd = `set -e\nD=$(mktemp -d)\ntrap 'rm -rf "$D"' EXIT\nexport HOME="$D"\nunset CLAUDE_CONFIG_DIR CODEX_HOME\nmkdir -p "$HOME/.claude"\nprintf '%s' '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"custom"}]}]}}' > "$HOME/.claude/settings.json"\n${posixHookCommand(true)}\nprintf '%s' '{"tool_name":"AskUserQuestion"}' | sh "$HOME/.nexterm/agent-state.sh" claude PreToolUse\n${posixHookCommand(false)}\npython3 -c 'import json,os;d=json.load(open(os.environ["HOME"]+"/.claude/settings.json"));assert d["hooks"]["Stop"][0]["hooks"][0]["command"]=="custom"'\n`;
-      const result = await run("wsl.exe", ["--exec", "sh", "-c", cmd], env);
+      const result = await run("wsl.exe", ["--exec", "sh", "-c", `nexterm_script=$(cat) || exit 1; printf '%s\\n' "$nexterm_script" | sh`], env, cmd+"\n");
       expect(result, result.err).toMatchObject({ code: 0 });
       expect(requests).toHaveLength(1);
       expect(new URL(requests[0], "http://localhost").searchParams.get("kind")).toBe("question");
@@ -55,7 +59,7 @@ describe.skipIf(process.platform !== "win32")("real hook transports", () => {
   }, 20000);
   it.skipIf(spawnSync("wsl.exe", ["--exec", "true"], { windowsHide: true, timeout: 5000 }).status !== 0)("automatically installs and detects hooks through WSL exec", async () => {
     const env = { ...process.env };
-    const call = (cmd: string) => run("wsl.exe", ["--exec", "sh", "-c", cmd], env);
+    const call = (cmd: string) => run("wsl.exe", ["--exec", "sh", "-c", `nexterm_script=$(cat) || exit 1; printf '%s\\n' "$nexterm_script" | sh`], env, cmd+"\n");
     const temp = await call("mktemp -d /tmp/nexterm-agent-test.XXXXXXXX");
     expect(temp.code).toBe(0);
     const dir = temp.out.trim();
@@ -67,16 +71,24 @@ describe.skipIf(process.platform !== "win32")("real hook transports", () => {
       expect(before.code).toBe(0);
       const initial = parseRemoteRead(before.out);
       expect(initial.claudeDir).toBe(true);
-      const install = await call(prefix + remoteWrite(AGENT_STATE_SCRIPT, mergeClaudeSettings(initial.claudeSettings, true), null));
+      const large = JSON.stringify({ ...JSON.parse(initial.claudeSettings), padding: "a".repeat(80000) });
+      const command = remoteWrite(AGENT_STATE_SCRIPT, mergeClaudeSettings(large, true), null);
+      expect(command.length).toBeGreaterThan(32767);
+      const install = await call(prefix + command);
       expect(install, install.err).toMatchObject({ code: 0 });
+      const line = await call(prefix + `printf '%s' '{"context_window":{"context_window_size":200000,"current_usage":{"input_tokens":125,"cache_creation_input_tokens":25}}}' | sh "$HOME/.nexterm/agent-state.sh" claude ContextWindow`);
+      expect(line.out.trim()).toBe("Context: 150 / 200000");
       const after = parseRemoteRead((await call(prefix + REMOTE_READ)).out);
       expect(hookStatus(after).claude).toBe("installed");
       expect(JSON.parse(after.claudeSettings).model).toBe("keep");
+      expect(JSON.parse(after.claudeSettings).padding.length).toBe(80000);
+      expect((await call(prefix + command)).code).toBe(0);
       const remove = await call(prefix + remoteWrite(null, mergeClaudeSettings(after.claudeSettings, false), null));
       expect(remove, remove.err).toMatchObject({ code: 0 });
       const removed = parseRemoteRead((await call(prefix + REMOTE_READ)).out);
       expect(hookStatus(removed).claude).toBe("missing");
       expect(JSON.parse(removed.claudeSettings).model).toBe("keep");
+      expect(JSON.parse(removed.claudeSettings).padding.length).toBe(80000);
     } finally { await call(`rm -rf '${dir}'`); }
   }, 20000);
 

@@ -1,6 +1,7 @@
 // Result grid: windowing over rows and columns, selection and copying.
 import type { Cell, DbColumn } from "../types/db";
-import { cellCopyText, cellText } from "./dbCell";
+import { cellCopyText, cellFullText, cellText, isCut, parseEditInput } from "./dbCell";
+import { parseDelimited } from "./delimited";
 
 export const ROW_HEIGHT = 24;
 export const MIN_COL = 60;
@@ -101,14 +102,92 @@ export function moveFocus(p: CellPos, key: string, rows: number, cols: number, p
 export function selectionTsv(s: Selection, columns: DbColumn[], rowAt: (i: number) => Cell[], header: boolean, nullText = "NULL"): string {
   const b = selectionBounds(s);
   const lines: string[] = [];
-  if (header) lines.push(columns.slice(b.c0, b.c1 + 1).map((c) => c.name).join("\t"));
+  if (header) lines.push(columns.slice(b.c0, b.c1 + 1).map((c) => cellCopyText(c.name)).join("\t"));
   for (let r = b.r0; r <= b.r1; r++) {
     const row = rowAt(r);
     const cells: string[] = [];
     for (let c = b.c0; c <= b.c1; c++) cells.push(cellCopyText(row[c] ?? null, nullText));
-    lines.push(cells.join("\t"));
+    // Preserve a trailing empty single-column row when pasting the TSV back.
+    lines.push(r === b.r1 && lines.length && cells.length === 1 && cells[0] === "" ? '""' : cells.join("\t"));
   }
   return lines.join("\r\n");
+}
+
+export interface GridClipboard {
+  paste: string;
+  html?: string;
+}
+
+/** Keep the TSV usable outside the app. A second format distinguishes SQL NULL
+ * from literal "NULL", and a copied empty string from an empty clipboard.
+ * Chromium exposes HTML on both paste events and asynchronous clipboard reads. */
+export function gridClipboard(columns: DbColumn[], rows: Cell[][], header: boolean): GridClipboard | null {
+  if (!columns.length || !rows.length || rows.some((row) => row.some(isCut))) return null;
+  const s = { anchor: { row: 0, col: 0 }, focus: { row: rows.length - 1, col: columns.length - 1 } };
+  const paste = selectionTsv(s, columns, (i) => rows[i], header);
+  if (paste && !rows.some((row) => row.includes(null))) return { paste };
+  const data = header ? [columns.map((c) => c.name), ...rows] : rows;
+  const mask = data.map((row) => row.map((v) => v === null ? "1" : "0").join("")).join("");
+  const escape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const body = data.map((row) => "<tr>" + row.map((v) =>
+    "<td>" + escape(v === null ? "NULL" : cellFullText(v)) + "</td>"
+  ).join("") + "</tr>").join("");
+  return { paste, html: `<table data-nexterm-nulls="${mask}">${body}</table>` };
+}
+
+/** Rows start on the current display page. Column indexes refer to the original
+ * result set, in the order the user sees them. Broadcast rows share their values. */
+export interface GridBatch {
+  row: number;
+  columns: number[];
+  values: Cell[][];
+}
+
+export type GridInput = GridClipboard | { fill: string | null } | { clear: true };
+type GridPlan = { batch: GridBatch; selection: Selection } | { error: "pasteInvalid" | "pasteSize" | "pasteBounds" | "pasteEmpty" };
+
+/** Only a single clipboard cell broadcasts. A matrix must fit the selection
+ * exactly, or start at one cell and fit entirely on this page. Typed text is literal. */
+export function planGridEdit(sel: Selection, input: GridInput, rowCount: number, shown: { c: DbColumn; i: number }[]): GridPlan {
+  const { r0, r1, c0, c1 } = selectionBounds(sel);
+  if (r0 < 0 || c0 < 0 || r1 >= rowCount || c1 >= shown.length) return { error: "pasteBounds" };
+  let height = r1 - r0 + 1;
+  let width = c1 - c0 + 1;
+  let selection = sel;
+  let matrix: (string | null)[][] | undefined;
+  let scalar = "fill" in input ? input.fill : "";
+  if ("paste" in input) {
+    // Never insert clipboard HTML into the DOM. Only use its mask for matching
+    // cells of the same TSV block, never infer types from previously copied text.
+    const mask = input.html?.match(/<table\s+data-nexterm-nulls="([01]+)"/i)?.[1];
+    const { rows, truncated, malformed } = parseDelimited(input.paste, "\t", rowCount - r0, shown.length - c0);
+    if (truncated) return { error: "pasteBounds" };
+    if (malformed || rows.some((row) => row.length !== rows[0].length)) return { error: "pasteInvalid" };
+    if (!input.paste && mask === "0") rows.push([""]);
+    if (!rows.length) return { error: "pasteEmpty" };
+    const cols = rows[0].length;
+    if (mask && (mask.length !== rows.length * cols || rows.some((line, r) =>
+      line.some((v, c) => mask[r * cols + c] === "1" && v !== "NULL")
+    ))) return { error: "pasteInvalid" };
+    const valueAt = (r: number, c: number) => mask?.[r * cols + c] === "1" ? null : rows[r][c];
+    if (rows.length === 1 && rows[0].length === 1) {
+      scalar = valueAt(0, 0);
+    } else {
+      if (width === 1 && height === 1) {
+        height = rows.length;
+        width = rows[0].length;
+        selection = { anchor: sel.anchor, focus: { row: r0 + height - 1, col: c0 + width - 1 } };
+      } else if (height !== rows.length || width !== rows[0].length) {
+        return { error: "pasteSize" };
+      }
+      matrix = mask ? rows.map((line, r) => line.map((_, c) => valueAt(r, c))) : rows;
+    }
+  }
+  const targets = shown.slice(c0, c0 + width);
+  const values = matrix
+    ? matrix.map((line) => targets.map(({ c }, j) => line[j] === null ? null : parseEditInput(line[j], c.kind)))
+    : Array<Cell[]>(height).fill(targets.map(({ c }) => scalar === null || "clear" in input ? scalar : parseEditInput(scalar, c.kind)));
+  return { batch: { row: r0, columns: targets.map(({ i }) => i), values }, selection };
 }
 
 /** Rows as INSERT-style value lists are produced by the backend; this is the JSON copy. */
@@ -208,6 +287,52 @@ export function nearestMatch(matches: CellPos[], from: CellPos | null): number {
   if (!from) return 0;
   const i = matches.findIndex((m) => m.row > from.row || (m.row === from.row && m.col >= from.col));
   return i < 0 ? 0 : i;
+}
+
+/** Height of the grid header with a second line for column comments. */
+export const NOTE_HEAD_HEIGHT = 38;
+
+/** The header's height: taller only when comments are on and some shown column has one. */
+export function headHeight(showNotes: boolean, comments: (string | undefined)[]): number {
+  return showNotes && comments.some((c) => c && c.trim()) ? NOTE_HEAD_HEIGHT : ROW_HEIGHT;
+}
+
+/** A comment on one header line (line breaks and runs of spaces collapsed). */
+export function noteLine(comment: string): string {
+  return comment.replace(/\s+/g, " ").trim();
+}
+
+export type IndexRole = "primary" | "unique" | "index";
+
+/** The indexes a column is part of; a composite index lists its columns. */
+export function columnIndexes(
+  name: string,
+  indexes: { name: string; columns: string[]; unique: boolean; primary: boolean }[]
+): { name: string; role: IndexRole; columns: string[] }[] {
+  const rank: Record<IndexRole, number> = { primary: 0, unique: 1, index: 2 };
+  return indexes
+    .filter((ix) => ix.columns.includes(name))
+    .map((ix) => ({ name: ix.name, role: (ix.primary ? "primary" : ix.unique ? "unique" : "index") as IndexRole, columns: ix.columns }))
+    .sort((a, b) => rank[a.role] - rank[b.role]);
+}
+
+const NOTES_KEY = "nexterm.db.headerComments";
+
+/** Whether table headers show column comments (per viewer, on by default). */
+export function loadHeaderNotes(storage: Pick<Storage, "getItem"> = localStorage): boolean {
+  try {
+    return storage.getItem(NOTES_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+export function saveHeaderNotes(on: boolean, storage: Pick<Storage, "setItem"> = localStorage): void {
+  try {
+    storage.setItem(NOTES_KEY, on ? "1" : "0");
+  } catch {
+    // Not remembered.
+  }
 }
 
 /** What the user changed about a grid's columns (kept per table in localStorage, not synced). */

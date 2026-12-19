@@ -1,4 +1,5 @@
 import type { ITheme } from "@xterm/xterm";
+import { luminance, normalizeHex } from "../utils/themeCustom";
 import type { ThemeDefinition } from "../types/domain";
 
 export const BUILTIN_THEMES: ThemeDefinition[] = [
@@ -204,13 +205,47 @@ function scheme(
   return { id, name, isLight, guiBg, guiPanel, guiFg, accent, termBg, termFg, cursorLocal, cursorRemote, ansi: ansi as ThemeDefinition["ansi"] };
 }
 
-export function applyThemeCssVars(theme: ThemeDefinition): void {
+// JSON is drawn on the GUI canvas even when the terminal uses a different background.
+// Keep ANSI hues, adjusting only colours that have poor contrast on the panel.
+function apiSyntaxColors(theme: ThemeDefinition): Record<string, string> {
+  const background = luminance(theme.guiPanel);
+  const edge = background > 0.179 ? 0 : 255;
+  const readable = (color: string) => {
+    const hex = normalizeHex(color) ?? normalizeHex(theme.guiFg) ?? "#808080";
+    const channels = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    for (let step = 0; step <= 32; step++) {
+      const mixed = "#" + channels.map((v) => Math.round(v + (edge - v) * step / 32).toString(16).padStart(2, "0")).join("");
+      const fg = luminance(mixed);
+      if ((Math.max(fg, background) + 0.05) / (Math.min(fg, background) + 0.05) >= 4.5) return mixed;
+    }
+    return edge ? "#ffffff" : "#000000";
+  };
+  const tone = (i: number) => readable(theme.ansi[i] ?? theme.guiFg);
+  return {
+    "--api-syntax-key": tone(4),
+    "--api-syntax-string": tone(2),
+    "--api-syntax-number": tone(5),
+    "--api-syntax-keyword": tone(3),
+    "--api-syntax-null": tone(1),
+    "--api-syntax-function": tone(6),
+    "--api-syntax-comment": tone(8),
+  };
+}
+
+export function buildThemeCssVars(theme: ThemeDefinition): Record<string, string> {
   const light = theme.isLight;
-  const vars: Record<string, string> = {
+  // Window backdrop behind the floating panels. Light themes already define guiBg a step
+  // darker than guiPanel, so keep guiBg directly (letting custom themes reach pure white).
+  const bgBase = light ? theme.guiBg : `color-mix(in srgb, ${theme.guiBg} 60%, #000)`;
+  return {
     "--bg-app": theme.guiBg,
     "--bg-panel": theme.guiPanel,
-    // Window backdrop behind the floating panels: a step darker than the GUI background.
-    "--bg-base": `color-mix(in srgb, ${theme.guiBg} ${light ? 91 : 60}%, #000)`,
+    "--bg-base": bgBase,
+    // Main content canvas (SQL editor, result grid, file preview): dark themes recess into
+    // --bg-base, while light themes stay bright on guiPanel.
+    "--bg-canvas": light ? theme.guiPanel : bgBase,
+    // Subtle chrome surface inside panes (tab strips, table headers, editor gutters).
+    "--bg-surface": light ? theme.guiBg : theme.guiPanel,
     "--bg-elevated": light ? "#ffffff" : `color-mix(in srgb, ${theme.guiPanel} 94%, #fff)`,
     "--bg-hover": light ? "rgba(0, 0, 0, 0.05)" : "rgba(255, 255, 255, 0.06)",
     "--bg-active": light ? "rgba(0, 0, 0, 0.08)" : "rgba(255, 255, 255, 0.1)",
@@ -223,12 +258,18 @@ export function applyThemeCssVars(theme: ThemeDefinition): void {
     "--accent": theme.accent,
     "--term-bg": theme.termBg,
     "--term-fg": theme.termFg,
+    ...apiSyntaxColors(theme),
     "--term-blue": theme.ansi[12] ?? theme.ansi[4],
     "--term-magenta": theme.ansi[13] ?? theme.ansi[5],
     "--shadow-pop": light
       ? "0 0 0 1px rgba(0, 0, 0, 0.08), 0 12px 32px -8px rgba(0, 0, 0, 0.22)"
       : "0 0 0 1px rgba(0, 0, 0, 0.5), 0 16px 40px -8px rgba(0, 0, 0, 0.6)",
   };
+}
+
+export function applyThemeCssVars(theme: ThemeDefinition): void {
+  const light = theme.isLight;
+  const vars = buildThemeCssVars(theme);
   setThemeVars(vars, light);
   // Windows opened later paint their first frame in this theme (see applyCachedThemeVars).
   try {
