@@ -3497,8 +3497,6 @@ export const App: React.FC = () => {
           <Toolbar
             sidebars={layout}
             quickBarOpen={quickBarOpen}
-            filesOpen={isPanelVisible(layout, "files")}
-            onToggleFiles={() => toggleTool("files")}
             focusMode={focusMode}
             syncScope={syncScope}
             syncPaused={syncPaused}

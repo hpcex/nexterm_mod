@@ -151,7 +151,6 @@ export const TOOLBAR_ITEMS = [
   "reconnect",
   "disconnect",
   "quickConnect",
-  "files",
   "splitRight",
   "splitDown",
   "sync",
